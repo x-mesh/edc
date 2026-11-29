@@ -28,13 +28,17 @@ func TestParseLaunchctlListKeepsRunningAndFailedJobs(t *testing.T) {
 }
 
 func TestParseCheckPSReadsZombiesWithSpacesInThePath(t *testing.T) {
-	output := "    1     0 Ss   /sbin/launchd\n" +
-		" 1284     1 S    /System/Applications/Utilities/Screen Sharing.app/Contents/MacOS/Screen Sharing\n" +
-		" 2001  1284 Z    <defunct>\n" +
-		" 3000     1 U    /usr/sbin/diskarbitrationd\n"
+	output := "    1     0 Ss    19472 /sbin/launchd\n" +
+		" 1284     1 S     84320 /System/Applications/Utilities/Screen Sharing.app/Contents/MacOS/Screen Sharing\n" +
+		" 2001  1284 Z         0 <defunct>\n" +
+		" 3000     1 U      6112 /usr/sbin/diskarbitrationd\n"
 	processes := parseCheckPS(output)
 	if len(processes) != 4 || processes[1].Command != "Screen Sharing" || processes[2].State != "Z" || processes[2].PPID != 1284 {
 		t.Fatalf("processes = %+v", processes)
+	}
+	// ps의 rss는 KiB다.
+	if processes[1].RSS != 84320<<10 || processes[2].RSS != 0 {
+		t.Fatalf("rss = %d, %d", processes[1].RSS, processes[2].RSS)
 	}
 	result := checkProcesses(checkFacts{Processes: processes})
 	// macOS의 U(uninterruptible wait)는 Linux의 D와 뜻이 달라 판정하지 않는다.

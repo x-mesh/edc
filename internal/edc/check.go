@@ -97,6 +97,8 @@ func checkMatches(patterns []string, name string) bool {
 type checkProcess struct {
 	PID, PPID      int
 	Command, State string
+	// RSS는 process가 쓰는 memory의 byte 수다. kernel thread와 zombie는 0이다.
+	RSS uint64
 }
 
 type checkDisk struct {
@@ -719,7 +721,7 @@ func checkMemory(facts checkFacts, policy checkPolicy) Result {
 		case topLevelWarn:
 			issues.add(StatusWarn, text)
 		}
-		return issues.result(id, text, "edc top")
+		return checkMemoryResult(issues, text, facts.Processes)
 	}
 	switch {
 	case percent < policy.memory.danger:
@@ -727,7 +729,42 @@ func checkMemory(facts checkFacts, policy checkPolicy) Result {
 	case percent < policy.memory.warn:
 		issues.add(StatusWarn, text)
 	}
-	return issues.result(id, text, "edc top")
+	return checkMemoryResult(issues, text, facts.Processes)
+}
+
+// checkMemoryLargestShown은 memory가 모자랄 때 근거에 적는 process 수다.
+const checkMemoryLargestShown = 3
+
+// checkMemoryResult는 memory가 모자라면 가장 많이 쓰는 process를 근거에 적고, next로 첫 process를 연다.
+func checkMemoryResult(issues checkIssues, text string, processes []checkProcess) Result {
+	const id = "memory"
+	var largest []checkProcess
+	for _, process := range processes {
+		if process.RSS > 0 {
+			largest = append(largest, process)
+		}
+	}
+	// process 목록을 읽지 못했으면 가리킬 process가 없어 host 전체를 보는 edc top으로 보낸다.
+	if len(largest) == 0 {
+		return issues.result(id, text, "edc top")
+	}
+	sort.Slice(largest, func(i, j int) bool {
+		if largest[i].RSS != largest[j].RSS {
+			return largest[i].RSS > largest[j].RSS
+		}
+		return largest[i].PID < largest[j].PID
+	})
+	largest = largest[:min(len(largest), checkMemoryLargestShown)]
+	result := issues.result(id, text, checkProcessCommand(largest[0].PID))
+	if result.Status == StatusPass {
+		return result
+	}
+	lines := make([]string, 0, len(largest))
+	for _, process := range largest {
+		lines = append(lines, fmt.Sprintf("%s(%d)  %s", process.Command, process.PID, formatSizeShort(process.RSS)))
+	}
+	result.Evidence = append(result.Evidence, Evidence{Label: T("check.memory.evidence_largest"), Value: strings.Join(lines, "\n")})
+	return result
 }
 
 func checkDisks(facts checkFacts, policy checkPolicy) Result {

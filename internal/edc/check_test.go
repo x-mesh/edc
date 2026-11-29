@@ -126,6 +126,38 @@ func TestCheckMemoryUsesAvailableShare(t *testing.T) {
 	}
 }
 
+func TestCheckMemoryOpensTheLargestProcess(t *testing.T) {
+	low := infoMemory{Total: 100 << 20, Available: 4 << 20}
+	facts := checkFacts{Memory: low, Processes: []checkProcess{
+		{PID: 1, Command: "systemd", RSS: 8 << 20},
+		{PID: 40, Command: "java", RSS: 60 << 20},
+		{PID: 41, Command: "kthreadd"},
+		{PID: 52, Command: "postgres", RSS: 20 << 20},
+		{PID: 60, Command: "sshd", RSS: 4 << 20},
+	}}
+	result := checkMemory(facts, checkTestPolicy)
+	if result.Status != StatusFail || result.Next != "edc proc 40" {
+		t.Fatalf("result = %+v", result)
+	}
+	// 근거는 많이 쓰는 순서로 몇 개만 적고, memory가 없는 kernel thread는 뺀다.
+	if len(result.Evidence) != 1 || result.Evidence[0].Value != "java(40)  60.0 MB\npostgres(52)  20.0 MB\nsystemd(1)  8.0 MB" {
+		t.Fatalf("evidence = %+v", result.Evidence)
+	}
+	// process 목록을 읽지 못했으면 근거 없이 edc top으로 보낸다.
+	if result := checkMemory(checkFacts{Memory: low}, checkTestPolicy); result.Next != "edc top" || len(result.Evidence) != 0 {
+		t.Fatalf("no process list = %+v", result)
+	}
+	facts.Memory.Available = 50 << 20
+	if result := checkMemory(facts, checkTestPolicy); result.Status != StatusPass || result.Next != "" || len(result.Evidence) != 0 {
+		t.Fatalf("enough memory = %+v", result)
+	}
+	// macOS는 pressure 단계로 판정해도 같은 process를 연다.
+	facts.MemoryPressure = topMemoryPressureWarn
+	if result := checkMemory(facts, checkTestPolicy); result.Status != StatusWarn || result.Next != "edc proc 40" || len(result.Evidence) != 1 {
+		t.Fatalf("memory pressure = %+v", result)
+	}
+}
+
 func TestCheckDisksFollowsTheInfoLimits(t *testing.T) {
 	for _, test := range []struct {
 		percent float64

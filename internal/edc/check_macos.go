@@ -36,21 +36,22 @@ func parseLaunchctlList(output string) []svcListItem {
 	return items
 }
 
-// parseCheckPS는 ps -Ao pid=,ppid=,state=,comm=의 출력을 읽는다. comm에는 공백이 들어갈 수 있다.
+// parseCheckPS는 ps -Ao pid=,ppid=,state=,rss=,comm=의 출력을 읽는다. rss는 KiB이고, comm에는 공백이 들어갈 수 있다.
 func parseCheckPS(output string) []checkProcess {
 	var processes []checkProcess
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 4 {
+		if len(fields) < 5 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(fields[0])
 		ppid, err2 := strconv.Atoi(fields[1])
-		if err1 != nil || err2 != nil || fields[2] == "" {
+		rss, err3 := strconv.ParseUint(fields[3], 10, 64)
+		if err1 != nil || err2 != nil || err3 != nil || fields[2] == "" {
 			continue
 		}
 		// comm은 실행 파일의 경로다. 앱 경로에는 공백이 들어가므로 마지막 / 뒤만 이름으로 쓴다.
-		command := strings.Join(fields[3:], " ")
+		command := strings.Join(fields[4:], " ")
 		if slash := strings.LastIndexByte(command, '/'); slash >= 0 && slash < len(command)-1 {
 			command = command[slash+1:]
 		}
@@ -59,7 +60,7 @@ func parseCheckPS(output string) []checkProcess {
 		if state == "D" {
 			state = "U"
 		}
-		processes = append(processes, checkProcess{PID: pid, PPID: ppid, Command: command, State: state})
+		processes = append(processes, checkProcess{PID: pid, PPID: ppid, Command: command, State: state, RSS: rss << 10})
 	}
 	return processes
 }

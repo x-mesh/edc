@@ -66,7 +66,7 @@ func readDarwinLaunchd(ctx context.Context) ([]svcListItem, error) {
 }
 
 func readDarwinCheckProcesses() ([]checkProcess, error) {
-	output, _, err := runDarwinCheckTool(context.Background(), "/bin/ps", "-Ao", "pid=,ppid=,state=,comm=")
+	output, _, err := runDarwinCheckTool(context.Background(), "/bin/ps", "-Ao", "pid=,ppid=,state=,rss=,comm=")
 	if err != nil {
 		return nil, err
 	}

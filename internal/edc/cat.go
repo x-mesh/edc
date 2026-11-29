@@ -81,7 +81,7 @@ func runCat(args []string) int {
 	if pager != nil {
 		pager.wait()
 		// pager를 끝까지 보지 않고 닫으면 남은 내용을 쓸 곳이 없다. 사용자가 고른 일이라 실패로 보지 않는다.
-		if errors.Is(err, syscall.EPIPE) {
+		if catPagerEnded(err) {
 			err = nil
 		}
 	}
@@ -152,6 +152,12 @@ func startCatPager(command string) *catPager {
 		close(pager.exited)
 	}()
 	return pager
+}
+
+// catPagerEnded는 pager가 입력을 더 받지 않아서 난 쓰기 오류인지 알려 준다. pager가 끝난 직후에는 EPIPE이고,
+// startCatPager의 Wait가 pipe를 닫은 뒤에는 os.ErrClosed다.
+func catPagerEnded(err error) bool {
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed)
 }
 
 // wait는 pager가 끝나기를 기다린 뒤, 모아 둔 문제 줄을 stderr에 쓴다. 종료 상태는 edc가 정하므로 pager의 것은 버린다.
@@ -368,6 +374,9 @@ func (output *catOutput) content(title, name string, source io.Reader, size int6
 			default:
 				output.line(number, catRender(lexer.line(body), output.color)+ending)
 			}
+		} else if continued && output.terminal {
+			// 나누어 읽은 조각에서 입력이 끝났다. 줄바꿈 없이 끝난 다른 마지막 줄처럼 줄을 끝낸다.
+			output.write("\n")
 		}
 		if continued = cut; !cut {
 			number++
@@ -434,7 +443,12 @@ const catLineLimit = 1 << 20
 
 // readCatLine은 줄 하나를 읽는다. 줄이 catLineLimit보다 길면 그만큼에서 끊고 cut을 참으로 돌려준다.
 func readCatLine(reader *bufio.Reader) (line string, cut bool, err error) {
-	var data []byte
+	chunk, err := reader.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return string(chunk), false, err
+	}
+	// 읽기 buffer보다 긴 줄만 모은다. 줄마다 모으면 복사가 한 번 더 들어 280MB 로그의 --mask가 2.0초에서 2.4초로 늘었다.
+	data := bytes.Clone(chunk)
 	for {
 		chunk, err := reader.ReadSlice('\n')
 		data = append(data, chunk...)

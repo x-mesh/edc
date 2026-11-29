@@ -3,6 +3,7 @@ package edc
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"fmt"
 	"hash/maphash"
 	"io"
@@ -86,7 +87,7 @@ func compressRun(args []string, stdin, stdout, stderr *os.File) int {
 	set.SetOutput(stderr)
 	useZstd := set.Bool("zstd", false, T("command.compress.option.zstd"))
 	level := set.Int("l", 0, T("command.compress.option.level"))
-	jobs := set.Int("j", runtime.GOMAXPROCS(0), T("command.compress.option.jobs"))
+	jobs := set.Int("j", 0, T("command.compress.option.jobs"))
 	options := codecOptions{command: "compress", stdin: stdin, stdout: stdout, stderr: stderr}
 	set.BoolVar(&options.toPipe, "c", false, T("command.compress.option.stdout"))
 	set.StringVar(&options.output, "o", "", T("command.compress.option.output"))
@@ -103,6 +104,11 @@ func compressRun(args []string, stdin, stdout, stderr *os.File) int {
 	if *level < 1 || *level > 9 {
 		fmt.Fprintln(stderr, T("compress.error.level", *level))
 		return 2
+	}
+	jobsSet := false
+	set.Visit(func(given *flag.Flag) { jobsSet = jobsSet || given.Name == "j" })
+	if !jobsSet {
+		*jobs = compressDefaultJobs(*useZstd)
 	}
 	if *jobs < 1 {
 		fmt.Fprintln(stderr, T("compress.error.jobs", *jobs))
@@ -538,6 +544,20 @@ func compressGzip(dst io.Writer, src io.Reader, level, jobs int) error {
 // 푼다. 470MB 로그를 12코어로 1~16 MiB 조각에 나눠 재 보니 4 MiB가 가장 빨랐다.
 const zstdChunkSize = 4 << 20
 
+// zstdDefaultJobsLimit은 -j를 주지 않았을 때 zstd를 압축하는 goroutine 수의 상한이다. goroutine 하나에 로그는 16MB,
+// 압축되지 않는 입력은 23MB를 더 쓰므로 CPU 수만큼 띄우면 코어가 많은 host에서 메모리가 그만큼 늘어난다. 1.1GiB 로그를
+// 6코어 12스레드로 재면 8개는 1.4초에 175MB, 12개는 1.5초에 235MB였고, GOMAXPROCS=64에서 64개는 949MB를 썼다.
+const zstdDefaultJobsLimit = 8
+
+// compressDefaultJobs는 -j를 주지 않았을 때 압축하는 goroutine 수다. gzip은 12개가 4개보다 두 배 빠르고 84MB만 써서
+// CPU 수를 그대로 쓴다.
+func compressDefaultJobs(useZstd bool) int {
+	if useZstd {
+		return min(runtime.GOMAXPROCS(0), zstdDefaultJobsLimit)
+	}
+	return runtime.GOMAXPROCS(0)
+}
+
 // newZstdWriter는 jobs가 2 이상이면 조각을 jobs개 goroutine으로 압축한다. Writer 하나는 코어 하나만 써서 470MB 로그가
 // zstd -T0의 0.33초보다 네 배 가까이 느린 1.25초 걸렸다.
 func newZstdWriter(dst io.Writer, level, jobs int) io.WriteCloser {
@@ -545,11 +565,16 @@ func newZstdWriter(dst io.Writer, level, jobs int) io.WriteCloser {
 		return zstd.NewWriter(dst, level)
 	}
 	writer := &zstdParallelWriter{dst: dst, chunks: make(chan zstdChunk), pending: make(chan chan []byte, jobs),
-		spare: make(chan []byte, jobs+1), done: make(chan error, 1)}
+		spare: make(chan []byte, jobs+1), frames: make(chan []byte, jobs+1), done: make(chan error, 1)}
 	for range jobs {
 		writer.workers.Go(func() {
 			for chunk := range writer.chunks {
-				chunk.frame <- zstd.Encode(nil, chunk.data, level)
+				var frame []byte
+				select {
+				case frame = <-writer.frames:
+				default:
+				}
+				chunk.frame <- zstd.Encode(frame[:0], chunk.data, level)
 				select {
 				case writer.spare <- chunk.data[:0]:
 				default:
@@ -567,6 +592,8 @@ type zstdChunk struct {
 }
 
 // zstdParallelWriter는 조각을 받은 순서대로 frame을 쓴다. pending의 용량이 메모리에 두는 조각 수를 제한한다.
+// frames는 다 쓴 frame의 buffer를 다음 조각이 다시 쓰게 한다. 압축되지 않는 1.0GiB 입력을 goroutine 8개로 압축할 때
+// frame마다 새로 할당하면 0.7초에 410MB였고, 다시 쓰면 0.4초에 230MB였다.
 type zstdParallelWriter struct {
 	dst     io.Writer
 	buffer  []byte
@@ -574,6 +601,7 @@ type zstdParallelWriter struct {
 	chunks  chan zstdChunk
 	pending chan chan []byte
 	spare   chan []byte
+	frames  chan []byte
 	done    chan error
 	failed  atomic.Pointer[error]
 	workers sync.WaitGroup
@@ -619,6 +647,10 @@ func (writer *zstdParallelWriter) emit() {
 		}
 		if _, err = writer.dst.Write(data); err != nil {
 			writer.failed.Store(&err)
+		}
+		select {
+		case writer.frames <- data:
+		default:
 		}
 	}
 	writer.done <- err

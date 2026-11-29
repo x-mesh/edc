@@ -311,6 +311,21 @@ func TestCatSplitsALineLongerThanTheLimit(t *testing.T) {
 	}
 }
 
+// 터미널에서는 마지막 줄에 줄바꿈이 없어도 줄을 끝낸다. 길이가 catLineLimit의 배수여서 나누어 읽은 조각으로 끝나는 줄도
+// 같다. 터미널이 아니면 원본에 없는 줄바꿈을 붙이지 않는다.
+func TestCatTerminalEndsALastLineThatWasCut(t *testing.T) {
+	long := strings.Repeat("x", 2*catLineLimit)
+	root := writeCatFiles(t, map[string]string{"min.txt": long, "next.txt": "next\n"})
+	terminal := runCatTest(t, catOutput{terminal: true}, catOptions{}, filepath.Join(root, "min.txt"), filepath.Join(root, "next.txt"))
+	if !terminal.ok || !strings.Contains(terminal.stdout.String(), long+"\n\n==> ") {
+		t.Errorf("terminal: ok=%v, the next path line does not start on its own line, stderr %q", terminal.ok, terminal.stderr.String())
+	}
+	pipe := runCatTest(t, catOutput{numbers: true, color: true}, catOptions{}, filepath.Join(root, "min.txt"))
+	if want := "     1\t" + long; !pipe.ok || pipe.stdout.String() != want {
+		t.Errorf("pipe: ok=%v, %d bytes, want %d, stderr %q", pipe.ok, pipe.stdout.Len(), len(want), pipe.stderr.String())
+	}
+}
+
 // pipe의 -n은 cat -n과 같은 byte를 쓴다. 줄 끝의 \r과 빈 줄은 그대로 두고, 읽기 buffer보다 긴 줄에는 번호를 한 번만
 // 붙이며, 일곱 자리 번호는 여섯 칸을 넘어 그대로 쓴다.
 func TestCatPipeNumbersMatchCatN(t *testing.T) {
@@ -364,6 +379,25 @@ func TestCatPipeNumbersShowAnUnfinishedLine(t *testing.T) {
 	writer.Close()
 	if !<-done || stdout.String() != want {
 		t.Fatalf("after close: stdout %q", stdout.String())
+	}
+}
+
+// pager가 edc보다 먼저 끝나면 그 뒤의 쓰기는 닫힌 pipe에 닿는다. 사용자가 pager를 닫은 것이라 EPIPE처럼 실패로 보지 않는다.
+// 끝나지 않는 입력을 less로 보다가 q로 닫으면 이 경우가 된다.
+func TestCatPagerEndingFirstIsNotAFailure(t *testing.T) {
+	if _, err := exec.LookPath("true"); err != nil {
+		t.Skip("true is not available")
+	}
+	pager := startCatPager("true")
+	if pager == nil {
+		t.Fatal("true did not start")
+	}
+	<-pager.exited
+	if _, err := pager.stdin.Write([]byte("late line\n")); err == nil || !catPagerEnded(err) {
+		t.Errorf("a write after the pager ended: %v, want an error that is not a failure", err)
+	}
+	if !catPagerEnded(syscall.EPIPE) || catPagerEnded(nil) || catPagerEnded(io.ErrShortWrite) {
+		t.Error("only a write to a pager that takes no more input is forgiven")
 	}
 }
 

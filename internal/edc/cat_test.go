@@ -367,6 +367,25 @@ func TestCatPipeNumbersShowAnUnfinishedLine(t *testing.T) {
 	}
 }
 
+// pager가 edc보다 먼저 끝나면 그 뒤의 쓰기는 닫힌 pipe에 닿는다. 사용자가 pager를 닫은 것이라 EPIPE처럼 실패로 보지 않는다.
+// 끝나지 않는 입력을 less로 보다가 q로 닫으면 이 경우가 된다.
+func TestCatPagerEndingFirstIsNotAFailure(t *testing.T) {
+	if _, err := exec.LookPath("true"); err != nil {
+		t.Skip("true is not available")
+	}
+	pager := startCatPager("true")
+	if pager == nil {
+		t.Fatal("true did not start")
+	}
+	<-pager.exited
+	if _, err := pager.stdin.Write([]byte("late line\n")); err == nil || !catPagerEnded(err) {
+		t.Errorf("a write after the pager ended: %v, want an error that is not a failure", err)
+	}
+	if !catPagerEnded(syscall.EPIPE) || catPagerEnded(nil) || catPagerEnded(io.ErrShortWrite) {
+		t.Error("only a write to a pager that takes no more input is forgiven")
+	}
+}
+
 // TestCatPagerHelper는 아래 시험이 띄우는 process다. pager가 떠 있는 동안 받은 Ctrl-C로는 죽지 않고, pager가 끝난 뒤의
 // Ctrl-C로는 죽어야 한다.
 func TestCatPagerHelper(t *testing.T) {

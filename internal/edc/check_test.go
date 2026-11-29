@@ -96,6 +96,11 @@ func TestCheckProcessesGroupsZombiesByParent(t *testing.T) {
 	if result := checkProcesses(facts); result.Status != StatusWarn || !strings.Contains(result.Summary, "dd(77)") || result.Next != "edc proc 77" {
 		t.Fatalf("blocked process = %+v", result)
 	}
+	// D 상태가 여럿이면 요약에서 먼저 적는 process를 연다.
+	facts.Processes = append(facts.Processes, checkProcess{PID: 78, PPID: 1, Command: "gm", State: "D"})
+	if result := checkProcesses(facts); !strings.Contains(result.Summary, "dd(77), gm(78)") || result.Next != "edc proc 77" {
+		t.Fatalf("blocked processes = %+v", result)
+	}
 	// zombie와 D 상태가 함께 있으면 요약에서 먼저 적는 zombie의 부모를 연다.
 	facts.Processes = append(facts.Processes, checkProcess{PID: 950, PPID: 812, Command: "worker", State: "Z"})
 	if result := checkProcesses(facts); result.Next != "edc proc 812" {

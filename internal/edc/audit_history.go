@@ -402,6 +402,7 @@ func auditHistoryDisabled(facts auditFacts) Result {
 			lines = append(lines, fmt.Sprintf("%s:%d  %s", setting.Path, setting.Line, setting.Statement))
 		}
 		result = auditResult(id, StatusWarn, T("audit.history.disabled_bad", len(lines)))
+		result.Next = "ls -la " + quoteLocalShellWord(facts.History.Settings[0].Path)
 		result.Evidence = []Evidence{{Label: T("audit.evidence.settings"), Value: strings.Join(lines, "\n")}}
 	}
 	if facts.History.Skipped > 0 {

@@ -570,6 +570,56 @@ func TestAuditFindingsCarryTheirValues(t *testing.T) {
 	}
 }
 
+// warn·fail의 next는 근거에 없는 것을 보여 주는 읽기 전용 명령이다. 찾은 항목이 여럿이면 첫 항목을 연다.
+func TestAuditFindingsNameTheNextCommand(t *testing.T) {
+	const sysctlFiles = " /etc/sysctl.conf /etc/sysctl.d /usr/lib/sysctl.d /run/sysctl.d"
+	passwd := []auditPasswd{{Name: "root"}, {Name: "toor"}, {Name: "alice", UID: 1001}}
+	for name, test := range map[string]struct {
+		result Result
+		next   string
+	}{
+		"ip forward":          {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.ipv4.ip_forward"}), "grep -rnsF net.ipv4.ip_forward" + sysctlFiles},
+		"ip forward on a VM":  {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.ipv4.ip_forward", VMContainers: true}), "grep -rnsF net.ipv4.ip_forward" + sysctlFiles},
+		"ip forward on macOS": {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.inet.ip.forwarding"}), ""},
+		"key files": {auditAuthorizedKeys(auditFacts{KeyFiles: []auditFile{
+			{Path: "/root/.ssh/authorized_keys", Keys: true},
+			{Path: "/home/a b/.ssh/authorized_keys", Keys: true, Mode: 0o022},
+			{Path: "/home/c/.ssh/authorized_keys", Keys: true, BadOwner: true},
+		}}), "ls -ld '/home/a b/.ssh/authorized_keys'"},
+		"uid 0":               {auditUID0(auditFacts{Passwd: passwd}), "id toor"},
+		"sudo":                {auditSudo(auditFacts{Sudo: []string{"/etc/sudoers.d/90-ops: ops ALL=(ALL) NOPASSWD: ALL", "/etc/sudoers: %sudo ALL=(ALL:ALL) NOPASSWD: ALL"}}), "sudo grep -n NOPASSWD /etc/sudoers.d/90-ops"},
+		"root groups":         {auditRootGroups(auditFacts{Passwd: passwd, RootGroups: map[string][]string{"lxd": {"toor"}, "docker": {"alice", "toor"}}}), "id alice"},
+		"lxd only":            {auditRootGroups(auditFacts{Passwd: passwd, RootGroups: map[string][]string{"lxd": {"toor"}}}), "id toor"},
+		"sensitive":           {auditSensitiveModes(auditFacts{Sensitive: []auditFile{{Path: "/etc/passwd"}, {Path: "/etc/shadow", Mode: 0o004}}}), "ls -l /etc/shadow"},
+		"path":                {auditPath(auditFacts{PathBad: []string{`"."`, "/usr/local/bin"}}), "ls -la /usr/local/bin"},
+		"path, relative only": {auditPath(auditFacts{PathBad: []string{`"."`}}), ""},
+		"sysctl":              {auditKernelSysctl(auditFacts{Sysctl: map[string]string{"kernel.randomize_va_space": "2", "kernel.kptr_restrict": "0", "kernel.dmesg_restrict": "0"}}), "grep -rnsF kernel.kptr_restrict" + sysctlFiles},
+		"history":             {auditHistoryDisabled(auditFacts{History: auditHistory{Settings: []auditHistorySetting{{Path: "/home/ops/.bashrc", Line: 42, Statement: "HISTSIZE=0"}}}}), "ls -la /home/ops/.bashrc"},
+	} {
+		if test.result.Status != StatusWarn && test.result.Status != StatusFail {
+			t.Errorf("%s: status = %s", name, test.result.Status)
+		}
+		if test.result.Next != test.next {
+			t.Errorf("%s: next = %q, want %q", name, test.result.Next, test.next)
+		}
+	}
+	// 문제가 없으면 next도 없다.
+	for name, result := range map[string]Result{
+		"ip forward": auditIPForward(auditFacts{IPForward: "0"}),
+		"key files":  auditAuthorizedKeys(auditFacts{KeyFiles: []auditFile{{Path: "/root/.ssh/authorized_keys", Keys: true}}}),
+		"uid 0":      auditUID0(auditFacts{Passwd: passwd[:1]}),
+		"sudo":       auditSudo(auditFacts{}),
+		"sensitive":  auditSensitiveModes(auditFacts{Sensitive: []auditFile{{Path: "/etc/passwd"}}}),
+		"path":       auditPath(auditFacts{}),
+		"sysctl":     auditKernelSysctl(auditFacts{Sysctl: map[string]string{"kernel.randomize_va_space": "2"}}),
+		"history":    auditHistoryDisabled(auditFacts{}),
+	} {
+		if result.Status != StatusPass || result.Next != "" {
+			t.Errorf("%s: pass = %+v", name, result)
+		}
+	}
+}
+
 // warn·fail은 근거를 가져야 한다. 요약에 다 담기지 않는 값을 근거에서 보인다.
 func TestAuditAccountAndPathFindingsCarryEvidence(t *testing.T) {
 	passwd := []auditPasswd{{Name: "alice", UID: 1001, GID: 1001, Home: "/home/alice", Shell: "/bin/bash"}, {Name: "svc", UID: 998, GID: 998, Home: "/", Shell: "/usr/sbin/nologin"}}

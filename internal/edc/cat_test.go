@@ -393,11 +393,24 @@ func TestCatPagerEndingFirstIsNotAFailure(t *testing.T) {
 		t.Fatal("true did not start")
 	}
 	<-pager.exited
-	if _, err := pager.stdin.Write([]byte("late line\n")); err == nil || !catPagerEnded(err) {
-		t.Errorf("a write after the pager ended: %v, want an error that is not a failure", err)
+	output := &catOutput{stdout: bufio.NewWriter(pager.stdin), stderr: &pager.held, terminal: true}
+	if !output.content(catStdinTitle, "", strings.NewReader("late line\n"), -1) {
+		t.Error("a write failure is not a problem with the input")
 	}
-	if !catPagerEnded(syscall.EPIPE) || catPagerEnded(nil) || catPagerEnded(io.ErrShortWrite) {
-		t.Error("only a write to a pager that takes no more input is forgiven")
+	if err := output.stdout.Flush(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("a write after the pager ended: %v, want os.ErrClosed", err)
+	}
+	if err := catFinish(output, pager); err != nil {
+		t.Errorf("catFinish after the pager ended: %v, want no failure", err)
+	}
+	if err := catFinish(&catOutput{failed: syscall.EPIPE}, pager); err != nil {
+		t.Errorf("catFinish with EPIPE from the pager: %v, want no failure", err)
+	}
+	if err := catFinish(&catOutput{failed: io.ErrShortWrite}, pager); err == nil {
+		t.Error("catFinish forgave a write error that the pager did not cause")
+	}
+	if err := catFinish(&catOutput{failed: os.ErrClosed}, nil); err == nil {
+		t.Error("catFinish forgave a closed stdout without a pager")
 	}
 }
 

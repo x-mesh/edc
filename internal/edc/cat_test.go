@@ -311,6 +311,21 @@ func TestCatSplitsALineLongerThanTheLimit(t *testing.T) {
 	}
 }
 
+// 터미널에서는 마지막 줄에 줄바꿈이 없어도 줄을 끝낸다. 길이가 catLineLimit의 배수여서 나누어 읽은 조각으로 끝나는 줄도
+// 같다. 터미널이 아니면 원본에 없는 줄바꿈을 붙이지 않는다.
+func TestCatTerminalEndsALastLineThatWasCut(t *testing.T) {
+	long := strings.Repeat("x", 2*catLineLimit)
+	root := writeCatFiles(t, map[string]string{"min.txt": long, "next.txt": "next\n"})
+	terminal := runCatTest(t, catOutput{terminal: true}, catOptions{}, filepath.Join(root, "min.txt"), filepath.Join(root, "next.txt"))
+	if !terminal.ok || !strings.Contains(terminal.stdout.String(), long+"\n\n==> ") {
+		t.Errorf("terminal: ok=%v, the next path line does not start on its own line, stderr %q", terminal.ok, terminal.stderr.String())
+	}
+	pipe := runCatTest(t, catOutput{numbers: true, color: true}, catOptions{}, filepath.Join(root, "min.txt"))
+	if want := "     1\t" + long; !pipe.ok || pipe.stdout.String() != want {
+		t.Errorf("pipe: ok=%v, %d bytes, want %d, stderr %q", pipe.ok, pipe.stdout.Len(), len(want), pipe.stderr.String())
+	}
+}
+
 // pipe의 -n은 cat -n과 같은 byte를 쓴다. 줄 끝의 \r과 빈 줄은 그대로 두고, 읽기 buffer보다 긴 줄에는 번호를 한 번만
 // 붙이며, 일곱 자리 번호는 여섯 칸을 넘어 그대로 쓴다.
 func TestCatPipeNumbersMatchCatN(t *testing.T) {

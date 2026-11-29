@@ -374,6 +374,9 @@ func (output *catOutput) content(title, name string, source io.Reader, size int6
 			default:
 				output.line(number, catRender(lexer.line(body), output.color)+ending)
 			}
+		} else if continued && output.terminal {
+			// 나누어 읽은 조각에서 입력이 끝났다. 줄바꿈 없이 끝난 다른 마지막 줄처럼 줄을 끝낸다.
+			output.write("\n")
 		}
 		if continued = cut; !cut {
 			number++

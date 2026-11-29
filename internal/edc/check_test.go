@@ -83,7 +83,8 @@ func TestCheckProcessesGroupsZombiesByParent(t *testing.T) {
 		{PID: 950, PPID: 1, Command: "cron", State: "Z"},
 	}}
 	result := checkProcesses(facts)
-	if result.Status != StatusWarn || result.Next != "edc top" {
+	// next는 zombie를 가장 많이 남긴 부모를 연다.
+	if result.Status != StatusWarn || result.Next != "edc proc 812" {
 		t.Fatalf("result = %+v", result)
 	}
 	// 가장 많이 남긴 부모가 먼저 온다.
@@ -92,8 +93,13 @@ func TestCheckProcessesGroupsZombiesByParent(t *testing.T) {
 	}
 
 	facts.Processes = append(facts.Processes[:2], checkProcess{PID: 77, PPID: 1, Command: "dd", State: "D"})
-	if result := checkProcesses(facts); result.Status != StatusWarn || !strings.Contains(result.Summary, "dd(77)") {
+	if result := checkProcesses(facts); result.Status != StatusWarn || !strings.Contains(result.Summary, "dd(77)") || result.Next != "edc proc 77" {
 		t.Fatalf("blocked process = %+v", result)
+	}
+	// zombie와 D 상태가 함께 있으면 요약에서 먼저 적는 zombie의 부모를 연다.
+	facts.Processes = append(facts.Processes, checkProcess{PID: 950, PPID: 812, Command: "worker", State: "Z"})
+	if result := checkProcesses(facts); result.Next != "edc proc 812" {
+		t.Fatalf("zombie and blocked process = %+v", result)
 	}
 	if result := checkProcesses(checkFacts{Processes: facts.Processes[:2]}); result.Status != StatusPass {
 		t.Fatalf("healthy processes = %+v", result)

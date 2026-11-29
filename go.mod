@@ -16,7 +16,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/ulikunitz/xz v0.5.17
 	github.com/vishvananda/netlink v1.3.1
-	github.com/x-mesh/fastcompress v0.5.0
+	github.com/x-mesh/fastcompress v0.7.3
 	golang.org/x/arch v0.28.0
 	golang.org/x/crypto v0.55.0
 	golang.org/x/net v0.58.0

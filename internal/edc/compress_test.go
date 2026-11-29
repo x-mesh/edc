@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -186,6 +187,19 @@ func (writer *codecFailingWriter) Write(data []byte) (int, error) {
 		return 0, errors.New("disk full")
 	}
 	return len(data), nil
+}
+
+// -j를 주지 않으면 zstd는 코어가 많아도 goroutine을 zstdDefaultJobsLimit개까지만 쓴다. goroutine마다 메모리를 쓰기
+// 때문이다. gzip은 CPU 수를 그대로 쓴다.
+func TestCompressDefaultJobsBoundZstdOnly(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(64))
+	if zstdJobs, gzipJobs := compressDefaultJobs(true), compressDefaultJobs(false); zstdJobs != zstdDefaultJobsLimit || gzipJobs != 64 {
+		t.Errorf("64 CPUs: zstd %d, gzip %d, want %d and 64", zstdJobs, gzipJobs, zstdDefaultJobsLimit)
+	}
+	runtime.GOMAXPROCS(2)
+	if zstdJobs, gzipJobs := compressDefaultJobs(true), compressDefaultJobs(false); zstdJobs != 2 || gzipJobs != 2 {
+		t.Errorf("2 CPUs: zstd %d, gzip %d, want 2 and 2", zstdJobs, gzipJobs)
+	}
 }
 
 // 출력이 실패하면 남은 조각을 기다리며 멈추지 않고 그 오류를 돌려준다.

@@ -658,11 +658,16 @@ func checkProcessStates(facts checkFacts) Result {
 	}
 	zombies := map[int]int{}
 	var blocked []string
+	// next는 요약에서 가장 먼저 적는 process 하나를 연다.
+	next := ""
 	for _, process := range facts.Processes {
 		switch process.State {
 		case "Z":
 			zombies[process.PPID]++
 		case "D":
+			if len(blocked) == 0 {
+				next = checkProcessCommand(process.PID)
+			}
 			blocked = append(blocked, fmt.Sprintf("%s(%d)", process.Command, process.PID))
 		}
 	}
@@ -686,12 +691,15 @@ func checkProcessStates(facts checkFacts) Result {
 			names = append(names, fmt.Sprintf("%s(%d) ×%d", commands[parent], parent, zombies[parent]))
 		}
 		issues.add(StatusWarn, T("check.process.zombie", total, checkNames(names)))
+		next = checkProcessCommand(parents[0])
 	}
 	if len(blocked) > 0 {
 		issues.add(StatusWarn, T("check.process.blocked", len(blocked), checkNames(blocked)))
 	}
-	return issues.result(id, T("check.process.ok", len(facts.Processes)), "edc top")
+	return issues.result(id, T("check.process.ok", len(facts.Processes)), next)
 }
+
+func checkProcessCommand(pid int) string { return fmt.Sprintf("edc proc %d", pid) }
 
 func checkMemory(facts checkFacts, policy checkPolicy) Result {
 	const id = "memory"

@@ -18,7 +18,7 @@ const checkTestRemoteReport = `{
   "tool": {"name": "edc", "version": "0.68.0"},
   "results": [
     {"probe": "check.service", "status": "fail", "summary": "1 failed units: nginx.service", "next": "edc svc nginx.service"},
-    {"probe": "check.process", "status": "warn", "summary": "1 defunct processes, by parent: python3(812) ×1", "next": "edc top"},
+    {"probe": "check.process", "status": "warn", "summary": "1 defunct processes, by parent: python3(812) ×1", "next": "edc proc 812"},
     {"probe": "check.memory", "status": "pass", "summary": "available 1 GB of 2 GB (50%)"}
   ]
 }`

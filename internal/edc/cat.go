@@ -74,18 +74,7 @@ func runCat(args []string) int {
 	}
 	output.stdout = bufio.NewWriter(target)
 	ok := catPaths(output, paths, options)
-	err := output.failed
-	if err == nil {
-		err = output.stdout.Flush()
-	}
-	if pager != nil {
-		pager.wait()
-		// pager를 끝까지 보지 않고 닫으면 남은 내용을 쓸 곳이 없다. 사용자가 고른 일이라 실패로 보지 않는다.
-		if catPagerEnded(err) {
-			err = nil
-		}
-	}
-	if err != nil {
+	if err := catFinish(output, pager); err != nil {
 		fmt.Fprintln(os.Stderr, T("cat.failed", err))
 		return 1
 	}
@@ -93,6 +82,23 @@ func runCat(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// catFinish는 남은 출력을 내보내고 pager가 끝나기를 기다린 뒤, 실패로 볼 쓰기 오류를 돌려준다. pager는 nil일 수 있다.
+func catFinish(output *catOutput, pager *catPager) error {
+	err := output.failed
+	if err == nil {
+		err = output.stdout.Flush()
+	}
+	if pager == nil {
+		return err
+	}
+	pager.wait()
+	// pager를 끝까지 보지 않고 닫으면 남은 내용을 쓸 곳이 없다. 사용자가 고른 일이라 실패로 보지 않는다.
+	if catPagerEnded(err) {
+		return nil
+	}
+	return err
 }
 
 // catPagerCommand는 -p로 출력을 넘길 pager 명령이다. 빈 문자열이면 pager를 쓰지 않는다. PAGER를 비우거나 cat으로 두면

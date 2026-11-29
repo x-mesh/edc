@@ -24,6 +24,7 @@ check:
   memory:
     pressure: "memory pressure %s、%s"
     available: "利用可能メモリ %s / %s (%.0f%%)"
+    evidence_largest: "メモリを最も多く使う process"
   disk:
     usage: "%s 使用率 %.0f%%"
     inodes: "%s inode 使用率 %.0f%%"

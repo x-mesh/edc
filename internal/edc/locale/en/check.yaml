@@ -24,6 +24,7 @@ check:
   memory:
     pressure: "memory pressure %s, %s"
     available: "available %s of %s (%.0f%%)"
+    evidence_largest: "largest processes"
   disk:
     usage: "%s %.0f%% used"
     inodes: "%s inodes %.0f%% used"

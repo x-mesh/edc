@@ -72,7 +72,7 @@ func readCheckProcesses() ([]checkProcess, error) {
 		stat, valid := parseLinuxProcessStat(pid, string(data))
 		ppid, _, parents := parseLinuxProcessParents(string(data))
 		if valid && parents {
-			processes = append(processes, checkProcess{PID: pid, PPID: ppid, Command: stat.Command, State: stat.State})
+			processes = append(processes, checkProcess{PID: pid, PPID: ppid, Command: stat.Command, State: stat.State, RSS: stat.RSSPages * uint64(os.Getpagesize())})
 		}
 	}
 	if len(processes) == 0 {

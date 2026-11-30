@@ -88,7 +88,7 @@ Stop and report only when a step cannot continue: a failed check that the PR can
    ```
    The loop ends when the `reviewer` row is there and no row is pending. The `reviewer` check registers some minutes after the build checks, so six passes with no `reviewer` row are not a pass. An empty result is not a pass either: right after the PR opens, no check is registered yet.
    - Do not use the exit code of `gh pr checks` as the condition. It is 8 while a check is pending, and the help text does not give the code for a failed check. A loop that needs zero can wait without end on a failed `reviewer`.
-   - A `fail` row ends the loop. Read the rows before the merge.
+   - A `fail` or `cancel` row ends the loop. Read the rows before the merge. GitHub cancels a job when no runner takes it in 15 minutes, with the annotation `The job was not acquired by Runner`. Run that job again with `gh run rerun <run-id> --failed`, then wait again.
    - If the loop prints `gave up`, read `gh pr checks <n>` and report what is missing. Do not merge.
 8. If the `reviewer` check fails, read the review. Use the API: `gh api repos/x-mesh/edc/pulls/<n>/reviews`, then `gh api repos/x-mesh/edc/pulls/<n>/reviews/<id> --jq .body`. `gh pr view --json reviews` prints nothing useful for it.
    - The `blocking` section ("차단") stops the merge. The other findings do not. Leave them open.

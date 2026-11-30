@@ -76,11 +76,20 @@ Stop and report only when a step cannot continue: a failed check that the PR can
    - Base `main`, head `develop`, title `release: v<version>`, English body. Read the last release PR for the shape: `gh pr list --state merged --base main --limit 1`.
    - List the PR numbers, then one bullet for each change that a user sees, then a `Verification:` list.
    - In `Verification`, name the commit SHA that step 3 ran on. After the head of `develop` moves, run step 3 again and put the new SHA in the body (`gh pr edit <n> --body-file <file>`).
-7. Wait for the checks of the release PR. Run the wait as a background command with an `until` loop. Do not chain `sleep` in the foreground.
+7. Wait for the checks of the release PR. Run the wait as a background command. Do not chain `sleep` in the foreground.
    ```bash
-   until out=$(gh pr checks <n> 2>/dev/null) && [ -n "$out" ] && ! echo "$out" | grep -q pending; do sleep 15; done; echo "$out"
+   ok=""
+   for i in $(seq 1 120); do
+     out=$(gh pr checks <n> --json name,bucket -q '.[] | "\(.bucket) \(.name)"' 2>/dev/null)
+     if echo "$out" | grep -q ' reviewer$' && ! echo "$out" | grep -q '^pending '; then ok=1; break; fi
+     sleep 15
+   done
+   echo "$out"; [ -n "$ok" ] || echo "gave up after 30 minutes: no reviewer check, or checks still pending"
    ```
-   Right after the PR opens, `gh pr checks` prints nothing because the checks are not registered yet. An empty result is not a pass.
+   The loop ends when the `reviewer` row is there and no row is pending. The `reviewer` check registers some minutes after the build checks, so six passes with no `reviewer` row are not a pass. An empty result is not a pass either: right after the PR opens, no check is registered yet.
+   - Do not use the exit code of `gh pr checks` as the condition. It is 8 while a check is pending, and the help text does not give the code for a failed check. A loop that needs zero can wait without end on a failed `reviewer`.
+   - A `fail` row ends the loop. Read the rows before the merge.
+   - If the loop prints `gave up`, read `gh pr checks <n>` and report what is missing. Do not merge.
 8. If the `reviewer` check fails, read the review. Use the API: `gh api repos/x-mesh/edc/pulls/<n>/reviews`, then `gh api repos/x-mesh/edc/pulls/<n>/reviews/<id> --jq .body`. `gh pr view --json reviews` prints nothing useful for it.
    - The `blocking` section ("차단") stops the merge. The other findings do not. Leave them open.
    - Fix a blocker in a separate branch from `develop` and open a PR into `develop`. Do not commit to the release PR. Wait for its checks, merge it, then run `git-kit pull`.

@@ -83,7 +83,8 @@ func TestCheckProcessesGroupsZombiesByParent(t *testing.T) {
 		{PID: 950, PPID: 1, Command: "cron", State: "Z"},
 	}}
 	result := checkProcesses(facts)
-	if result.Status != StatusWarn || result.Next != "edc top" {
+	// next는 zombie를 가장 많이 남긴 부모를 연다.
+	if result.Status != StatusWarn || result.Next != "edc proc 812" {
 		t.Fatalf("result = %+v", result)
 	}
 	// 가장 많이 남긴 부모가 먼저 온다.
@@ -92,8 +93,18 @@ func TestCheckProcessesGroupsZombiesByParent(t *testing.T) {
 	}
 
 	facts.Processes = append(facts.Processes[:2], checkProcess{PID: 77, PPID: 1, Command: "dd", State: "D"})
-	if result := checkProcesses(facts); result.Status != StatusWarn || !strings.Contains(result.Summary, "dd(77)") {
+	if result := checkProcesses(facts); result.Status != StatusWarn || !strings.Contains(result.Summary, "dd(77)") || result.Next != "edc proc 77" {
 		t.Fatalf("blocked process = %+v", result)
+	}
+	// D 상태가 여럿이면 요약에서 먼저 적는 process를 연다.
+	facts.Processes = append(facts.Processes, checkProcess{PID: 78, PPID: 1, Command: "gm", State: "D"})
+	if result := checkProcesses(facts); !strings.Contains(result.Summary, "dd(77), gm(78)") || result.Next != "edc proc 77" {
+		t.Fatalf("blocked processes = %+v", result)
+	}
+	// zombie와 D 상태가 함께 있으면 요약에서 먼저 적는 zombie의 부모를 연다.
+	facts.Processes = append(facts.Processes, checkProcess{PID: 950, PPID: 812, Command: "worker", State: "Z"})
+	if result := checkProcesses(facts); result.Next != "edc proc 812" {
+		t.Fatalf("zombie and blocked process = %+v", result)
 	}
 	if result := checkProcesses(checkFacts{Processes: facts.Processes[:2]}); result.Status != StatusPass {
 		t.Fatalf("healthy processes = %+v", result)
@@ -112,6 +123,38 @@ func TestCheckMemoryUsesAvailableShare(t *testing.T) {
 	}
 	if result := checkMemory(checkFacts{MemoryErr: fs.ErrPermission}, checkTestPolicy); result.Status != StatusSkip {
 		t.Fatalf("unreadable meminfo = %+v", result)
+	}
+}
+
+func TestCheckMemoryOpensTheLargestProcess(t *testing.T) {
+	low := infoMemory{Total: 100 << 20, Available: 4 << 20}
+	facts := checkFacts{Memory: low, Processes: []checkProcess{
+		{PID: 1, Command: "systemd", RSS: 8 << 20},
+		{PID: 40, Command: "java", RSS: 60 << 20},
+		{PID: 41, Command: "kthreadd"},
+		{PID: 52, Command: "postgres", RSS: 20 << 20},
+		{PID: 60, Command: "sshd", RSS: 4 << 20},
+	}}
+	result := checkMemory(facts, checkTestPolicy)
+	if result.Status != StatusFail || result.Next != "edc proc 40" {
+		t.Fatalf("result = %+v", result)
+	}
+	// 근거는 많이 쓰는 순서로 몇 개만 적고, memory가 없는 kernel thread는 뺀다.
+	if len(result.Evidence) != 1 || result.Evidence[0].Value != "java(40)  60.0 MB\npostgres(52)  20.0 MB\nsystemd(1)  8.0 MB" {
+		t.Fatalf("evidence = %+v", result.Evidence)
+	}
+	// process 목록을 읽지 못했으면 근거 없이 edc top으로 보낸다.
+	if result := checkMemory(checkFacts{Memory: low}, checkTestPolicy); result.Next != "edc top" || len(result.Evidence) != 0 {
+		t.Fatalf("no process list = %+v", result)
+	}
+	facts.Memory.Available = 50 << 20
+	if result := checkMemory(facts, checkTestPolicy); result.Status != StatusPass || result.Next != "" || len(result.Evidence) != 0 {
+		t.Fatalf("enough memory = %+v", result)
+	}
+	// macOS는 pressure 단계로 판정해도 같은 process를 연다.
+	facts.MemoryPressure = topMemoryPressureWarn
+	if result := checkMemory(facts, checkTestPolicy); result.Status != StatusWarn || result.Next != "edc proc 40" || len(result.Evidence) != 1 {
+		t.Fatalf("memory pressure = %+v", result)
 	}
 }
 

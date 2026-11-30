@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -102,7 +101,7 @@ func runPack(args []string) int {
 func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	set := newFlagSet("pack")
 	set.SetOutput(stderr)
-	options := packOptions{stdout: stdout, stderr: stderr, jobs: runtime.GOMAXPROCS(0)}
+	options := packOptions{stdout: stdout, stderr: stderr}
 	compress := set.Bool("z", false, T("command.pack.option.compress"))
 	extract := set.Bool("x", false, T("command.pack.option.extract"))
 	set.BoolVar(&options.list, "l", false, T("command.pack.option.list"))
@@ -122,6 +121,7 @@ func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	levelSet := false
 	set.Visit(func(given *flag.Flag) { levelSet = levelSet || given.Name == "level" })
+	options.jobs = compressDefaultJobs(options.useZstd)
 	// 진행 줄은 고쳐 쓰는 한 줄이라 터미널에서만 그린다. pipe나 파일로 남기는 로그에는 판단 줄과 항목 줄만 쓴다.
 	if file, ok := stderr.(*os.File); ok && isTerminal(file) {
 		report.live, report.color = true, richEnabled(file)

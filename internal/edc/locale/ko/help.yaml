@@ -903,7 +903,7 @@ command:
     option:
       zstd: ".gz 대신 .zst로 씀"
       level: "수준 1(빠름)~9(작음), 기본값은 gzip 6, zstd 3"
-      jobs: "압축하는 goroutine 수, 기본값은 CPU 수"
+      jobs: "압축하는 goroutine 수, 기본값은 CPU 수이고 zstd는 최대 8"
       stdout: "stdout으로 쓰고 입력을 남김"
       output: "출력 경로, 입력이 하나일 때"
       remove: "출력을 다 쓰고 fsync한 뒤 입력을 지움"

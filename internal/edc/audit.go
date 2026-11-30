@@ -1405,10 +1405,21 @@ func auditFirewallResult(facts auditFacts) Result {
 	return result
 }
 
+// auditSysctlSourceNext는 sysctl 값을 정한 설정 파일을 찾는 명령이다. 줄이 나오지 않으면 그 값은 커널 기본값이거나 실행 중에 바뀐 값이다.
+func auditSysctlSourceNext(name string) string {
+	return "grep -rnsF " + quoteLocalShellWord(name) + " /etc/sysctl.conf /etc/sysctl.d /usr/lib/sysctl.d /run/sysctl.d"
+}
+
 func auditIPForward(facts auditFacts) Result {
 	const id = "net.ip_forward"
+	name := cmp.Or(facts.IPForwardName, "net.ipv4.ip_forward")
 	if facts.IPForwardErr != nil {
-		return auditSkip(id, cmp.Or(facts.IPForwardName, "net.ipv4.ip_forward"), facts.IPForwardErr)
+		return auditSkip(id, name, facts.IPForwardErr)
+	}
+	// macOS는 sysctl.d가 없어 값을 정한 파일을 찾는 명령을 적지 않는다.
+	next := ""
+	if strings.HasPrefix(name, "net.ipv4.") {
+		next = auditSysctlSourceNext(name)
 	}
 	switch {
 	case facts.IPForward == "0":
@@ -1417,6 +1428,7 @@ func auditIPForward(facts auditFacts) Result {
 		return auditResult(id, StatusPass, T("audit.net.forward_container", facts.ContainerHost))
 	case facts.VMContainers:
 		result := auditResult(id, StatusWarn, T("audit.net.forward_on_host"))
+		result.Next = next
 		result.Evidence = []Evidence{{Label: T("audit.evidence.values"), Value: facts.IPForwardName + " = " + facts.IPForward}}
 		return result
 	default:
@@ -1425,7 +1437,8 @@ func auditIPForward(facts auditFacts) Result {
 			markers = append(markers, marker.path)
 		}
 		result := auditResult(id, StatusWarn, T("audit.net.forward_on"))
-		result.Evidence = []Evidence{{Label: T("audit.evidence.values"), Value: cmp.Or(facts.IPForwardName, "net.ipv4.ip_forward") + " = " + facts.IPForward + "\n" + T("audit.net.forward_markers", strings.Join(markers, ", "))}}
+		result.Next = next
+		result.Evidence = []Evidence{{Label: T("audit.evidence.values"), Value: name + " = " + facts.IPForward + "\n" + T("audit.net.forward_markers", strings.Join(markers, ", "))}}
 		return result
 	}
 }
@@ -1523,6 +1536,7 @@ func auditAuthorizedKeys(facts auditFacts) Result {
 		return auditSkip(id, facts.passwdSource(), facts.PasswdErr)
 	}
 	var bad []string
+	firstBad := ""
 	keys := 0
 	for _, file := range facts.KeyFiles {
 		if file.Keys {
@@ -1536,6 +1550,9 @@ func auditAuthorizedKeys(facts auditFacts) Result {
 			problems = append(problems, T("audit.evidence.other_owner"))
 		}
 		if len(problems) > 0 {
+			if len(bad) == 0 {
+				firstBad = file.Path
+			}
 			bad = append(bad, file.Path+"  "+strings.Join(problems, ", "))
 		}
 	}
@@ -1545,6 +1562,7 @@ func auditAuthorizedKeys(facts auditFacts) Result {
 	} else {
 		result = auditResult(id, StatusFail, T("audit.ssh.keys_bad", len(bad)))
 		result.Error = &DiagnosticError{Kind: "permission", Message: result.Summary}
+		result.Next = "ls -ld " + quoteLocalShellWord(firstBad)
 		result.Evidence = []Evidence{{Label: T("audit.evidence.files"), Value: strings.Join(bad, "\n")}}
 	}
 	if facts.KeySkipped > 0 {
@@ -1583,6 +1601,7 @@ func auditUID0(facts auditFacts) Result {
 	}
 	result := auditResult(id, StatusFail, T("audit.account.uid0_bad", strings.Join(others, ", ")))
 	result.Error = &DiagnosticError{Kind: "account", Message: result.Summary}
+	result.Next = "id " + quoteLocalShellWord(others[0])
 	result.Evidence = []Evidence{{Label: T("audit.evidence.accounts"), Value: auditAccountLines(facts.Passwd, others)}}
 	return result
 }
@@ -1611,6 +1630,10 @@ func auditSudo(facts auditFacts) Result {
 		return auditResult(id, StatusPass, T("audit.account.sudo_ok"))
 	}
 	result := auditResult(id, StatusWarn, T("audit.account.sudo_bad", len(facts.Sudo)))
+	// 규칙 줄은 readSudoersFile이 "<파일>: <규칙>"으로 적는다. 근거에 없는 줄 번호를 그 파일에서 찾는다.
+	if file, _, found := strings.Cut(facts.Sudo[0], ": "); found {
+		result.Next = "sudo grep -n NOPASSWD " + quoteLocalShellWord(file)
+	}
 	result.Evidence = []Evidence{{Label: T("audit.evidence.rules"), Value: strings.Join(facts.Sudo, "\n")}}
 	return result
 }
@@ -1624,8 +1647,12 @@ func auditRootGroups(facts auditFacts) Result {
 		return auditResult(id, StatusPass, T("audit.account.groups_ok"))
 	}
 	var parts, lines []string
+	next := ""
 	for _, group := range []string{"docker", "lxd"} {
 		if members := facts.RootGroups[group]; len(members) > 0 {
+			if next == "" {
+				next = "id " + quoteLocalShellWord(members[0])
+			}
 			parts = append(parts, group+": "+strings.Join(members, ", "))
 			for _, line := range strings.Split(auditAccountLines(facts.Passwd, members), "\n") {
 				lines = append(lines, group+"  "+line)
@@ -1633,6 +1660,7 @@ func auditRootGroups(facts auditFacts) Result {
 		}
 	}
 	result := auditResult(id, StatusWarn, T("audit.account.groups_bad", strings.Join(parts, " · ")))
+	result.Next = next
 	result.Evidence = []Evidence{{Label: T("audit.evidence.accounts"), Value: strings.Join(lines, "\n")}}
 	return result
 }
@@ -1640,8 +1668,12 @@ func auditRootGroups(facts auditFacts) Result {
 func auditSensitiveModes(facts auditFacts) Result {
 	const id = "file.sensitive"
 	var bad []string
+	next := ""
 	for _, file := range facts.Sensitive {
 		if file.Mode != 0 {
+			if len(bad) == 0 {
+				next = "ls -l " + quoteLocalShellWord(file.Path)
+			}
 			bad = append(bad, fmt.Sprintf("%s  %s", file.Path, auditModeWords(file.Mode)))
 		}
 	}
@@ -1650,6 +1682,7 @@ func auditSensitiveModes(facts auditFacts) Result {
 	}
 	result := auditResult(id, StatusFail, T("audit.file.sensitive_bad", len(bad)))
 	result.Error = &DiagnosticError{Kind: "permission", Message: result.Summary}
+	result.Next = next
 	result.Evidence = []Evidence{{Label: T("audit.evidence.files"), Value: strings.Join(bad, "\n")}}
 	return result
 }
@@ -1672,6 +1705,10 @@ func auditPath(facts auditFacts) Result {
 	}
 	result := auditResult(id, StatusFail, T("audit.file.path_bad", strings.Join(facts.PathBad, ", ")))
 	result.Error = &DiagnosticError{Kind: "permission", Message: result.Summary}
+	// 누구나 쓸 수 있는 디렉터리에 무엇이 들어 있는지 본다. 상대 경로 항목은 열 디렉터리가 없다.
+	if index := slices.IndexFunc(facts.PathBad, filepath.IsAbs); index >= 0 {
+		result.Next = "ls -la " + quoteLocalShellWord(facts.PathBad[index])
+	}
 	if len(facts.PathDetails) > 0 {
 		result.Evidence = []Evidence{{Label: T("audit.evidence.paths"), Value: strings.Join(facts.PathDetails, "\n")}}
 	}
@@ -1681,6 +1718,7 @@ func auditPath(facts auditFacts) Result {
 func auditKernelSysctl(facts auditFacts) Result {
 	const id = "kernel.sysctl"
 	var bad, all []string
+	next := ""
 	for _, rule := range auditSysctlRules {
 		value, ok := facts.Sysctl[rule.name]
 		if !ok {
@@ -1689,6 +1727,9 @@ func auditKernelSysctl(facts auditFacts) Result {
 		line := fmt.Sprintf("%s = %s", rule.name, value)
 		number, err := strconv.Atoi(value)
 		if err != nil || !rule.ok(number) {
+			if len(bad) == 0 {
+				next = auditSysctlSourceNext(rule.name)
+			}
 			bad = append(bad, fmt.Sprintf("%s=%s (want %s)", rule.name, value, rule.want))
 			line += "  (want " + rule.want + ")"
 		}
@@ -1702,6 +1743,7 @@ func auditKernelSysctl(facts auditFacts) Result {
 		result = auditResult(id, StatusPass, T("audit.kernel.sysctl_ok", len(all)))
 	} else {
 		result = auditResult(id, StatusWarn, T("audit.kernel.sysctl_bad", strings.Join(bad, ", ")))
+		result.Next = next
 	}
 	result.Evidence = []Evidence{{Label: T("audit.evidence.values"), Value: strings.Join(all, "\n")}}
 	return result

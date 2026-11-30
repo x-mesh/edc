@@ -461,7 +461,7 @@ tar -cf - data | edc compress > data.tar.gz
 - The output gets the permissions and the modification time of the input. If you run edc as root, the output also gets the owner. `edc grep --ordered` uses the modification time of a rotated log, so this time must stay correct.
 - edc writes to a temporary file in the same directory. The name of this file starts with a dot. edc gives the output its name only after it writes and syncs all of the data. The file system must support hard links.
 - If edc fails while it writes, it deletes the temporary file and keeps the input. If the process stops, the temporary file can stay. A file with the output name always holds the complete output. A corrupt or truncated input gives exit code 1.
-- `-j N` sets the number of goroutines for gzip. The default is the CPU count. With `-j 1`, edc writes one stream, and the output can be a little smaller. zstd does not use `-j`.
+- `-j N` sets the number of goroutines that compress. The default is the CPU count. For zstd, the default is at most 8, because each goroutine adds 16 MB to 23 MB of memory. With `-j 1`, edc writes one stream, and the gzip output can be a little smaller. With `-j` above 1, zstd writes one frame for each 4 MiB of input.
 - `-l N` sets the level from 1 to 9. The default is 6 for gzip and 3 for zstd. zstd output does not get smaller above level 3.
 - `edc decompress` reads the first bytes of the file to find the format. A name that does not end in `.gz` or `.zst` needs `-o` or `-c`.
 - Without a file, both commands read stdin and write stdout. `edc compress` does not write compressed data to a terminal.

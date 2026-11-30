@@ -573,14 +573,20 @@ func TestAuditFindingsCarryTheirValues(t *testing.T) {
 // warn·fail의 next는 근거에 없는 것을 보여 주는 읽기 전용 명령이다. 찾은 항목이 여럿이면 첫 항목을 연다.
 func TestAuditFindingsNameTheNextCommand(t *testing.T) {
 	const sysctlFiles = " /etc/sysctl.conf /etc/sysctl.d /usr/lib/sysctl.d /run/sysctl.d"
+	badSysctl := map[string]string{"kernel.randomize_va_space": "2", "kernel.kptr_restrict": "0", "kernel.dmesg_restrict": "0"}
 	passwd := []auditPasswd{{Name: "root"}, {Name: "toor"}, {Name: "alice", UID: 1001}}
 	for name, test := range map[string]struct {
 		result Result
 		next   string
 	}{
-		"ip forward":          {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.ipv4.ip_forward"}), "grep -rnsF net.ipv4.ip_forward" + sysctlFiles},
-		"ip forward on a VM":  {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.ipv4.ip_forward", VMContainers: true}), "grep -rnsF net.ipv4.ip_forward" + sysctlFiles},
-		"ip forward on macOS": {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.inet.ip.forwarding"}), ""},
+		"ip forward":          {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.ipv4.ip_forward", SysctlSources: auditSysctlSourcePaths}), "grep -rnsF net.ipv4.ip_forward" + sysctlFiles},
+		"ip forward on a VM":  {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.ipv4.ip_forward", VMContainers: true, SysctlSources: auditSysctlSourcePaths}), "grep -rnsF net.ipv4.ip_forward" + sysctlFiles},
+		"ip forward on macOS": {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.inet.ip.forwarding", SysctlSources: []string{"/etc/sysctl.conf"}}), ""},
+		// 없는 경로를 넘기면 grep이 줄을 찾고도 종료 상태 2로 끝난다. 있는 경로만 순서대로 적는다.
+		"ip forward, some sysctl paths": {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.ipv4.ip_forward", SysctlSources: []string{"/etc/sysctl.d", "/usr/lib/sysctl.d"}}), "grep -rnsF net.ipv4.ip_forward /etc/sysctl.d /usr/lib/sysctl.d"},
+		"ip forward, no sysctl path":    {auditIPForward(auditFacts{IPForward: "1", IPForwardName: "net.ipv4.ip_forward"}), ""},
+		"sysctl, some sysctl paths":     {auditKernelSysctl(auditFacts{Sysctl: badSysctl, SysctlSources: []string{"/etc/sysctl.conf", "/run/sysctl.d"}}), "grep -rnsF kernel.kptr_restrict /etc/sysctl.conf /run/sysctl.d"},
+		"sysctl, no sysctl path":        {auditKernelSysctl(auditFacts{Sysctl: badSysctl}), ""},
 		"key files": {auditAuthorizedKeys(auditFacts{KeyFiles: []auditFile{
 			{Path: "/root/.ssh/authorized_keys", Keys: true},
 			{Path: "/home/a b/.ssh/authorized_keys", Keys: true, Mode: 0o022},
@@ -593,7 +599,7 @@ func TestAuditFindingsNameTheNextCommand(t *testing.T) {
 		"sensitive":           {auditSensitiveModes(auditFacts{Sensitive: []auditFile{{Path: "/etc/passwd"}, {Path: "/etc/shadow", Mode: 0o004}}}), "ls -l /etc/shadow"},
 		"path":                {auditPath(auditFacts{PathBad: []string{`"."`, "/usr/local/bin"}}), "ls -la /usr/local/bin"},
 		"path, relative only": {auditPath(auditFacts{PathBad: []string{`"."`}}), ""},
-		"sysctl":              {auditKernelSysctl(auditFacts{Sysctl: map[string]string{"kernel.randomize_va_space": "2", "kernel.kptr_restrict": "0", "kernel.dmesg_restrict": "0"}}), "grep -rnsF kernel.kptr_restrict" + sysctlFiles},
+		"sysctl":              {auditKernelSysctl(auditFacts{Sysctl: badSysctl, SysctlSources: auditSysctlSourcePaths}), "grep -rnsF kernel.kptr_restrict" + sysctlFiles},
 		"history":             {auditHistoryDisabled(auditFacts{History: auditHistory{Settings: []auditHistorySetting{{Path: "/home/ops/.bashrc", Line: 42, Statement: "HISTSIZE=0"}}}}), "ls -la /home/ops/.bashrc"},
 	} {
 		if test.result.Status != StatusWarn && test.result.Status != StatusFail {
@@ -617,6 +623,29 @@ func TestAuditFindingsNameTheNextCommand(t *testing.T) {
 		if result.Status != StatusPass || result.Next != "" {
 			t.Errorf("%s: pass = %+v", name, result)
 		}
+	}
+}
+
+// sysctl 설정 경로는 호스트에 있는 것만 수집한다. 없는 경로가 next 명령에 들어가면 grep이 종료 상태 2로 끝난다.
+func TestCollectAuditFactsKeepsExistingSysctlSources(t *testing.T) {
+	root := t.TempDir()
+	writeAuditFile(t, root, "/proc/sys/net/ipv4/ip_forward", "1\n", 0o644)
+	writeAuditFile(t, root, "/etc/sysctl.d/99-forward.conf", "net.ipv4.ip_forward = 1\n", 0o644)
+	if err := os.MkdirAll(filepath.Join(root, "run/sysctl.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sources := auditSources{
+		root:     root,
+		listen:   func() ([]listenSocket, error) { return nil, nil },
+		firewall: func(context.Context) (auditFirewall, error) { return auditFirewall{}, errAuditNoFirewallTool },
+		owner:    func(fs.FileInfo) (uint32, bool) { return 0, false },
+	}
+	facts := collectAuditFacts(context.Background(), sources)
+	if want := []string{"/etc/sysctl.d", "/run/sysctl.d"}; !slices.Equal(facts.SysctlSources, want) {
+		t.Fatalf("SysctlSources = %q, want %q", facts.SysctlSources, want)
+	}
+	if next, want := auditIPForward(facts).Next, "grep -rnsF net.ipv4.ip_forward /etc/sysctl.d /run/sysctl.d"; next != want {
+		t.Errorf("next = %q, want %q", next, want)
 	}
 }
 

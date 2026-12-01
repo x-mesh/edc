@@ -850,6 +850,8 @@ func TestAuditRootExecWritableInterpreterScript(t *testing.T) {
 		{"/usr/bin/node --require dotenv/config /opt/job.js", "/opt/job.js", true},
 		{"/bin/bash -o pipefail /opt/run.sh", "/opt/run.sh", true},
 		{"/bin/bash -C /opt/run.sh", "/opt/run.sh", true},
+		{"/usr/bin/perl -I /opt/lib /opt/job.pl", "/opt/job.pl", true},
+		{"/bin/bash --rcfile /opt/rc -i /opt/run.sh", "/opt/run.sh", true},
 		{"/bin/sh /opt/run.sh >> /var/log/run.log 2>&1", "/opt/run.sh", true},
 		{"/usr/bin/perl \"/opt/my job.pl\"", "/opt/my job.pl", true},
 		{"/bin/sh -c /opt/run.sh", "", false},
@@ -873,6 +875,36 @@ func TestAuditRootExecWritableInterpreterScript(t *testing.T) {
 		t.Fatalf("paths = %q", paths)
 	}
 	if result.Status != StatusFail || !strings.Contains(result.Evidence[0].Value, "/opt/job.py") {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+// bash -i는 스크립트보다 --rcfile의 파일을 먼저 실행한다. 그 파일도 root가 실행하는 대상이다.
+func TestAuditRootExecWritableBashInitFile(t *testing.T) {
+	for _, test := range []struct {
+		command string
+		want    []string
+	}{
+		{"/bin/bash --rcfile /opt/rc -i /opt/run.sh", []string{"/opt/rc"}},
+		{"/bin/bash --init-file /opt/rc -O extglob -i /opt/run.sh", []string{"/opt/rc"}},
+		{"/bin/bash /opt/run.sh --rcfile /opt/rc", nil},
+		{"/bin/bash --rcfile rc -i /opt/run.sh", nil},
+		{"/bin/sh --rcfile /opt/rc /opt/run.sh", nil},
+	} {
+		if got := auditRootExecInitFiles(test.command); !slices.Equal(got, test.want) {
+			t.Errorf("auditRootExecInitFiles(%q) = %q, want %q", test.command, got, test.want)
+		}
+	}
+	root := t.TempDir()
+	writeAuditFile(t, root, "/bin/bash", "x", 0o755)
+	writeAuditFile(t, root, "/opt/run.sh", "x", 0o755)
+	writeAuditFile(t, root, "/opt/rc", "x", 0o646)
+	writeAuditFile(t, root, "/etc/crontab", "0 3 * * * root /bin/bash --rcfile /opt/rc -i /opt/run.sh\n", 0o644)
+	facts, result := auditRootExecFor(t, root)
+	if paths := auditRootExecPaths(facts); !slices.Equal(paths, []string{"/bin/bash", "/opt/run.sh", "/opt/rc"}) {
+		t.Fatalf("paths = %q", paths)
+	}
+	if result.Status != StatusFail || !strings.Contains(result.Evidence[0].Value, "/opt/rc") {
 		t.Fatalf("result = %+v", result)
 	}
 }

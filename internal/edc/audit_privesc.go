@@ -610,6 +610,9 @@ func (rootExec *auditRootExec) add(sources auditSources, seen map[string]bool, j
 	if script, ok := auditRootExecScript(command); ok {
 		rootExec.addPath(sources, seen, job, script)
 	}
+	for _, file := range auditRootExecInitFiles(command) {
+		rootExec.addPath(sources, seen, job, file)
+	}
 }
 
 func (rootExec *auditRootExec) addPath(sources auditSources, seen map[string]bool, job, path string) {
@@ -733,6 +736,7 @@ var auditRootExecInterpreters = []string{"bash", "dash", "ksh", "lua", "node", "
 // (python -O, bash -C) 인터프리터마다 따로 둔다.
 var auditRootExecValueOptions = map[string][]string{
 	"python": {"-W", "-X"},
+	"perl":   {"-I"},
 	"ruby":   {"-C", "-E", "-I", "-r"},
 	"node":   {"-r", "--import", "--require"},
 	"nodejs": {"-r", "--import", "--require"},
@@ -743,6 +747,31 @@ var auditRootExecValueOptions = map[string][]string{
 	"ksh":    {"-o"},
 	"sh":     {"-o"},
 	"zsh":    {"-o"},
+}
+
+// auditRootExecInitFiles는 bash가 --rcfile, --init-file로 받은 초기화 파일이다. -i로 실행한 bash는 스크립트보다 이 파일을 먼저 실행한다.
+// 첫 스크립트 뒤의 낱말은 스크립트의 인자라 보지 않는다.
+func auditRootExecInitFiles(command string) []string {
+	words := auditRootExecWords(command)
+	if len(words) < 3 || strings.TrimRight(filepath.Base(words[0]), "0123456789.") != "bash" {
+		return nil
+	}
+	var files []string
+	for index := 1; index < len(words); index++ {
+		word := words[index]
+		switch {
+		case (word == "--rcfile" || word == "--init-file") && index+1 < len(words):
+			index++
+			if value := words[index]; filepath.IsAbs(value) && !strings.ContainsAny(value, "$%") {
+				files = append(files, filepath.Clean(value))
+			}
+		case slices.Contains(auditRootExecValueOptions["bash"], word):
+			index++
+		case !strings.HasPrefix(word, "-"):
+			return files
+		}
+	}
+	return files
 }
 
 // auditRootExecWords는 명령을 낱말로 나눈다. 따옴표 안의 공백은 나누지 않고 따옴표는 벗긴다.

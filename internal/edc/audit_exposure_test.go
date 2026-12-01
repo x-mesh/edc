@@ -378,6 +378,8 @@ func TestAuditContainerdEscapeSettings(t *testing.T) {
 		"read-only root":    {"plain", addMount("/", "/host", "rbind", "ro"), StatusPass, T("audit.ctr.escape_ok", 1)},
 		"containerd socket": {"plain", addMount(auditContainerdSocket, "/run/containerd/containerd.sock", "rbind", "rw"), StatusWarn,
 			"default/c\n" + auditNotePrefix + T("audit.ctr.risk_docker_sock", auditContainerdSocket, "/run/containerd/containerd.sock")},
+		"k3s containerd socket": {"plain", addMount("/run/k3s/containerd/containerd.sock", "/run/containerd/containerd.sock", "rbind", "rw"), StatusWarn,
+			"default/c\n" + auditNotePrefix + T("audit.ctr.risk_docker_sock", "/run/k3s/containerd/containerd.sock", "/run/containerd/containerd.sock")},
 		"sandbox": {"risky", annotate(map[string]any{"io.kubernetes.cri.container-type": "sandbox"}), StatusPass, T("audit.ctr.escape_ok", 0)},
 		"kubernetes": {"plain", func(config map[string]any) {
 			setPID(nil)(config)

@@ -323,7 +323,7 @@ func auditContainerRisks(container auditContainer) []string {
 	}
 	for _, mount := range container.Mounts {
 		switch {
-		case slices.Contains(auditDockerSockets, mount.Source) || mount.Source == auditContainerdSocket:
+		case slices.Contains(auditDockerSockets, mount.Source) || auditIsContainerdSocket(mount.Source):
 			risks = append(risks, T("audit.ctr.risk_docker_sock", mount.Source, mount.Destination))
 		case mount.Source == "/" && mount.RW:
 			risks = append(risks, T("audit.ctr.risk_root_mount", mount.Destination))
@@ -375,9 +375,19 @@ type auditContainerdContainer struct {
 	auditContainer
 }
 
+// auditIsContainerdSocket은 path가 containerd나 k3s containerd의 API socket인지다. 둘 다 mount하면 호스트에 container를 띄울 수 있다.
+func auditIsContainerdSocket(path string) bool {
+	for _, socket := range auditContainerdSockets {
+		if path == socket {
+			return true
+		}
+	}
+	return false
+}
+
 // auditContainerdSockets는 task 디렉터리마다 그 containerd의 socket이다.
 var auditContainerdSockets = map[string]string{
-	"/run/containerd/io.containerd.runtime.v2.task":     "/run/containerd/containerd.sock",
+	"/run/containerd/io.containerd.runtime.v2.task":     auditContainerdSocket,
 	"/run/k3s/containerd/io.containerd.runtime.v2.task": "/run/k3s/containerd/containerd.sock",
 }
 

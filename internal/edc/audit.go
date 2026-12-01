@@ -75,6 +75,13 @@ var auditSysctlRules = []auditSysctlRule{
 	{"fs.suid_dumpable", "0 or 2", func(v int) bool { return v != 1 }},
 	{"fs.protected_symlinks", "1", func(v int) bool { return v >= 1 }},
 	{"fs.protected_hardlinks", "1", func(v int) bool { return v >= 1 }},
+	{"fs.protected_fifos", ">=1", func(v int) bool { return v >= 1 }},
+	{"fs.protected_regular", ">=1", func(v int) bool { return v >= 1 }},
+	{"net.ipv4.conf.all.accept_redirects", "0", func(v int) bool { return v == 0 }},
+	{"net.ipv4.conf.all.accept_source_route", "0", func(v int) bool { return v == 0 }},
+	{"net.ipv4.tcp_syncookies", ">=1", func(v int) bool { return v >= 1 }},
+	{"kernel.perf_event_paranoid", ">=2", func(v int) bool { return v >= 2 }},
+	// kernel.kexec_load_disabled, kernel.unprivileged_userns_clone, net.ipv4.conf.all.rp_filter, kernel.sysrq는 배포판 기본값이 권장 값과 달라 기본 호스트도 WARN이 되므로 넣지 않는다.
 }
 
 // auditSensitiveFile은 mode에서 허용하지 않는 bit다.
@@ -127,6 +134,10 @@ type auditSources struct {
 	containers func(context.Context) ([]auditContainer, error)
 	// pid는 edc 자신이다. 내려받은 edc를 /tmp에서 실행하면 proc.unusual_exe가 자기를 잡는다.
 	pid int
+	// fileCapability는 파일에 security.capability xattr이 있는지 읽는다. nil이면 setuid와 setgid bit만 본다.
+	fileCapability func(path string) (bool, error)
+	// rpmOwner는 파일을 가진 rpm 패키지 이름이다. 어느 패키지에도 없으면 이름이 비고 오류도 없다. nil이면 rpm 호스트에서 소속을 묻지 않는다.
+	rpmOwner func(path string) (string, error)
 
 	// accounts가 비어 있으면 /etc/passwd와 nsswitch.conf를 읽는다. macOS는 계정을 Directory Services에 두어 /etc/passwd에 사용자 계정이 없다.
 	accounts auditAccountSource
@@ -246,6 +257,8 @@ type auditFacts struct {
 	ShadowErr           error
 	Sudo                []string
 	SudoErr             error
+	SudoCommands        []auditSudoCommand
+	SudoUnknownAlias    int
 	RootGroups          map[string][]string
 	GroupErr            error
 
@@ -284,7 +297,10 @@ type auditFacts struct {
 	Addrs     []netip.Addr
 	AddrsErr  error
 	Taint     auditTaint
+	LSM       auditLSM
 	PkgVerify auditPkgVerify
+	SUID      auditSUID
+	RootExec  auditRootExec
 
 	Sensitive []auditFile
 	PathDirs  []string
@@ -372,10 +388,10 @@ func (facts auditFacts) externalAccountsWarning() string {
 var auditCheckIDs = []string{
 	"net.exposed", "net.firewall", "net.ipv6_open", "net.ip_forward", "net.reverse_tunnel",
 	"ssh.root_login", "ssh.password_auth", "ssh.forwarding", "ssh.key_files", "ssh.key_changed", "ssh.extra_sshd",
-	"user.uid0", "user.empty_pass", "user.sudo_nopass", "user.root_groups",
+	"user.uid0", "user.empty_pass", "user.sudo_nopass", "user.sudo_escape", "user.root_groups",
 	"login.mismatch", "login.local_source", "history.tampered", "history.disabled",
 	"proc.unusual_exe", "proc.preload", "proc.socket_shell", "proc.raw_socket", "proc.remote_share",
-	"persist.changed", "file.sensitive", "file.path_writable", "file.pkg_modified", "kernel.sysctl", "kernel.taint",
+	"persist.changed", "file.sensitive", "file.path_writable", "file.root_exec", "file.pkg_modified", "file.suid", "kernel.sysctl", "kernel.taint", "kernel.lsm",
 	"docker.escape", "ctr.privileged", "ctr.docker_sock", "ctr.root_user", "ctr.host_ns",
 }
 
@@ -538,7 +554,8 @@ func collectAuditFacts(ctx context.Context, sources auditSources) auditFacts {
 		facts.KeyFiles, facts.KeySkipped = collectAuditKeyFiles(sources, facts.Passwd, auditKeyFilePatterns(facts.SSHD))
 	}
 	facts.EmptyPass, facts.ShadowErr = readAuditEmptyPasswords(sources.file("/etc/shadow"))
-	facts.Sudo, facts.SudoErr = readSudoNoPasswdRules(sources.root)
+	sudoers, sudoErr := readSudoers(sources.root)
+	facts.Sudo, facts.SudoCommands, facts.SudoUnknownAlias, facts.SudoErr = sudoers.NoPasswdAll, sudoers.Commands, sudoers.UnknownAlias, sudoErr
 	facts.RootGroups, facts.GroupErr = readAuditRootGroups(sources.file("/etc/group"), facts.Passwd)
 	facts.Logins, facts.LoginErr = readAuditLogins(sources)
 	collectAuditJournal(ctx, sources, &facts)
@@ -569,7 +586,10 @@ func collectAuditFacts(ctx context.Context, sources auditSources) auditFacts {
 		facts.Addrs, facts.AddrsErr = sources.interfaceAddrs()
 	}
 	collectAuditTaint(sources, &facts)
+	collectAuditLSM(sources, &facts)
 	collectAuditPkgVerify(sources, &facts)
+	collectAuditSUID(sources, &facts, auditSUIDDirLimit)
+	collectAuditRootExec(sources, &facts)
 
 	facts.Sysctl = map[string]string{}
 	for _, rule := range auditSysctlRules {
@@ -1027,13 +1047,60 @@ func auditSSHDEvidence(config sshdConfig, settings ...sshdDefault) Evidence {
 	return Evidence{Label: T("audit.evidence.sshd_settings"), Value: strings.Join(lines, "\n")}
 }
 
-// readSudoNoPasswdRules는 비밀번호 없이 모든 명령을 실행하게 하는 규칙을 찾는다. 명령을 제한한 NOPASSWD 규칙은 흔하고 위험이 작아 세지 않는다.
-func readSudoNoPasswdRules(root string) ([]string, error) {
-	var rules []string
-	return rules, readSudoersFile(root, "/etc/sudoers", 0, &rules)
+// auditSudoCommand는 NOPASSWD가 적용되는 명령 하나다. Args가 비면 규칙에 인자를 적지 않은 것이고, sudo는 그때 어떤 인자든 허용한다.
+type auditSudoCommand struct {
+	File string
+	Line int
+	User string
+	// Runas는 규칙의 "(사용자 : group)" 칸을 괄호 없이 적은 것이다. 칸이 없으면 비고, sudo는 그때 root로 실행한다.
+	Runas   string
+	Command string
+	Args    string
 }
 
-func readSudoersFile(root, path string, depth int, rules *[]string) error {
+type auditSudoers struct {
+	// NoPasswdAll은 비밀번호 없이 모든 명령을 실행하게 하는 규칙을 "<파일>: <규칙>"으로 적는다.
+	NoPasswdAll []string
+	Commands    []auditSudoCommand
+	// UnknownAlias는 펼치지 못한 Cmnd_Alias 이름을 쓴 규칙의 수다. 그 규칙의 명령은 Commands에 없다.
+	UnknownAlias int
+
+	aliases map[string][]string
+	rules   []auditSudoRule
+}
+
+type auditSudoRule struct {
+	file  string
+	line  int
+	user  string
+	specs string
+}
+
+// sudoAliasMaxDepth는 Cmnd_Alias가 다른 별칭을 따라가는 깊이의 상한이다. 서로를 가리키는 별칭에서 멈추게 한다.
+const sudoAliasMaxDepth = 8
+
+// readSudoNoPasswdRules는 비밀번호 없이 모든 명령을 실행하게 하는 규칙을 찾는다. 명령을 제한한 NOPASSWD 규칙은 흔하고 위험이 작아 세지 않는다.
+func readSudoNoPasswdRules(root string) ([]string, error) {
+	sudoers, err := readSudoers(root)
+	return sudoers.NoPasswdAll, err
+}
+
+// readSudoers는 /etc/sudoers와 include 파일을 한 번 읽는다. Cmnd_Alias는 정의가 규칙보다 뒤에 있어도 되도록 모두 읽은 뒤 펼친다.
+func readSudoers(root string) (auditSudoers, error) {
+	sudoers := auditSudoers{aliases: map[string][]string{}}
+	err := readSudoersFile(root, "/etc/sudoers", 0, &sudoers)
+	for _, rule := range sudoers.rules {
+		commands, ok := sudoNoPasswdCommands(rule, sudoers.aliases)
+		if !ok {
+			sudoers.UnknownAlias++
+			continue
+		}
+		sudoers.Commands = append(sudoers.Commands, commands...)
+	}
+	return sudoers, err
+}
+
+func readSudoersFile(root, path string, depth int, sudoers *auditSudoers) error {
 	if depth > sshdMaxIncludeDepth {
 		return fmt.Errorf("%s: include nests more than %d levels", path, sshdMaxIncludeDepth)
 	}
@@ -1041,7 +1108,13 @@ func readSudoersFile(root, path string, depth int, rules *[]string) error {
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\\\n", " "), "\n") {
+	lines := strings.Split(string(data), "\n")
+	for index := 0; index < len(lines); index++ {
+		number, line := index+1, lines[index]
+		for strings.HasSuffix(line, "\\") && index+1 < len(lines) {
+			index++
+			line = line[:len(line)-1] + " " + lines[index]
+		}
 		line = strings.TrimSpace(line)
 		directive, target, _ := strings.Cut(line, " ")
 		target = strings.TrimSpace(target)
@@ -1059,13 +1132,13 @@ func readSudoersFile(root, path string, depth int, rules *[]string) error {
 				if entry.IsDir() || strings.Contains(entry.Name(), ".") || strings.HasSuffix(entry.Name(), "~") {
 					continue
 				}
-				if err := readSudoersFile(root, filepath.Join(target, entry.Name()), depth+1, rules); err != nil {
+				if err := readSudoersFile(root, filepath.Join(target, entry.Name()), depth+1, sudoers); err != nil {
 					return err
 				}
 			}
 			continue
 		case "#include", "@include":
-			if err := readSudoersFile(root, target, depth+1, rules); err != nil {
+			if err := readSudoersFile(root, target, depth+1, sudoers); err != nil {
 				return err
 			}
 			continue
@@ -1075,10 +1148,158 @@ func readSudoersFile(root, path string, depth int, rules *[]string) error {
 			continue
 		}
 		if sudoRunsAllWithoutPassword(line) {
-			*rules = append(*rules, path+": "+line)
+			sudoers.NoPasswdAll = append(sudoers.NoPasswdAll, path+": "+line)
+		}
+		keyword, definitions := sudoCutField(line)
+		switch keyword {
+		case "Cmnd_Alias", "Cmd_Alias":
+			// 정의 뒤의 '#' 주석을 떼지 않으면 주석이 마지막 명령의 인자로 읽힌다.
+			readSudoCmndAliases(strings.Join(sudoSplitSpecs(definitions), ","), sudoers.aliases)
+		case "User_Alias", "Host_Alias", "Runas_Alias":
+		default:
+			users, specs, found := strings.Cut(line, "=")
+			fields := strings.Fields(users)
+			if found && len(fields) >= 2 && strings.Contains(specs, "NOPASSWD:") {
+				// 마지막 칸은 호스트다. 사용자 칸은 적힌 그대로 두고 User_Alias는 펼치지 않는다.
+				sudoers.rules = append(sudoers.rules, auditSudoRule{file: path, line: number, user: strings.Join(fields[:len(fields)-1], " "), specs: specs})
+			}
 		}
 	}
 	return nil
+}
+
+// readSudoCmndAliases는 "NAME = cmd, cmd : NAME2 = cmd"를 읽는다. 명령 인자에도 ':'가 올 수 있어 "NAME ="이 뒤따르는 ':'만 정의를 나눈다.
+func readSudoCmndAliases(definitions string, aliases map[string][]string) {
+	var parts []string
+	for _, part := range strings.Split(definitions, ":") {
+		name, _, found := strings.Cut(part, "=")
+		if len(parts) > 0 && !(found && sudoAliasName(strings.TrimSpace(name))) {
+			parts[len(parts)-1] += ":" + part
+			continue
+		}
+		parts = append(parts, part)
+	}
+	for _, part := range parts {
+		name, value, found := strings.Cut(part, "=")
+		if !found {
+			continue
+		}
+		var items []string
+		for _, item := range strings.Split(value, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				items = append(items, item)
+			}
+		}
+		aliases[strings.TrimSpace(name)] = items
+	}
+}
+
+// sudoAliasName은 sudoers 별칭 이름의 형식이다. 대문자로 시작하고 대문자, 숫자, '_'만 쓴다.
+func sudoAliasName(name string) bool {
+	if name == "" || name == "ALL" || name[0] < 'A' || name[0] > 'Z' {
+		return false
+	}
+	return strings.IndexFunc(name, func(r rune) bool { return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') }) < 0
+}
+
+// sudoNoPasswdCommands는 규칙에서 NOPASSWD가 적용되는 명령을 돌려준다. 태그는 뒤따르는 명령에 이어서 적용되고 PASSWD:가 나오면 바뀐다.
+// 펼치지 못한 별칭이 NOPASSWD 명령에 있으면 ok가 false이고, 그 규칙은 판정하지 않는다.
+func sudoNoPasswdCommands(rule auditSudoRule, aliases map[string][]string) ([]auditSudoCommand, bool) {
+	var commands []auditSudoCommand
+	nopasswd := false
+	runas := ""
+	for _, spec := range sudoSplitSpecs(rule.specs) {
+		spec = strings.TrimSpace(spec)
+		// Runas 칸 "(root : wheel)"은 태그로 읽지 않게 먼저 뗀다. 태그처럼 뒤따르는 명령에도 이어서 적용된다.
+		if strings.HasPrefix(spec, "(") {
+			if inside, rest, found := strings.Cut(spec[1:], ")"); found {
+				runas, spec = strings.TrimSpace(inside), strings.TrimSpace(rest)
+			}
+		}
+		for {
+			tag, rest, found := strings.Cut(spec, ":")
+			if !found || tag == "" || strings.ToUpper(tag) != tag || strings.ContainsAny(tag, " /") {
+				break
+			}
+			switch tag {
+			case "NOPASSWD":
+				nopasswd = true
+			case "PASSWD":
+				nopasswd = false
+			}
+			spec = strings.TrimSpace(rest)
+		}
+		// 부정한 명령은 허용이 아니라 제외다. NOPASSWD: ALL은 user.sudo_nopass가 알린다.
+		if !nopasswd || spec == "" || spec == "ALL" || strings.HasPrefix(spec, "!") {
+			continue
+		}
+		expanded, ok := sudoExpandCommand(spec, aliases, 0)
+		if !ok {
+			return nil, false
+		}
+		for _, command := range expanded {
+			name, args := sudoCutField(command)
+			commands = append(commands, auditSudoCommand{File: rule.file, Line: rule.line, User: rule.user, Runas: runas, Command: name, Args: args})
+		}
+	}
+	return commands, true
+}
+
+// sudoCutField는 첫 칸과 나머지를 나눈다. sudoers는 공백과 tab을 모두 칸 구분으로 쓴다.
+func sudoCutField(text string) (string, string) {
+	text = strings.TrimSpace(text)
+	index := strings.IndexAny(text, " \t")
+	if index < 0 {
+		return text, ""
+	}
+	return text[:index], strings.TrimSpace(text[index:])
+}
+
+// sudoSplitSpecs는 명령 목록을 ','로 나눈다. Runas 칸 "(root, admin)" 안의 ','는 나누지 않는다.
+// 괄호 밖의 '#'부터는 줄 끝 주석이라 읽지 않는다. Runas 칸의 "(#0)"은 uid다.
+func sudoSplitSpecs(specs string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for index, char := range specs {
+		switch char {
+		case '#':
+			if depth == 0 && (index == 0 || specs[index-1] != '\\') {
+				return append(parts, specs[start:index])
+			}
+		case '(':
+			depth++
+		case ')':
+			depth = max(depth-1, 0)
+		case ',':
+			if depth == 0 {
+				parts = append(parts, specs[start:index])
+				start = index + 1
+			}
+		}
+	}
+	return append(parts, specs[start:])
+}
+
+func sudoExpandCommand(item string, aliases map[string][]string, depth int) ([]string, bool) {
+	if !sudoAliasName(item) {
+		return []string{item}, true
+	}
+	members, found := aliases[item]
+	if !found || depth >= sudoAliasMaxDepth {
+		return nil, false
+	}
+	var commands []string
+	for _, member := range members {
+		if member == "ALL" || strings.HasPrefix(member, "!") {
+			continue
+		}
+		expanded, ok := sudoExpandCommand(member, aliases, depth+1)
+		if !ok {
+			return nil, false
+		}
+		commands = append(commands, expanded...)
+	}
+	return commands, true
 }
 
 func sudoRunsAllWithoutPassword(rule string) bool {
@@ -1259,6 +1480,7 @@ func evaluateAudit(facts auditFacts) []Result {
 		auditUID0(facts),
 		auditEmptyPasswords(facts),
 		auditSudo(facts),
+		auditSudoEscape(facts),
 		auditRootGroups(facts),
 		auditLoginMismatch(facts),
 		auditLoginLocalSource(facts),
@@ -1272,9 +1494,12 @@ func evaluateAudit(facts auditFacts) []Result {
 		auditPersistChanged(facts),
 		auditSensitiveModes(facts),
 		auditPath(facts),
+		auditFileRootExec(facts),
 		auditPkgModified(facts),
+		auditFileSUID(facts),
 		auditKernelSysctl(facts),
 		auditKernelTaint(facts),
+		auditKernelLSM(facts),
 		auditContainerEscape(facts),
 	}
 	if facts.Container != "" {

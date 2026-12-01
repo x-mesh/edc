@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/netip"
@@ -209,7 +210,7 @@ type auditContainerMount struct {
 	RW                  bool
 }
 
-// auditContainer는 실행 중인 docker container에서 호스트로 빠져나올 수 있는 설정이다.
+// auditContainer는 실행 중인 docker·containerd container에서 호스트로 빠져나올 수 있는 설정이다.
 type auditContainer struct {
 	Name, Image string
 	Privileged  bool
@@ -322,7 +323,7 @@ func auditContainerRisks(container auditContainer) []string {
 	}
 	for _, mount := range container.Mounts {
 		switch {
-		case slices.Contains(auditDockerSockets, mount.Source):
+		case slices.Contains(auditDockerSockets, mount.Source) || mount.Source == auditContainerdSocket:
 			risks = append(risks, T("audit.ctr.risk_docker_sock", mount.Source, mount.Destination))
 		case mount.Source == "/" && mount.RW:
 			risks = append(risks, T("audit.ctr.risk_root_mount", mount.Destination))
@@ -358,6 +359,215 @@ func auditContainerEscape(facts auditFacts) Result {
 	return result
 }
 
+// auditContainerdSocket은 containerd의 API socket이다. mount한 container는 docker socket처럼 호스트에 container를 띄울 수 있다.
+const auditContainerdSocket = "/run/containerd/containerd.sock"
+
+// auditContainerdTaskDirs는 containerd가 실행 중인 container마다 OCI 설정을 두는 곳이다. k3s는 자기 containerd를 따로 띄운다.
+var auditContainerdTaskDirs = []string{"/run/containerd/io.containerd.runtime.v2.task", "/run/k3s/containerd/io.containerd.runtime.v2.task"}
+
+// auditContainerdShown은 containerd.escape 근거에 적는 container 수다.
+const auditContainerdShown = 10
+
+type auditContainerdContainer struct {
+	Namespace, ID string
+	// Socket은 이 container를 띄운 containerd의 socket이다. ctr은 기본 socket만 보므로 k3s container는 이 경로를 알려 줘야 찾는다.
+	Socket string
+	auditContainer
+}
+
+// auditContainerdSockets는 task 디렉터리마다 그 containerd의 socket이다.
+var auditContainerdSockets = map[string]string{
+	"/run/containerd/io.containerd.runtime.v2.task":     "/run/containerd/containerd.sock",
+	"/run/k3s/containerd/io.containerd.runtime.v2.task": "/run/k3s/containerd/containerd.sock",
+}
+
+// auditContainerd는 containerd task 디렉터리에서 읽은 container다. Err가 fs.ErrNotExist면 task 디렉터리가 없는 호스트다.
+// Unreadable은 읽지 못했거나 JSON이 아니거나 ctrJSONLimit보다 커서 판정하지 않은 config.json 수다.
+type auditContainerd struct {
+	Containers []auditContainerdContainer
+	Unreadable int
+	Source     string
+	Err        error
+}
+
+type auditOCIConfig struct {
+	Process struct {
+		Capabilities struct {
+			Effective []string `json:"effective"`
+		} `json:"capabilities"`
+	} `json:"process"`
+	Linux struct {
+		Namespaces []struct {
+			Type string `json:"type"`
+			Path string `json:"path"`
+		} `json:"namespaces"`
+	} `json:"linux"`
+	Mounts []struct {
+		Source      string   `json:"source"`
+		Destination string   `json:"destination"`
+		Options     []string `json:"options"`
+	} `json:"mounts"`
+	Annotations map[string]string `json:"annotations"`
+}
+
+// collectAuditContainerd는 task 디렉터리의 <namespace>/<id>/config.json을 읽는다. 디렉터리가 있어도 root가 아니면 나열하지 못하므로
+// 존재 여부는 Stat이 아니라 나열한 결과로 가른다.
+func collectAuditContainerd(sources auditSources, facts *auditFacts) {
+	containerd := &facts.Containerd
+	found := false
+	for _, dir := range auditContainerdTaskDirs {
+		namespaces, err := os.ReadDir(sources.file(dir))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			containerd.Source, containerd.Err = dir, err
+			return
+		}
+		found = true
+		for _, namespace := range namespaces {
+			// moby는 docker가 만든 container다. docker.escape가 docker API로 본다.
+			if !namespace.IsDir() || namespace.Name() == "moby" {
+				continue
+			}
+			namespaceDir := filepath.Join(dir, namespace.Name())
+			ids, err := os.ReadDir(sources.file(namespaceDir))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				containerd.Source, containerd.Err = namespaceDir, err
+				return
+			}
+			for _, id := range ids {
+				if !id.IsDir() {
+					continue
+				}
+				container, sandbox, err := readAuditContainerdConfig(sources.file(filepath.Join(namespaceDir, id.Name(), "config.json")))
+				// 나열한 뒤에 끝난 container는 config.json이 없다.
+				if errors.Is(err, fs.ErrNotExist) || sandbox {
+					continue
+				}
+				if err != nil {
+					containerd.Unreadable++
+					continue
+				}
+				container.Name = cmp.Or(container.Name, namespace.Name()+"/"+id.Name())
+				containerd.Containers = append(containerd.Containers, auditContainerdContainer{Namespace: namespace.Name(), ID: id.Name(), Socket: auditContainerdSockets[dir], auditContainer: container})
+			}
+		}
+	}
+	if !found {
+		containerd.Err = fs.ErrNotExist
+	}
+}
+
+// readAuditContainerdConfig는 OCI 설정을 auditContainer로 바꾼다. sandbox면 pod의 pause container라 판정하지 않는다.
+func readAuditContainerdConfig(path string) (auditContainer, bool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return auditContainer{}, false, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, ctrJSONLimit+1))
+	if err != nil {
+		return auditContainer{}, false, err
+	}
+	if len(data) > ctrJSONLimit {
+		return auditContainer{}, false, fmt.Errorf("%s is larger than %d bytes", path, ctrJSONLimit)
+	}
+	var config auditOCIConfig
+	if err := json.Unmarshal(data, &config); err != nil {
+		return auditContainer{}, false, err
+	}
+	annotations := config.Annotations
+	if annotations["io.kubernetes.cri.container-type"] == "sandbox" {
+		return auditContainer{}, true, nil
+	}
+	container := auditContainer{Image: annotations["io.kubernetes.cri.image-name"]}
+	if name := annotations["io.kubernetes.cri.container-name"]; name != "" {
+		container.Name = annotations["io.kubernetes.cri.sandbox-namespace"] + "/" + annotations["io.kubernetes.cri.sandbox-name"] + "/" + name
+	}
+	// OCI 설정에는 privileged 표시가 없다. ALL을 뺀 위험한 capability를 모두 가지면 privileged로 보고, capability를 따로 적지 않는다.
+	var effective []string
+	for _, capability := range config.Process.Capabilities.Effective {
+		effective = append(effective, strings.TrimPrefix(strings.ToUpper(capability), "CAP_"))
+	}
+	container.Privileged = true
+	for _, name := range auditRiskyCaps {
+		if name != "ALL" && !slices.Contains(effective, name) {
+			container.Privileged = false
+		}
+	}
+	if !container.Privileged {
+		for _, name := range effective {
+			if slices.Contains(auditRiskyCaps, name) {
+				container.CapAdd = append(container.CapAdd, name)
+			}
+		}
+	}
+	// 호스트 PID namespace를 쓰면 pid 항목이 없거나 path가 1번 process의 namespace다. 다른 process의 path는 pod의 pause container와 같이 쓰는 namespace다.
+	container.PidMode = "host"
+	for _, namespace := range config.Linux.Namespaces {
+		if namespace.Type == "pid" && namespace.Path != "/proc/1/ns/pid" {
+			container.PidMode = ""
+		}
+	}
+	for _, mount := range config.Mounts {
+		container.Mounts = append(container.Mounts, auditContainerMount{Source: mount.Source, Destination: mount.Destination, RW: !slices.Contains(mount.Options, "ro")})
+	}
+	return container, false, nil
+}
+
+func auditContainerdEscape(facts auditFacts) Result {
+	const id = "containerd.escape"
+	containerd := facts.Containerd
+	if errors.Is(containerd.Err, fs.ErrNotExist) {
+		return auditResult(id, StatusPass, T("audit.ctr.containerd_none"))
+	}
+	if containerd.Err != nil {
+		return auditSkip(id, containerd.Source, containerd.Err)
+	}
+	if len(containerd.Containers) == 0 && containerd.Unreadable > 0 {
+		return auditResult(id, StatusSkip, T("audit.ctr.containerd_unreadable", containerd.Unreadable))
+	}
+	var items []string
+	var risky []auditContainerdContainer
+	for _, container := range containerd.Containers {
+		risks := auditContainerRisks(container.auditContainer)
+		if len(risks) == 0 {
+			continue
+		}
+		risky = append(risky, container)
+		if len(items) < auditContainerdShown {
+			head := container.Name
+			if container.Image != "" {
+				head += "  " + container.Image
+			}
+			items = append(items, auditItem(head, nil, risks))
+		}
+	}
+	var result Result
+	if len(risky) == 0 {
+		result = auditResult(id, StatusPass, T("audit.ctr.escape_ok", len(containerd.Containers)))
+	} else {
+		result = auditResult(id, StatusWarn, T("audit.ctr.escape_bad", len(risky)))
+		if extra := len(risky) - auditContainerdShown; extra > 0 {
+			items = append(items, fmt.Sprintf("+%d", extra))
+		}
+		result.Evidence = []Evidence{{Label: T("audit.evidence.containers"), Value: strings.Join(items, "\n")}}
+		address := ""
+		if risky[0].Socket != auditContainerdSockets[auditContainerdTaskDirs[0]] {
+			address = " --address " + quoteLocalShellWord(risky[0].Socket)
+		}
+		result.Next = "ctr" + address + " -n " + quoteLocalShellWord(risky[0].Namespace) + " containers info " + quoteLocalShellWord(risky[0].ID)
+	}
+	if containerd.Unreadable > 0 {
+		result.Warnings = append(result.Warnings, T("audit.ctr.containerd_unreadable", containerd.Unreadable))
+	}
+	return result
+}
+
 // 지속 실행 위치는 로그인, 부팅, 정해진 시각에 명령을 실행하는 파일이다. 침입자는 여기에 명령을 넣어 다시 들어온다.
 var (
 	auditPersistFiles = []string{"/etc/crontab", "/etc/rc.local", "/etc/profile", "/etc/bash.bashrc", "/etc/environment",
@@ -369,6 +579,11 @@ var (
 	auditPersistHomeDirs  = []string{".config/systemd/user", ".config/autostart"}
 )
 
+// auditPersistPaths는 OS마다 다른 지속 실행 위치다. homeFiles와 homeDirs는 로그인 계정의 홈 안의 경로다.
+type auditPersistPaths struct {
+	files, dirs, homeFiles, homeDirs []string
+}
+
 // auditPersistWindow는 바뀐 지속 실행 위치를 알리는 기간이다. ssh.key_changed와 같다.
 const auditPersistWindow = 7 * 24 * time.Hour
 
@@ -379,6 +594,8 @@ type auditPersistFile struct {
 	Path    string
 	Changed time.Time
 	Owner   string
+	// Program은 launchd plist가 실행하는 프로그램이다.
+	Program string
 }
 
 type auditPersist struct {
@@ -390,6 +607,10 @@ type auditPersist struct {
 func collectAuditPersist(sources auditSources, facts *auditFacts) {
 	persist := &facts.Persist
 	since := facts.Now.Add(-auditPersistWindow)
+	paths := auditPersistPaths{auditPersistFiles, auditPersistDirs, auditPersistHomeFiles, auditPersistHomeDirs}
+	if sources.persistPaths != nil {
+		paths = *sources.persistPaths
+	}
 	var changed []auditPersistFile
 	look := func(path string) {
 		info, err := os.Lstat(sources.file(path))
@@ -419,10 +640,10 @@ func collectAuditPersist(sources auditSources, facts *auditFacts) {
 			return nil
 		})
 	}
-	for _, path := range auditPersistFiles {
+	for _, path := range paths.files {
 		look(path)
 	}
-	for _, dir := range auditPersistDirs {
+	for _, dir := range paths.dirs {
 		walk(dir)
 	}
 	if facts.PasswdErr == nil {
@@ -430,10 +651,10 @@ func collectAuditPersist(sources auditSources, facts *auditFacts) {
 			if !sources.loginAccount(account) || account.Home == "" || strings.HasSuffix(account.Shell, "nologin") || strings.HasSuffix(account.Shell, "false") {
 				continue
 			}
-			for _, name := range auditPersistHomeFiles {
+			for _, name := range paths.homeFiles {
 				look(filepath.Join(account.Home, name))
 			}
-			for _, name := range auditPersistHomeDirs {
+			for _, name := range paths.homeDirs {
 				walk(filepath.Join(account.Home, name))
 			}
 		}
@@ -441,17 +662,27 @@ func collectAuditPersist(sources auditSources, facts *auditFacts) {
 	if len(changed) == 0 {
 		return
 	}
-	paths := make([]string, 0, len(changed))
-	for _, file := range changed {
-		paths = append(paths, file.Path)
+	var owners map[string]string
+	// macOS에는 dpkg가 없다. 업그레이드를 거르지 않고 바뀐 파일을 모두 알린다.
+	if sources.persistPaths == nil {
+		changedPaths := make([]string, 0, len(changed))
+		for _, file := range changed {
+			changedPaths = append(changedPaths, file.Path)
+		}
+		owners, _ = auditDpkgOwners(sources, changedPaths)
 	}
-	owners, _ := auditDpkgOwners(sources, paths)
 	for _, file := range changed {
 		file.Owner = owners[file.Path]
 		// 패키지 업그레이드는 그 패키지의 설정과 스크립트를 함께 바꾼다. dpkg가 .list를 고친 때와 가까우면 업그레이드가 바꾼 것이다.
 		if file.Owner != "" && auditChangedWithPackage(sources, file.Owner, file.Changed) {
 			persist.Upgraded++
 			continue
+		}
+		// 바뀐 plist만 plutil로 읽는다. 무엇을 실행하는지 보여야 앱 업데이트인지 가릴 수 있다.
+		if sources.launchdProgram != nil && strings.HasSuffix(file.Path, ".plist") {
+			if program, err := sources.launchdProgram(sources.file(file.Path)); err == nil {
+				file.Program = program
+			}
 		}
 		persist.Files = append(persist.Files, file)
 	}
@@ -503,22 +734,38 @@ func auditPersistChanged(facts auditFacts) Result {
 		items := make([]string, 0, min(len(persist.Files), auditProcessShown)+1)
 		for _, file := range persist.Files[:min(len(persist.Files), auditProcessShown)] {
 			owner := T("audit.proc.lib_no_package")
-			if file.Owner != "" {
+			switch {
+			case file.Owner != "":
 				owner = T("audit.proc.lib_package", file.Owner)
+			// macOS에는 dpkg가 없어 패키지에 속하지 않는다고 말할 수 없다.
+			case facts.Mac != nil:
+				owner = ""
 			}
-			items = append(items, auditItem(file.Path, []string{T("audit.ssh.key_changed_at", auditLoginTime(file.Changed)), auditLoginBefore(facts, file.Changed)}, []string{owner}))
+			program := ""
+			if file.Program != "" {
+				program = T("audit.persist.program", file.Program)
+			}
+			items = append(items, auditItem(file.Path, []string{T("audit.ssh.key_changed_at", auditLoginTime(file.Changed)), program, auditLoginBefore(facts, file.Changed)}, []string{owner}))
 		}
 		if extra := len(persist.Files) - auditProcessShown; extra > 0 {
 			items = append(items, fmt.Sprintf("+%d", extra))
 		}
 		result.Evidence = []Evidence{{Label: T("audit.evidence.files"), Value: strings.Join(items, "\n")}}
 		result.Next = "ls -la --time-style=full-iso " + quoteLocalShellWord(persist.Files[0].Path)
+		// macOS의 ls에는 --time-style이 없다. -T가 초까지 적는다.
+		if facts.Mac != nil {
+			result.Next = "ls -laT " + quoteLocalShellWord(persist.Files[0].Path)
+		}
 	}
 	if persist.Upgraded > 0 {
 		result.Warnings = append(result.Warnings, T("audit.persist.upgraded", persist.Upgraded))
 	}
 	if !facts.Root {
-		result.Warnings = append(result.Warnings, T("audit.persist.not_root"))
+		notRoot := T("audit.persist.not_root")
+		if facts.Mac != nil {
+			notRoot = T("audit.persist.not_root_mac")
+		}
+		result.Warnings = append(result.Warnings, notRoot)
 	}
 	return result
 }

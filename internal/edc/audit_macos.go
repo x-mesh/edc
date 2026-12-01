@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
@@ -14,7 +15,96 @@ import (
 var darwinAuditUnsupported = []string{
 	"user.empty_pass", "user.root_groups", "login.mismatch", "login.local_source", "history.tampered",
 	"proc.unusual_exe", "proc.preload", "proc.socket_shell", "proc.raw_socket", "proc.remote_share", "net.reverse_tunnel", "ssh.extra_sshd",
-	"persist.changed", "file.pkg_modified", "file.suid", "file.root_exec", "kernel.sysctl", "kernel.taint", "kernel.lsm", "docker.escape",
+	"file.pkg_modified", "file.suid", "file.root_exec", "kernel.sysctl", "kernel.taint", "kernel.lsm", "docker.escape",
+	"containerd.escape",
+}
+
+// darwinAuditPersist는 macOS의 지속 실행 위치다. /System/Library는 SIP가 보호해 root도 바꾸지 못하므로 읽지 않는다.
+// /usr/lib/cron/tabs는 root만 읽는다.
+var darwinAuditPersist = auditPersistPaths{
+	files: []string{"/etc/sudoers", "/etc/ssh/sshd_config", "/etc/profile", "/etc/zshrc", "/etc/zprofile"},
+	dirs: []string{"/Library/LaunchDaemons", "/Library/LaunchAgents", "/etc/periodic/daily", "/etc/periodic/weekly", "/etc/periodic/monthly",
+		"/usr/lib/cron/tabs", "/etc/sudoers.d", "/etc/pam.d", "/etc/ssh/sshd_config.d"},
+	homeFiles: auditPersistHomeFiles,
+	homeDirs:  []string{"Library/LaunchAgents"},
+}
+
+// launchdPlistProgram은 launchd가 실행하는 프로그램이다. Program이 없으면 ProgramArguments의 첫 값을 실행한다.
+func launchdPlistProgram(plist map[string]any) string {
+	if program, ok := plist["Program"].(string); ok && program != "" {
+		return program
+	}
+	if arguments, ok := plist["ProgramArguments"].([]any); ok && len(arguments) > 0 {
+		program, _ := arguments[0].(string)
+		return program
+	}
+	return ""
+}
+
+// auditMacTool은 macOS 도구 하나의 출력이다. spctl은 Gatekeeper가 꺼져 있으면 0이 아닌 코드로 끝나므로 출력을 먼저 판정한다.
+type auditMacTool struct {
+	Output string
+	Err    error
+}
+
+type auditMac struct {
+	SIP, Gatekeeper auditMacTool
+}
+
+func collectAuditMac(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, string, error)) *auditMac {
+	read := func(name string, args ...string) auditMacTool {
+		stdout, stderr, err := run(ctx, name, args...)
+		return auditMacTool{Output: strings.TrimSpace(strings.ReplaceAll(stdout+"\n"+stderr, "\t", "  ")), Err: err}
+	}
+	return &auditMac{SIP: read("/usr/bin/csrutil", "status"), Gatekeeper: read("/usr/sbin/spctl", "--status")}
+}
+
+// auditMacSIP는 csrutil status를 판정한다. 사용자 지정 설정은 항목마다 enabled나 disabled 줄이 따라오므로 먼저 본다.
+func auditMacSIP(mac auditMac) Result {
+	const id = "mac.sip"
+	tool := mac.SIP
+	var result Result
+	switch {
+	case strings.Contains(tool.Output, "Custom Configuration"):
+		result = auditResult(id, StatusWarn, T("audit.mac.sip_custom"))
+	case strings.Contains(tool.Output, "status: enabled."):
+		result = auditResult(id, StatusPass, T("audit.mac.sip_on"))
+	case strings.Contains(tool.Output, "status: disabled."):
+		result = auditResult(id, StatusWarn, T("audit.mac.sip_off"))
+	default:
+		return auditMacUnknown(id, "csrutil", tool)
+	}
+	if result.Status == StatusWarn {
+		result.Next = "csrutil status"
+	}
+	result.Evidence = []Evidence{{Label: T("audit.evidence.values"), Value: tool.Output}}
+	return result
+}
+
+func auditMacGatekeeper(mac auditMac) Result {
+	const id = "mac.gatekeeper"
+	tool := mac.Gatekeeper
+	var result Result
+	switch {
+	case strings.Contains(tool.Output, "assessments enabled"):
+		result = auditResult(id, StatusPass, T("audit.mac.gatekeeper_on"))
+	case strings.Contains(tool.Output, "assessments disabled"):
+		result = auditResult(id, StatusWarn, T("audit.mac.gatekeeper_off"))
+		result.Next = "spctl --status"
+	default:
+		return auditMacUnknown(id, "spctl", tool)
+	}
+	result.Evidence = []Evidence{{Label: T("audit.evidence.values"), Value: tool.Output}}
+	return result
+}
+
+// auditMacUnknown은 모르는 출력이다. 새 macOS나 복구 환경이 다른 줄을 찍을 수 있어 통과로 보지 않는다.
+func auditMacUnknown(id, tool string, read auditMacTool) Result {
+	if read.Output == "" && read.Err != nil {
+		return auditSkip(id, tool, read.Err)
+	}
+	first, _, _ := strings.Cut(read.Output, "\n")
+	return auditResult(id, StatusSkip, T("audit.mac.unknown", tool, first))
 }
 
 // darwinLoginUID는 macOS가 처음 만든 사용자에게 주는 UID다. 그 아래는 _로 시작하는 서비스 계정이다.

@@ -609,7 +609,8 @@ func ctrMountsValue(v ctrAPIInspect) []ctrMount {
 	}
 	for destination, options := range v.HostConfig.Tmpfs {
 		if !seen[destination] {
-			mounts = append(mounts, ctrMount{Type: "tmpfs", Destination: destination, Mode: options, ReadWrite: true})
+			readOnly := slices.Contains(strings.Split(options, ","), "ro")
+			mounts = append(mounts, ctrMount{Type: "tmpfs", Destination: destination, Mode: options, ReadWrite: !readOnly})
 		}
 	}
 	slices.SortFunc(mounts, func(a, b ctrMount) int {

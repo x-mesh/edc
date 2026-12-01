@@ -168,3 +168,16 @@ func TestEvaluateCtrShowsComposeOnlyForComposeContainers(t *testing.T) {
 		t.Fatalf("plain container: %d results", len(results))
 	}
 }
+
+// 옛 docker는 --tmpfs 경로를 HostConfig.Tmpfs에만 적는다. 옵션에 ro가 있으면 읽기 전용이다.
+func TestCtrInspectReadsReadOnlyTmpfsFromHostConfig(t *testing.T) {
+	var value ctrAPIInspect
+	value.HostConfig.Tmpfs = map[string]string{"/cache": "ro,size=8m", "/run": "size=64m,noexec", "/srv": "rw"}
+	access := map[string]bool{}
+	for _, mount := range ctrMountsValue(value) {
+		access[mount.Destination] = mount.ReadWrite
+	}
+	if access["/cache"] || !access["/run"] || !access["/srv"] || len(access) != 3 {
+		t.Fatalf("read-write by path: %v", access)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -63,6 +64,35 @@ type ctrInspect struct {
 	MemoryLimit *int64
 	PidsLimit   *int64
 	UsernsMode  string
+	// Mounts는 container에 붙은 저장소이고 container 안의 경로 순이다. Compose는 docker compose가 만든 container의 label이며,
+	// compose가 만들지 않았으면 nil이다.
+	Mounts  []ctrMount
+	Compose *ctrCompose
+}
+
+// ctrMount는 container에 붙은 저장소 하나다. Type은 docker의 종류(bind, volume, tmpfs 등)다. Source는 host의 경로이고,
+// volume이면 docker가 만든 host 경로, tmpfs이면 비어 있다. tmpfs의 Mode는 옵션이다.
+type ctrMount struct {
+	Type        string `json:"type"`
+	Name        string `json:"name,omitempty"`
+	Source      string `json:"source,omitempty"`
+	Destination string `json:"destination"`
+	Driver      string `json:"driver,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Propagation string `json:"propagation,omitempty"`
+	ReadWrite   bool   `json:"rw"`
+}
+
+// ctrCompose는 docker compose가 container에 붙이는 label이다. WorkingDir은 compose를 실행한 프로젝트 디렉터리이고
+// ConfigFiles는 그때 읽은 compose 파일이다. OneOff는 docker compose run으로 띄운 container다.
+type ctrCompose struct {
+	Project     string
+	Service     string
+	WorkingDir  string
+	ConfigFiles []string
+	Number      string
+	Version     string
+	OneOff      bool
 }
 
 // ctrImage는 이미지 참조가 지금 가리키는 이미지와 container가 실행 중인 이미지의 생성 시각이다. pull이나 build가 tag를
@@ -434,7 +464,10 @@ func evaluateCtr(facts ctrFacts) []Result {
 			facts.Disk.LogSizeErr = nil
 		}
 	}
-	results := []Result{ctrStateResult(facts), ctrImageResult(facts), processes, ctrLimitsResult(facts), ctrFDResult(facts), ctrListenResult(facts), ctrLogResult(facts), ctrDiskResult(facts)}
+	results := []Result{ctrStateResult(facts), ctrImageResult(facts), processes, ctrLimitsResult(facts), ctrFDResult(facts), ctrListenResult(facts), ctrLogResult(facts), ctrDiskResult(facts), ctrMountsResult(facts)}
+	if facts.Inspect.Compose != nil {
+		results = append(results, ctrComposeResult(facts))
+	}
 	if facts.CollectorCleanupErr != nil {
 		result := svcResultFor(ctrProbeID, "collector", StatusFail, facts.CollectorCleanupErr.Error())
 		result.Error = &DiagnosticError{Kind: "command", Message: facts.CollectorCleanupErr.Error()}
@@ -995,6 +1028,131 @@ func ctrDiskResult(facts ctrFacts) Result {
 	}
 	if len(files) > 0 {
 		result.Evidence = append(result.Evidence, Evidence{Label: T("ctr.evidence.log_file"), Value: strings.Join(files, "\n")})
+	}
+	return result
+}
+
+// ctrMountsResult는 container에 붙은 host 경로와 volume이다. 판정하지 않고 사실만 적는다. docker socket을 mount한 container는
+// 그 host의 Docker를 제어할 수 있지만, 모니터링이나 proxy 도구가 흔히 쓰므로 상태는 바꾸지 않고 줄에 표시만 한다.
+func ctrMountsResult(facts ctrFacts) Result {
+	mounts := facts.Inspect.Mounts
+	if len(mounts) == 0 {
+		result := svcResultFor(ctrProbeID, "mounts", StatusPass, T("ctr.mounts.none"))
+		result.Metrics = map[string]interface{}{"mount_count": 0}
+		return result
+	}
+	lines := make([]string, 0, len(mounts))
+	socket := false
+	for _, mount := range mounts {
+		lines = append(lines, ctrMountLine(mount))
+		socket = socket || ctrDockerSocketMount(mount)
+	}
+	result := svcResultFor(ctrProbeID, "mounts", StatusPass, T("ctr.mounts.summary", len(mounts), ctrMountTypeCounts(mounts)))
+	result.Metrics = map[string]interface{}{"mount_count": len(mounts), "mounts": mounts}
+	if socket {
+		result.Metrics["docker_socket"] = true
+	}
+	result.Evidence = []Evidence{{Label: T("ctr.evidence.mounts"), Value: strings.Join(lines, "\n")}}
+	return result
+}
+
+// ctrMountTypeCounts는 "2 bind, 1 volume"처럼 종류별 개수다. 흔한 종류를 먼저 쓰고 나머지는 이름순이다.
+func ctrMountTypeCounts(mounts []ctrMount) string {
+	counts := map[string]int{}
+	for _, mount := range mounts {
+		counts[mount.Type]++
+	}
+	var order []string
+	for _, kind := range []string{"bind", "volume", "tmpfs"} {
+		if counts[kind] > 0 {
+			order = append(order, kind)
+		}
+	}
+	var others []string
+	for kind := range counts {
+		if !slices.Contains(order, kind) {
+			others = append(others, kind)
+		}
+	}
+	slices.Sort(others)
+	order = append(order, others...)
+	parts := make([]string, 0, len(order))
+	for _, kind := range order {
+		name := kind
+		if name == "" {
+			name = "?"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s", counts[kind], name))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// ctrMountLine은 "host 경로 → container 경로 · 종류 · rw"다. volume은 이름 뒤에 docker가 만든 host 경로를 붙인다.
+func ctrMountLine(mount ctrMount) string {
+	source := mount.Source
+	switch {
+	case mount.Type == "volume" && mount.Name != "":
+		source = mount.Name
+		if mount.Source != "" {
+			source += " (" + mount.Source + ")"
+		}
+	case mount.Type == "tmpfs":
+		source = "tmpfs"
+	case source == "":
+		source = "-"
+	}
+	access := "rw"
+	if !mount.ReadWrite {
+		access = "ro"
+	}
+	parts := []string{mount.Type, access}
+	if mount.Type == "tmpfs" && mount.Mode != "" {
+		parts = append(parts, mount.Mode)
+	}
+	if mount.Driver != "" && mount.Driver != "local" {
+		parts = append(parts, "driver "+mount.Driver)
+	}
+	// docker의 기본 전파는 rprivate이므로 그 밖의 값만 적는다. shared나 slave는 host와 mount가 서로 보이는 설정이다.
+	if mount.Propagation != "" && mount.Propagation != "rprivate" {
+		parts = append(parts, mount.Propagation)
+	}
+	if ctrDockerSocketMount(mount) {
+		parts = append(parts, T("ctr.mounts.docker_socket"))
+	}
+	return source + " → " + mount.Destination + " · " + strings.Join(parts, " · ")
+}
+
+func ctrDockerSocketMount(mount ctrMount) bool {
+	return mount.Type == "bind" && path.Base(mount.Source) == "docker.sock"
+}
+
+// ctrComposeResult는 docker compose가 이 container를 어디서 어떻게 띄웠는지다. compose를 실행한 디렉터리를 알면 compose 파일과
+// .env를 찾을 수 있다. label은 만들 때 한 번 찍히므로 그 뒤에 파일이 옮겨졌을 수 있다.
+func ctrComposeResult(facts ctrFacts) Result {
+	compose := facts.Inspect.Compose
+	summary := T("ctr.compose.summary", compose.Project, compose.Service)
+	if compose.Number != "" {
+		summary += " #" + compose.Number
+	}
+	if compose.OneOff {
+		summary += " · " + T("ctr.compose.one_off")
+	}
+	result := svcResultFor(ctrProbeID, "compose", StatusPass, summary)
+	result.Metrics = map[string]interface{}{"project": compose.Project, "service": compose.Service, "one_off": compose.OneOff}
+	if compose.Number != "" {
+		result.Metrics["container_number"] = compose.Number
+	}
+	if compose.WorkingDir != "" {
+		result.Metrics["working_dir"] = compose.WorkingDir
+		result.Evidence = append(result.Evidence, Evidence{Label: T("ctr.evidence.compose_dir"), Value: compose.WorkingDir})
+	}
+	if len(compose.ConfigFiles) > 0 {
+		result.Metrics["config_files"] = compose.ConfigFiles
+		result.Evidence = append(result.Evidence, Evidence{Label: T("ctr.evidence.compose_files"), Value: strings.Join(compose.ConfigFiles, "\n")})
+	}
+	if compose.Version != "" {
+		result.Metrics["version"] = compose.Version
+		result.Evidence = append(result.Evidence, Evidence{Label: T("ctr.evidence.compose_version"), Value: compose.Version})
 	}
 	return result
 }

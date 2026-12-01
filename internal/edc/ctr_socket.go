@@ -105,11 +105,24 @@ type ctrAPIInspect struct {
 		Health     *ctrAPIHealth `json:"Health"`
 	} `json:"State"`
 	Config struct {
-		Image string `json:"Image"`
-		Tty   bool   `json:"Tty"`
+		Image  string            `json:"Image"`
+		Tty    bool              `json:"Tty"`
+		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
+	Mounts []struct {
+		Type        string `json:"Type"`
+		Name        string `json:"Name"`
+		Source      string `json:"Source"`
+		Destination string `json:"Destination"`
+		Driver      string `json:"Driver"`
+		Mode        string `json:"Mode"`
+		RW          bool   `json:"RW"`
+		Propagation string `json:"Propagation"`
+	} `json:"Mounts"`
 	HostConfig struct {
-		UsernsMode    string `json:"UsernsMode"`
+		UsernsMode string `json:"UsernsMode"`
+		// Tmpfs는 --tmpfs로 붙인 경로와 옵션이다. 새 docker는 Mounts에도 tmpfs를 적지만 옛 docker는 여기에만 있다.
+		Tmpfs         map[string]string `json:"Tmpfs"`
 		RestartPolicy struct {
 			Name              string `json:"Name"`
 			MaximumRetryCount int    `json:"MaximumRetryCount"`
@@ -577,12 +590,54 @@ func ctrInspectValue(v ctrAPIInspect) (ctrInspect, error) {
 	if v.State.Health != nil {
 		inspect.HealthData = &ctrHealth{Status: v.State.Health.Status, FailingStreak: v.State.Health.FailingStreak, Log: v.State.Health.Log}
 	}
+	inspect.Mounts = ctrMountsValue(v)
+	inspect.Compose = ctrComposeValue(v.Config.Labels)
 	inspect.Disk = ctrDisk{Writable: v.SizeRw, LogDriver: v.HostConfig.LogConfig.Type, LogMaxSize: v.HostConfig.LogConfig.Config["max-size"], LogMaxFile: v.HostConfig.LogConfig.Config["max-file"], LogPath: v.LogPath}
 	if inspect.Disk.LogPath == "" {
 		inspect.Disk.LogSizeErr = errCtrUnavailable
 	}
 	return inspect, nil
 }
+
+// ctrMountsValue는 container 안의 경로 순으로 저장소를 모은다. --tmpfs로 붙인 경로는 Mounts에 이미 있으면 다시 적지 않는다.
+func ctrMountsValue(v ctrAPIInspect) []ctrMount {
+	var mounts []ctrMount
+	seen := map[string]bool{}
+	for _, mount := range v.Mounts {
+		mounts = append(mounts, ctrMount{Type: mount.Type, Name: mount.Name, Source: mount.Source, Destination: mount.Destination, Driver: mount.Driver, Mode: mount.Mode, Propagation: mount.Propagation, ReadWrite: mount.RW})
+		seen[mount.Destination] = true
+	}
+	for destination, options := range v.HostConfig.Tmpfs {
+		if !seen[destination] {
+			readOnly := slices.Contains(strings.Split(options, ","), "ro")
+			mounts = append(mounts, ctrMount{Type: "tmpfs", Destination: destination, Mode: options, ReadWrite: !readOnly})
+		}
+	}
+	slices.SortFunc(mounts, func(a, b ctrMount) int {
+		return cmp.Or(cmp.Compare(a.Destination, b.Destination), cmp.Compare(a.Type, b.Type))
+	})
+	return mounts
+}
+
+// ctrComposeValue는 docker compose의 label을 읽는다. 프로젝트 label이 없으면 compose가 만든 container가 아니므로 nil이다.
+func ctrComposeValue(labels map[string]string) *ctrCompose {
+	project := labels["com.docker.compose.project"]
+	if project == "" {
+		return nil
+	}
+	compose := &ctrCompose{
+		Project: project, Service: labels["com.docker.compose.service"], WorkingDir: labels["com.docker.compose.project.working_dir"],
+		Number: labels["com.docker.compose.container-number"], Version: labels["com.docker.compose.version"],
+		OneOff: strings.EqualFold(labels["com.docker.compose.oneoff"], "true"),
+	}
+	for _, file := range strings.Split(labels["com.docker.compose.project.config_files"], ",") {
+		if file = strings.TrimSpace(file); file != "" {
+			compose.ConfigFiles = append(compose.ConfigFiles, file)
+		}
+	}
+	return compose
+}
+
 func (e *ctrEngine) image(ctx context.Context, ref string) (ctrImageRef, error) {
 	data, err := e.get(ctx, "/images/"+ctrSegment(ref)+"/json", ctrJSONLimit)
 	if err != nil {

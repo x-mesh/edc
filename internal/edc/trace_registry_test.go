@@ -73,7 +73,7 @@ func TestRunTraceKeepsUsageOutsideTerminals(t *testing.T) {
 			t.Fatalf("code = %d", code)
 		}
 	})
-	if want := "usage: edc trace <tcp|udp|dns|arp|ndp|http|drop|io|sched|exec> [options]\nusage: edc trace <mysql|clickhouse|postgres|redis> [options]\nusage: " + traceSocketUsage + "\nusage: " + traceSyscallUsage + "\nusage: " + traceWhyUsage + "\nusage: " + traceShowUsage + "\n"; stderr != want {
+	if want := "usage: edc trace <tcp|udp|dns|arp|ndp|http|drop|io|sched|exec> [options]\nusage: edc trace <mysql|clickhouse|postgres|redis> [options]\nusage: " + traceMultiUsage + "\nusage: " + traceSocketUsage + "\nusage: " + traceSyscallUsage + "\nusage: " + traceWhyUsage + "\nusage: " + traceShowUsage + "\n"; stderr != want {
 		t.Fatalf("stderr = %q, want %q", stderr, want)
 	}
 }

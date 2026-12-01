@@ -2610,11 +2610,9 @@ static __always_inline int finish_tcp_recvmsg(__u64 *ctx, int copied) {
 		struct sock *sk = (struct sock *)pending->skaddr;
 		if (emit_dns_tcp_messages && sk && dns_tcp_socket(sk)) {
 			emit_dns_tcp(sk, (void *)pending->buffer, size, DNS_RECEIVED);
-		} else if (mysql_port && sk) {
-			__u8 side = mysql_socket(sk);
-			if (side) {
-				emit_mysql_buffer(sk, pending->buffer, pending->limit, (__u64)copied, HTTP_RECEIVED, side == MYSQL_SERVER);
-			}
+		} else if (mysql_port && sk && mysql_socket(sk)) {
+			// 여러 protocol을 함께 보면 DB port가 아닌 socket은 HTTP로 넘긴다.
+			emit_mysql_buffer(sk, pending->buffer, pending->limit, (__u64)copied, HTTP_RECEIVED, mysql_socket(sk) == MYSQL_SERVER);
 		} else if (emit_http_messages) {
 			http_capture(sk, pending->buffer, pending->limit, (const struct iovec *)pending->iov, pending->nr_segs, (__u64)copied, HTTP_RECEIVED, HTTP_NO_SEQ);
 		}

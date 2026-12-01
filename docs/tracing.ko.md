@@ -706,6 +706,27 @@ Ctrl-C 뒤의 요약은 쪽과 명령 이름마다 한 행을 쓰고, 명령 수
 - PSYNC나 SYNC 뒤의 복제 흐름은 응답으로 읽지 않습니다. replica는 master에 1초마다 `REPLCONF ACK`를 보냅니다. master에서 `--side server`로 보면 replica마다 1초에 하나씩 `no_reply: true`인 `REPLCONF ACK`가 보입니다.
 - 연결 중간에 trace를 시작하면 다음 명령에서 경계를 찾습니다.
 
+## 여러 protocol을 한 번에 보기
+
+protocol 이름을 쉼표로 이으면 한 trace에서 함께 봅니다. edc는 eBPF 프로그램을 한 번만 붙이고, 끝날 때 protocol마다 요약을 출력합니다.
+
+```bash
+edc trace http,postgres,dns --duration 30s
+edc trace http,redis --container api --json -
+```
+
+요청의 어느 구간이 느린지 찾을 때 씁니다. HTTP 요약의 서버 쪽은 경로마다 처리 시간을, client 쪽과 DB 요약은 외부 호출마다 걸린 시간을 보여 줍니다.
+
+함께 보는 trace에는 다음 규칙이 있습니다.
+
+- Linux에서만 동작합니다.
+- `http`, `dns`에 `mysql`, `postgres`, `redis` 중 하나를 더할 수 있습니다. DB protocol은 port 필터 하나를 함께 쓰므로 하나만 고를 수 있습니다.
+- `--duration`, `--json`, `--process`, `--destination`, `--container`, `--detail`을 받습니다.
+- protocol마다 열이 달라서 event 행과 전체 화면은 보여 주지 않습니다.
+- `trace http`의 기본값처럼 HTTPS 평문도 읽지만, message 본문은 남기지 않습니다.
+- 각 protocol의 기본 port를 씁니다. 다른 port는 protocol 하나만 `--port`로 보십시오.
+- `--json`은 protocol 이름을 key로, 그 protocol의 요약을 값으로 하는 객체 하나를 씁니다.
+
 ## trace socket
 
 Linux에서 `trace socket`을 사용하면 unix domain socket 파일 하나에서 일어나는 일을 출력합니다. socket 파일의 경로를 지정하면 그 socket의 connect, accept, send, recv, data 끝(`eof`), close를 표시합니다. option은 경로 앞이나 뒤에 씁니다.

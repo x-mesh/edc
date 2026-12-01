@@ -259,9 +259,11 @@ func traceTCPScrollLabels(event captureEvent) (string, string) {
 
 // traceScope는 collector가 모을 범위다. server는 --side server로 로컬 서버 쪽을 볼 때 켠다.
 type traceScope struct {
-	process       string
-	tlsKeylog     string
-	protocol      string
+	process   string
+	tlsKeylog string
+	protocol  string
+	// protocols는 한 수집에서 함께 볼 protocol이다. 비어 있으면 protocol 하나만 본다.
+	protocols     []string
 	interfaceName string
 	server        bool
 	// side는 --side 값이다. trace http는 비어 있으면 두 쪽을 모두 본다. trace dns는 server만 쓴다.
@@ -289,6 +291,29 @@ type traceScope struct {
 	socketPath string
 	// dropReasons는 trace drop이 event로 볼 이유 이름이다. 비어 있으면 모든 이유를 본다.
 	dropReasons []string
+}
+
+func (scope traceScope) protocolList() []string {
+	if len(scope.protocols) != 0 {
+		return scope.protocols
+	}
+	return []string{scope.protocol}
+}
+
+// wants는 이 수집이 protocol의 레코드를 해석하는지다.
+func (scope traceScope) wants(protocol string) bool {
+	return slices.Contains(scope.protocolList(), protocol)
+}
+
+// databaseProtocol은 DB 레코드를 해석할 protocol이다. DB protocol은 같은 레코드 형식을 port 필터 하나로 받으므로 한
+// 수집에 하나뿐이다.
+func (scope traceScope) databaseProtocol() string {
+	for _, protocol := range scope.protocolList() {
+		if traceDatabaseProtocol(protocol) {
+			return protocol
+		}
+	}
+	return ""
 }
 
 func (options tcpTraceOptions) scope(protocol string) traceScope {
@@ -487,6 +512,9 @@ func runTrace(args []string) int {
 	if args[0] == "show" {
 		return runTraceShow(args[1:])
 	}
+	if traceMultiProtocolList(args[0]) {
+		return runTraceMulti(args)
+	}
 	registration, ok := traceProtocolRegistrationFor(args[0])
 	if !ok {
 		traceUsage()
@@ -507,6 +535,7 @@ const (
 func traceUsage() {
 	fmt.Fprintln(os.Stderr, T("cli.usage", traceProtocolUsage))
 	fmt.Fprintln(os.Stderr, T("cli.usage", traceDatabaseUsage))
+	fmt.Fprintln(os.Stderr, T("cli.usage", traceMultiUsage))
 	fmt.Fprintln(os.Stderr, T("cli.usage", traceSocketUsage))
 	fmt.Fprintln(os.Stderr, T("cli.usage", traceSyscallUsage))
 	fmt.Fprintln(os.Stderr, T("cli.usage", traceWhyUsage))

@@ -2,12 +2,16 @@ package edc
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseDsclUsers(t *testing.T) {
@@ -311,5 +315,255 @@ func TestDarwinFirewallJudgesPastQualifiedAnchorRules(t *testing.T) {
 	sockets := []listenSocket{{Proto: "tcp", Address: "*", Port: 5900, Process: "launchd"}}
 	if result := auditExposure(auditFacts{Listen: sockets, Firewall: firewall}); result.Status != StatusFail {
 		t.Fatalf("열린 vnc = %s %q", result.Status, result.Summary)
+	}
+}
+
+// darwinPersistSources는 macOS 연결과 같은 원천이다. launchdProgram은 plutil 대신 경로마다 정한 값을 돌려준다.
+func darwinPersistSources(root string, programs map[string]string) auditSources {
+	return auditSources{root: root, euid: 501, persistPaths: &darwinAuditPersist,
+		accounts: auditAccountSource{label: "dscl", loginUID: darwinLoginUID, external: func() string { return "" },
+			read: func() ([]auditPasswd, error) {
+				return []auditPasswd{{Name: "dev", UID: 501, Home: "/Users/dev", Shell: "/bin/zsh"}}, nil
+			}},
+		launchdProgram: func(path string) (string, error) {
+			relative, err := filepath.Rel(root, path)
+			if err != nil {
+				return "", err
+			}
+			if program, ok := programs["/"+relative]; ok {
+				return program, nil
+			}
+			return "", errors.New("plutil: invalid property list")
+		}}
+}
+
+func writeAuditFileAt(t *testing.T, root, path string, at time.Time) {
+	t.Helper()
+	writeAuditFile(t, root, path, "x\n", 0o644)
+	if err := os.Chtimes(filepath.Join(root, path), at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuditPersistChangedDarwinPaths(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	for _, path := range []string{"/Library/LaunchDaemons/com.evil.agent.plist", "/Library/LaunchAgents/com.app.update.plist",
+		"/Users/dev/Library/LaunchAgents/com.dev.sync.plist", "/usr/lib/cron/tabs/root", "/etc/periodic/daily/999.local",
+		"/etc/sudoers.d/dev", "/etc/zshrc", "/Users/dev/.zshrc",
+		// SIP가 보호하는 위치와 Linux에만 있는 위치는 macOS에서 읽지 않는다.
+		"/System/Library/LaunchDaemons/com.apple.fake.plist", "/etc/crontab", "/etc/cron.d/job"} {
+		writeAuditFileAt(t, root, path, now.Add(-time.Hour))
+	}
+	writeAuditFileAt(t, root, "/Library/LaunchDaemons/com.old.plist", now.Add(-30*24*time.Hour))
+	// dpkg 목록이 있어도 macOS에서는 업그레이드로 거르지 않는다.
+	writeAuditFileAt(t, root, "/var/lib/dpkg/info/sudo.list", now.Add(-time.Hour))
+	writeAuditFile(t, root, "/var/lib/dpkg/info/sudo.list", "/etc/sudoers.d/dev\n", 0o644)
+
+	sources := darwinPersistSources(root, map[string]string{"/Library/LaunchDaemons/com.evil.agent.plist": "/tmp/.x/agent"})
+	facts := auditFacts{Root: true, Now: now, Mac: &auditMac{}, LoginErr: fs.ErrNotExist, Passwd: []auditPasswd{
+		{Name: "root", UID: 0, Home: "/var/root", Shell: "/bin/sh"},
+		{Name: "dev", UID: 501, Home: "/Users/dev", Shell: "/bin/zsh"},
+		{Name: "_www", UID: 70, Home: "/Library/WebServer", Shell: "/usr/bin/false"},
+	}}
+	collectAuditPersist(sources, &facts)
+	var paths []string
+	for _, file := range facts.Persist.Files {
+		paths = append(paths, file.Path)
+	}
+	slices.Sort(paths)
+	want := []string{"/Library/LaunchAgents/com.app.update.plist", "/Library/LaunchDaemons/com.evil.agent.plist", "/Users/dev/.zshrc",
+		"/Users/dev/Library/LaunchAgents/com.dev.sync.plist", "/etc/periodic/daily/999.local", "/etc/sudoers.d/dev", "/etc/zshrc", "/usr/lib/cron/tabs/root"}
+	if !reflect.DeepEqual(paths, want) || facts.Persist.Upgraded != 0 {
+		t.Fatalf("paths = %q, upgraded = %d", paths, facts.Persist.Upgraded)
+	}
+	for _, path := range darwinAuditPersist.dirs {
+		if strings.HasPrefix(path, "/System/") {
+			t.Fatalf("SIP가 보호하는 %s를 읽는다", path)
+		}
+	}
+
+	result := auditPersistChanged(facts)
+	if result.Status != StatusWarn || result.Summary != T("audit.persist.changed_bad", len(want)) || len(result.Warnings) != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	evidence := result.Evidence[0].Value
+	if !strings.Contains(evidence, "/Library/LaunchDaemons/com.evil.agent.plist\n"+auditDetailPrefix+T("audit.ssh.key_changed_at", auditLoginTime(now.Add(-time.Hour)))+"\n"+
+		auditDetailPrefix+T("audit.persist.program", "/tmp/.x/agent")+"\n") {
+		t.Fatalf("plist가 실행하는 프로그램이 근거에 없다: %q", evidence)
+	}
+	// plist를 읽지 못하면 프로그램 줄만 빠진다.
+	if !strings.Contains(evidence, "/Library/LaunchAgents/com.app.update.plist\n"+auditDetailPrefix+T("audit.ssh.key_changed_at", auditLoginTime(now.Add(-time.Hour)))+"\n/") {
+		t.Fatalf("읽지 못한 plist의 근거 = %q", evidence)
+	}
+	for _, line := range []string{T("audit.ssh.key_no_login"), T("audit.proc.lib_no_package"), "dpkg"} {
+		if strings.Contains(evidence, line) {
+			t.Fatalf("macOS 근거에 %q가 있다: %q", line, evidence)
+		}
+	}
+	if result.Next != "ls -laT "+quoteLocalShellWord(facts.Persist.Files[0].Path) {
+		t.Fatalf("next = %q", result.Next)
+	}
+}
+
+// wtmp가 없는 macOS에서 collectAuditFacts를 거쳐도 바뀌기 전 로그인 줄을 만들지 않는다.
+func TestAuditPersistChangedDarwinWithoutWtmp(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	writeAuditFileAt(t, root, "/Users/dev/Library/LaunchAgents/com.dev.sync.plist", now.Add(-time.Hour))
+	sources := darwinPersistSources(root, map[string]string{"/Users/dev/Library/LaunchAgents/com.dev.sync.plist": "/Users/dev/bin/sync"})
+	sources.listen = func() ([]listenSocket, error) { return nil, nil }
+	sources.ipForward = func() (string, error) { return "0", nil }
+	sources.owner = func(fs.FileInfo) (uint32, bool) { return 0, true }
+	sources.macTool = func(context.Context, string, ...string) (string, string, error) { return "", "", nil }
+	facts := collectAuditFacts(context.Background(), sources)
+	if facts.LoginErr == nil {
+		t.Fatal("wtmp가 없는데 로그인 기록을 읽었다")
+	}
+	result := auditPersistChanged(facts)
+	want := "/Users/dev/Library/LaunchAgents/com.dev.sync.plist\n" + auditDetailPrefix + T("audit.ssh.key_changed_at", auditLoginTime(facts.Persist.Files[0].Changed)) + "\n" +
+		auditDetailPrefix + T("audit.persist.program", "/Users/dev/bin/sync")
+	if result.Status != StatusWarn || result.Evidence[0].Value != want {
+		t.Fatalf("evidence = %q, want %q", result.Evidence[0].Value, want)
+	}
+	if !slices.Contains(result.Warnings, T("audit.persist.not_root_mac")) {
+		t.Fatalf("warnings = %q", result.Warnings)
+	}
+}
+
+func TestAuditPersistChangedDarwinLeavesLinux(t *testing.T) {
+	wantFiles := []string{"/etc/crontab", "/etc/rc.local", "/etc/profile", "/etc/bash.bashrc", "/etc/environment", "/etc/ld.so.conf", "/etc/sudoers", "/etc/ssh/sshd_config"}
+	wantDirs := []string{"/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly",
+		"/var/spool/cron", "/etc/systemd/system", "/etc/init.d", "/etc/profile.d", "/etc/ld.so.conf.d", "/etc/sudoers.d",
+		"/etc/pam.d", "/etc/udev/rules.d", "/etc/update-motd.d", "/etc/ssh/sshd_config.d", "/etc/xdg/autostart"}
+	if !slices.Equal(auditPersistFiles, wantFiles) || !slices.Equal(auditPersistDirs, wantDirs) ||
+		!slices.Equal(auditPersistHomeDirs, []string{".config/systemd/user", ".config/autostart"}) {
+		t.Fatalf("Linux 목록이 바뀌었다: %q %q %q", auditPersistFiles, auditPersistDirs, auditPersistHomeDirs)
+	}
+	root := t.TempDir()
+	now := time.Now()
+	writeAuditFileAt(t, root, "/etc/crontab", now.Add(-time.Hour))
+	writeAuditFileAt(t, root, "/Library/LaunchDaemons/com.evil.agent.plist", now.Add(-time.Hour))
+	called := false
+	facts := auditFacts{Now: now}
+	collectAuditPersist(auditSources{root: root, launchdProgram: func(string) (string, error) { called = true; return "", nil }}, &facts)
+	if len(facts.Persist.Files) != 1 || facts.Persist.Files[0].Path != "/etc/crontab" || called {
+		t.Fatalf("files = %+v, plist read = %t", facts.Persist.Files, called)
+	}
+	result := auditPersistChanged(facts)
+	if !strings.Contains(result.Evidence[0].Value, T("audit.proc.lib_no_package")) || result.Next != "ls -la --time-style=full-iso /etc/crontab" ||
+		!slices.Contains(result.Warnings, T("audit.persist.not_root")) {
+		t.Fatalf("Linux 결과가 바뀌었다: %+v", result)
+	}
+}
+
+func TestAuditPersistChangedDarwinPlistProgram(t *testing.T) {
+	for _, test := range []struct {
+		plist map[string]any
+		want  string
+	}{
+		{map[string]any{"Program": "/usr/local/bin/agent", "ProgramArguments": []any{"/bin/sh", "-c", "x"}}, "/usr/local/bin/agent"},
+		{map[string]any{"ProgramArguments": []any{"/Applications/App.app/Contents/MacOS/helper", "--daemon"}}, "/Applications/App.app/Contents/MacOS/helper"},
+		{map[string]any{"Label": "com.empty"}, ""},
+	} {
+		if got := launchdPlistProgram(test.plist); got != test.want {
+			t.Errorf("launchdPlistProgram(%v) = %q, want %q", test.plist, got, test.want)
+		}
+	}
+}
+
+func TestAuditMacPlatformOutputs(t *testing.T) {
+	const sipCustom = "System Integrity Protection status: unknown (Custom Configuration).\n\nConfiguration:\n\tApple Internal: disabled\n\tKext Signing: disabled\n\tFilesystem Protections: enabled\n\tDebugging Restrictions: enabled"
+	for _, test := range []struct {
+		name    string
+		tool    string
+		stdout  string
+		err     error
+		status  Status
+		summary string
+		next    string
+	}{
+		{"sip enabled", "csrutil", "System Integrity Protection status: enabled.\n", nil, StatusPass, T("audit.mac.sip_on"), ""},
+		{"sip disabled", "csrutil", "System Integrity Protection status: disabled.\n", nil, StatusWarn, T("audit.mac.sip_off"), "csrutil status"},
+		{"sip custom", "csrutil", sipCustom, nil, StatusWarn, T("audit.mac.sip_custom"), "csrutil status"},
+		{"sip unknown", "csrutil", "csrutil: This tool needs to be executed from Recovery OS.\nsecond line\n", nil, StatusSkip,
+			T("audit.mac.unknown", "csrutil", "csrutil: This tool needs to be executed from Recovery OS."), ""},
+		{"sip missing", "csrutil", "", &fs.PathError{Op: "fork/exec", Path: "/usr/bin/csrutil", Err: fs.ErrNotExist}, StatusSkip,
+			T("audit.skip.unreadable", "csrutil", "fork/exec /usr/bin/csrutil: file does not exist"), ""},
+		{"sip timeout", "csrutil", "", context.DeadlineExceeded, StatusSkip, T("audit.skip.unreadable", "csrutil", "context deadline exceeded"), ""},
+		{"gatekeeper enabled", "spctl", "assessments enabled\n", nil, StatusPass, T("audit.mac.gatekeeper_on"), ""},
+		// spctl은 Gatekeeper가 꺼져 있으면 0이 아닌 코드로 끝난다.
+		{"gatekeeper disabled", "spctl", "assessments disabled\n", errors.New("exit status 1"), StatusWarn, T("audit.mac.gatekeeper_off"), "spctl --status"},
+		{"gatekeeper unknown", "spctl", "assessments unknown\n", nil, StatusSkip, T("audit.mac.unknown", "spctl", "assessments unknown"), ""},
+		{"gatekeeper missing", "spctl", "", &fs.PathError{Op: "fork/exec", Path: "/usr/sbin/spctl", Err: fs.ErrNotExist}, StatusSkip,
+			T("audit.skip.unreadable", "spctl", "fork/exec /usr/sbin/spctl: file does not exist"), ""},
+		{"gatekeeper timeout", "spctl", "", context.DeadlineExceeded, StatusSkip, T("audit.skip.unreadable", "spctl", "context deadline exceeded"), ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var called []string
+			run := func(_ context.Context, name string, args ...string) (string, string, error) {
+				called = append(called, name+" "+strings.Join(args, " "))
+				if strings.HasSuffix(name, "/"+test.tool) {
+					return test.stdout, "", test.err
+				}
+				return "", "", errors.New("not this tool")
+			}
+			mac := collectAuditMac(context.Background(), run)
+			if !slices.Equal(called, []string{"/usr/bin/csrutil status", "/usr/sbin/spctl --status"}) {
+				t.Fatalf("called = %q", called)
+			}
+			result := auditMacSIP(*mac)
+			if test.tool == "spctl" {
+				result = auditMacGatekeeper(*mac)
+			}
+			if result.Status != test.status || result.Summary != test.summary || result.Next != test.next {
+				t.Fatalf("got %s %q next %q", result.Status, result.Summary, result.Next)
+			}
+			if test.status != StatusSkip && (len(result.Evidence) != 1 || !strings.Contains(result.Evidence[0].Value, strings.TrimSpace(strings.SplitN(test.stdout, "\n", 2)[0]))) {
+				t.Fatalf("evidence = %+v", result.Evidence)
+			}
+			if test.name == "sip custom" && (strings.Contains(result.Evidence[0].Value, "\t") || !strings.Contains(result.Evidence[0].Value, "Kext Signing: disabled")) {
+				t.Fatalf("사용자 지정 설정의 근거 = %q", result.Evidence[0].Value)
+			}
+		})
+	}
+}
+
+func TestAuditMacPlatformOnlyOnMac(t *testing.T) {
+	for _, result := range evaluateAudit(auditFacts{}) {
+		if strings.HasPrefix(result.Probe, "audit.mac.") {
+			t.Fatalf("macOS가 아닌데 %s를 냈다", result.Probe)
+		}
+	}
+	var ids []string
+	for _, result := range evaluateAudit(auditFacts{Mac: &auditMac{}}) {
+		if strings.HasPrefix(result.Probe, "audit.mac.") {
+			ids = append(ids, strings.TrimPrefix(result.Probe, "audit."))
+		}
+	}
+	if !slices.Equal(ids, []string{"mac.sip", "mac.gatekeeper"}) {
+		t.Fatalf("mac ids = %q", ids)
+	}
+	// mac.*는 macOS에서 실행하는 점검이라 unsupported로 지우지 않는다.
+	results := markAuditUnsupported(evaluateAudit(auditFacts{Mac: &auditMac{SIP: auditMacTool{Output: "System Integrity Protection status: enabled."}}}), darwinAuditUnsupported)
+	for _, result := range results {
+		if result.Probe == "audit.mac.sip" && result.Status != StatusPass {
+			t.Fatalf("mac.sip = %+v", result)
+		}
+		if result.Probe == "audit.persist.changed" && result.Summary == T("audit.skip.unsupported_os") {
+			t.Fatal("macOS에서 persist.changed를 skip했다")
+		}
+	}
+	// hostAuditSources가 macOS에서 채우는 원천으로 collectAuditFacts가 Mac을 채운다.
+	sources := auditSources{root: t.TempDir(), euid: 501, listen: func() ([]listenSocket, error) { return nil, nil },
+		ipForward: func() (string, error) { return "0", nil }, owner: func(fs.FileInfo) (uint32, bool) { return 0, true }}
+	if facts := collectAuditFacts(context.Background(), sources); facts.Mac != nil {
+		t.Fatal("macTool이 없는데 Mac을 채웠다")
+	}
+	sources.macTool = func(context.Context, string, ...string) (string, string, error) {
+		return "assessments enabled", "", nil
+	}
+	if facts := collectAuditFacts(context.Background(), sources); facts.Mac == nil || facts.Mac.Gatekeeper.Output != "assessments enabled" {
+		t.Fatalf("Mac = %+v", facts.Mac)
 	}
 }

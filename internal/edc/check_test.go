@@ -337,11 +337,12 @@ func TestCollectCheckFactsReadsEverySourceInOrder(t *testing.T) {
 		containers:  func(context.Context) ([]ctrListItem, error) { return nil, errCtrNoDocker },
 		fileHandles: func() (*infoFileHandles, error) { return &infoFileHandles{Used: 1, Max: 100}, nil },
 		reboot:      func() checkReboot { return checkReboot{} },
+		updates:     func(context.Context) checkUpdates { return checkUpdates{Total: 11} },
 		storage:     func(context.Context) checkStorage { return checkStorage{DevicesErr: errCheckNoSmartctl} },
 		certs:       func([]string) checkCerts { return checkCerts{} },
 	}
 	results := evaluateCheck(collectCheckFacts(context.Background(), sources, nil), checkTestPolicy)
-	want := []string{"service", "process", "memory", "disk", "storage", "cert", "kernel", "time", "network", "container", "filehandles", "reboot"}
+	want := []string{"service", "process", "memory", "disk", "storage", "cert", "kernel", "time", "network", "container", "filehandles", "reboot", "updates"}
 	if len(results) != len(want) {
 		t.Fatalf("results = %d", len(results))
 	}
@@ -623,5 +624,121 @@ func TestCheckRebootSummaryFitsTheResultLine(t *testing.T) {
 func TestCheckRebootSkipsAKernelOutsideBoot(t *testing.T) {
 	if got := checkRebootResult(checkFacts{Reboot: checkReboot{Running: "6.6.87.2-microsoft-standard-WSL2", Kernels: []string{"6.8.0-48-generic"}}}); got.Status != StatusPass {
 		t.Fatalf("/boot에 없는 커널 = %s %q", got.Status, got.Summary)
+	}
+}
+
+func TestCheckUpdatesParsesTheAptCheckOutput(t *testing.T) {
+	for name, test := range map[string]struct {
+		stderr          string
+		runErr          error
+		total, security int
+		status          Status
+	}{
+		"no security update":     {stderr: "11;0", total: 11, status: StatusPass},
+		"security updates":       {stderr: "3;2\n", total: 3, security: 2, status: StatusWarn},
+		"empty output":           {stderr: "", status: StatusSkip},
+		"not a number":           {stderr: "eleven;none", status: StatusSkip},
+		"three fields":           {stderr: "11;0;1", status: StatusSkip},
+		"nonzero exit":           {stderr: "E: Error: BrokenCount > 0", runErr: errors.New("exit status 1"), status: StatusSkip},
+		"timed out":              {runErr: context.DeadlineExceeded, status: StatusSkip},
+		"timed out after output": {stderr: "11;0", runErr: fmt.Errorf("apt-check: %w", context.DeadlineExceeded), status: StatusSkip},
+	} {
+		total, security, err := parseAptCheck(test.stderr, test.runErr)
+		if total != test.total || security != test.security {
+			t.Errorf("%s: total %d, security %d", name, total, security)
+		}
+		result := checkUpdatesResult(checkFacts{Updates: checkUpdates{Total: total, Security: security, Err: err}})
+		if result.Status != test.status {
+			t.Errorf("%s: %s %q", name, result.Status, result.Summary)
+		}
+		if test.status == StatusSkip && result.Summary == "" {
+			t.Errorf("%s: skip without a reason", name)
+		}
+	}
+	if _, _, err := parseAptCheck("", context.DeadlineExceeded); !errors.Is(err, errCheckAptCheckTimeout) {
+		t.Fatalf("timeout = %v", err)
+	}
+	if _, _, err := parseAptCheck("E: broken", errors.New("exit status 1")); err == nil || !strings.Contains(err.Error(), "E: broken") {
+		t.Fatalf("exit error = %v", err)
+	}
+}
+
+func TestCheckUpdatesSummaryNextAndEvidence(t *testing.T) {
+	updated := time.Date(2026, 11, 20, 6, 30, 0, 0, time.Local)
+	now := updated.Add(11*24*time.Hour + time.Hour)
+	result := checkUpdatesResult(checkFacts{Now: now, Updates: checkUpdates{Total: 3, Security: 2, Updated: updated}})
+	if result.Status != StatusWarn || result.Summary != T("check.updates.count", 2, 3) || result.Next != "apt list --upgradable" {
+		t.Fatalf("warn = %+v", result)
+	}
+	want := []Evidence{{Label: T("check.updates.evidence_updated"), Value: T("check.updates.since", auditLoginTime(updated), 11)}}
+	if !reflect.DeepEqual(result.Evidence, want) {
+		t.Fatalf("evidence = %+v", result.Evidence)
+	}
+	// stamp 파일이 없으면 마지막 apt update 시각을 모른다. 근거를 지어내지 않는다.
+	result = checkUpdatesResult(checkFacts{Now: now, Updates: checkUpdates{Total: 11}})
+	if result.Status != StatusPass || result.Next != "" || len(result.Evidence) != 0 {
+		t.Fatalf("pass without stamp = %+v", result)
+	}
+}
+
+func TestCheckUpdatesSkipsWithoutAptCheckOrSource(t *testing.T) {
+	result := checkUpdatesResult(checkFacts{Updates: checkUpdates{Err: errCheckNoAptCheck}})
+	if result.Status != StatusSkip || result.Summary != T("check.updates.no_apt_check") {
+		t.Fatalf("no apt-check = %+v", result)
+	}
+	if result := checkUpdatesResult(checkFacts{Updates: checkUpdates{Err: fs.ErrPermission}}); result.Status != StatusSkip {
+		t.Fatalf("unreadable = %+v", result)
+	}
+	// macOS처럼 원천이 없는 OS에서는 reboot과 같이 skip 줄을 남긴다.
+	sources := checkTestSources()
+	sources.reboot, sources.updates = nil, nil
+	found := 0
+	for _, result := range evaluateCheck(collectCheckFacts(t.Context(), sources, nil), checkTestPolicy) {
+		if result.Probe == "check.reboot" || result.Probe == "check.updates" {
+			found++
+			if result.Status != StatusSkip || result.Summary != T("check.skip.unsupported_os") {
+				t.Errorf("%s = %+v", result.Probe, result)
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("reboot and updates rows = %d", found)
+	}
+}
+
+func TestCheckUpdatesFollowsRebootAndCanBeAccepted(t *testing.T) {
+	index := slices.Index(checkIDs, "updates")
+	if index < 1 || checkIDs[index-1] != "reboot" {
+		t.Fatalf("checkIDs = %v", checkIDs)
+	}
+	if err := validateCheckRules("check", []string{"updates"}, nil, nil, nil, nil, checkLimitsConfig{}, nil); err != nil {
+		t.Fatalf("accept updates: %v", err)
+	}
+	results := evaluateCheck(checkFacts{Updates: checkUpdates{Total: 3, Security: 2}}, newCheckPolicy(checkConfig{Accept: []string{"updates"}}, ""))
+	var updates Result
+	for _, result := range results {
+		if result.Probe == "check.updates" {
+			updates = result
+		}
+	}
+	if updates.Status != StatusSkip || updates.Metrics["accepted_status"] != StatusWarn || exitCode([]Result{updates}) != 0 {
+		t.Fatalf("accepted updates = %+v", updates)
+	}
+	// 여러 호스트 표는 reboot 다음에 updates 열을 둔다. updates를 모르는 edc의 호스트는 그 칸이 —다.
+	row := checkHostFromCapture(remoteCapture{Stdout: checkTestRemoteReport})
+	row.Host = "alpha"
+	lines := strings.Split(strings.TrimSpace(formatCheckGroup([]checkHostRow{row}, 0)), "\n")
+	header, cells := strings.Fields(lines[0]), strings.Fields(lines[1])
+	column := slices.Index(header, "updates")
+	if column < 1 || header[column-1] != "reboot" || len(header) != len(checkIDs)+2 || len(cells) != len(header) || cells[column] != "—" {
+		t.Fatalf("table:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestCheckUpdatesPermissionErrorDoesNotAskForRoot(t *testing.T) {
+	err := &fs.PathError{Op: "fork/exec", Path: aptCheckPath, Err: fs.ErrPermission}
+	result := checkUpdatesResult(checkFacts{Updates: checkUpdates{Err: err}})
+	if result.Status != StatusSkip || result.Summary == T("check.skip.needs_root", "apt-check") || !strings.Contains(result.Summary, "apt-check") {
+		t.Fatalf("result = %+v", result)
 	}
 }

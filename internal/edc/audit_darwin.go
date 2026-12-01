@@ -4,9 +4,11 @@ package edc
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -52,9 +54,29 @@ func hostAuditSources() (auditSources, bool) {
 		firewallAsUser: true,
 		firewallSource: "socketfilterfw/pfctl",
 		// Docker Desktop과 OrbStack은 Linux VM 안에서 컨테이너를 돌려 호스트 forwarding을 쓰지 않는다. /var/run/docker.sock은 그 VM으로 가는 symlink다.
-		vmContainers: true,
-		unsupported:  darwinAuditUnsupported,
+		vmContainers:   true,
+		unsupported:    darwinAuditUnsupported,
+		persistPaths:   &darwinAuditPersist,
+		launchdProgram: readDarwinLaunchdProgram,
+		macTool:        runDarwinCheckTool,
 	}, true
+}
+
+// readDarwinLaunchdProgram은 plist를 plutil로 XML로 바꿔 읽는다. plist는 binary일 수 있다.
+func readDarwinLaunchdProgram(path string) (string, error) {
+	output, _, err := runDarwinCheckTool(context.Background(), "/usr/bin/plutil", "-convert", "xml1", "-o", "-", path)
+	if err != nil {
+		return "", err
+	}
+	value, err := parsePlist(strings.NewReader(output))
+	if err != nil {
+		return "", err
+	}
+	plist, ok := value.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("%s: not a dictionary", path)
+	}
+	return launchdPlistProgram(plist), nil
 }
 
 // readDarwinAccounts는 로컬 노드만 읽는다. /etc/passwd는 single-user mode에서만 쓰여 사용자 계정이 없다.

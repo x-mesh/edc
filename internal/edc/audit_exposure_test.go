@@ -282,3 +282,204 @@ func TestReadHostAuditContainersFollowsTheDockerSocketChoice(t *testing.T) {
 		t.Fatalf("no engine error = %v", err)
 	}
 }
+
+const auditContainerdTestTasks = "/run/containerd/io.containerd.runtime.v2.task"
+
+func auditContainerdFixture(t *testing.T, name string, change func(config map[string]any)) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "containerd", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if change == nil {
+		return data
+	}
+	var config map[string]any
+	if err := json.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	change(config)
+	data, err = json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// auditContainerdRun은 path(<task 디렉터리>/<namespace>/<id>)마다 config.json을 쓰고 containerd.escape를 판정한다.
+func auditContainerdRun(t *testing.T, configs map[string][]byte) Result {
+	t.Helper()
+	root := t.TempDir()
+	for path, data := range configs {
+		writeAuditFile(t, root, path+"/config.json", string(data), 0o644)
+	}
+	var facts auditFacts
+	collectAuditContainerd(auditSources{root: root}, &facts)
+	return auditContainerdEscape(facts)
+}
+
+// 테스트 서버의 containerd에서 확보한 설정이다. risky는 --privileged, 호스트 /를 쓰기 가능하게 mount, pid:/proc/1/ns/pid로 띄웠다.
+func TestAuditContainerdEscapeFixtures(t *testing.T) {
+	risky, plain := auditContainerdFixture(t, "risky", nil), auditContainerdFixture(t, "plain", nil)
+	result := auditContainerdRun(t, map[string][]byte{
+		auditContainerdTestTasks + "/default/risky": risky,
+		auditContainerdTestTasks + "/default/plain": plain,
+		// moby는 docker.escape가 본다.
+		auditContainerdTestTasks + "/moby/abc":                         risky,
+		"/run/k3s/containerd/io.containerd.runtime.v2.task/k8s.io/k3s": risky,
+	})
+	if result.Status != StatusWarn || result.Summary != T("audit.ctr.escape_bad", 2) || result.Next != "ctr -n default containers info risky" || len(result.Warnings) != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	notes := auditNotePrefix + T("audit.ctr.risk_privileged") + "\n" + auditNotePrefix + T("audit.ctr.risk_host_pid") + "\n" + auditNotePrefix + T("audit.ctr.risk_root_mount", "/host")
+	if want := "default/risky\n" + notes + "\nk8s.io/k3s\n" + notes; result.Evidence[0].Value != want {
+		t.Fatalf("evidence = %q", result.Evidence[0].Value)
+	}
+	result = auditContainerdRun(t, map[string][]byte{auditContainerdTestTasks + "/default/plain": plain, auditContainerdTestTasks + "/moby/abc": risky})
+	if result.Status != StatusPass || result.Summary != T("audit.ctr.escape_ok", 1) {
+		t.Fatalf("plain = %+v", result)
+	}
+}
+
+func TestAuditContainerdEscapeSettings(t *testing.T) {
+	setPID := func(path any) func(map[string]any) {
+		return func(config map[string]any) {
+			linux := config["linux"].(map[string]any)
+			var namespaces []any
+			for _, namespace := range linux["namespaces"].([]any) {
+				if namespace.(map[string]any)["type"] == "pid" {
+					if path == nil {
+						continue
+					}
+					namespace = map[string]any{"type": "pid", "path": path}
+				}
+				namespaces = append(namespaces, namespace)
+			}
+			linux["namespaces"] = namespaces
+		}
+	}
+	addMount := func(source, destination string, options ...string) func(map[string]any) {
+		return func(config map[string]any) {
+			config["mounts"] = append(config["mounts"].([]any), map[string]any{"type": "bind", "source": source, "destination": destination, "options": options})
+		}
+	}
+	annotate := func(annotations map[string]any) func(map[string]any) {
+		return func(config map[string]any) { config["annotations"] = annotations }
+	}
+	for name, test := range map[string]struct {
+		fixture string
+		change  func(map[string]any)
+		status  Status
+		want    string
+	}{
+		// pod의 container는 pause container의 PID namespace를 /proc/<pid>/ns/pid로 같이 쓴다. 호스트 PID가 아니다.
+		"pod pid namespace": {"plain", setPID("/proc/4242/ns/pid"), StatusPass, T("audit.ctr.escape_ok", 1)},
+		"no pid namespace":  {"plain", setPID(nil), StatusWarn, "default/c\n" + auditNotePrefix + T("audit.ctr.risk_host_pid")},
+		"read-only root":    {"plain", addMount("/", "/host", "rbind", "ro"), StatusPass, T("audit.ctr.escape_ok", 1)},
+		"containerd socket": {"plain", addMount(auditContainerdSocket, "/run/containerd/containerd.sock", "rbind", "rw"), StatusWarn,
+			"default/c\n" + auditNotePrefix + T("audit.ctr.risk_docker_sock", auditContainerdSocket, "/run/containerd/containerd.sock")},
+		"k3s containerd socket": {"plain", addMount("/run/k3s/containerd/containerd.sock", "/run/containerd/containerd.sock", "rbind", "rw"), StatusWarn,
+			"default/c\n" + auditNotePrefix + T("audit.ctr.risk_docker_sock", "/run/k3s/containerd/containerd.sock", "/run/containerd/containerd.sock")},
+		"sandbox": {"risky", annotate(map[string]any{"io.kubernetes.cri.container-type": "sandbox"}), StatusPass, T("audit.ctr.escape_ok", 0)},
+		"kubernetes": {"plain", func(config map[string]any) {
+			setPID(nil)(config)
+			annotate(map[string]any{"io.kubernetes.cri.container-type": "container", "io.kubernetes.cri.container-name": "app",
+				"io.kubernetes.cri.sandbox-namespace": "prod", "io.kubernetes.cri.sandbox-name": "web-0", "io.kubernetes.cri.image-name": "nginx:1"})(config)
+		}, StatusWarn, "prod/web-0/app  nginx:1\n" + auditNotePrefix + T("audit.ctr.risk_host_pid")},
+		"added capability": {"plain", func(config map[string]any) {
+			capabilities := config["process"].(map[string]any)["capabilities"].(map[string]any)
+			capabilities["effective"] = append(capabilities["effective"].([]any), "CAP_SYS_PTRACE")
+		}, StatusWarn, "default/c\n" + auditNotePrefix + T("audit.ctr.risk_cap", "SYS_PTRACE")},
+	} {
+		result := auditContainerdRun(t, map[string][]byte{auditContainerdTestTasks + "/default/c": auditContainerdFixture(t, test.fixture, test.change)})
+		got := result.Summary
+		if test.status == StatusWarn && len(result.Evidence) == 1 {
+			got = result.Evidence[0].Value
+		}
+		if result.Status != test.status || got != test.want {
+			t.Errorf("%s = %+v", name, result)
+		}
+	}
+}
+
+func TestAuditContainerdEscapeFailures(t *testing.T) {
+	plain := auditContainerdFixture(t, "plain", nil)
+	broken := []byte(`{"process":`)
+	result := auditContainerdRun(t, map[string][]byte{auditContainerdTestTasks + "/default/broken": broken, auditContainerdTestTasks + "/default/plain": plain})
+	if result.Status != StatusPass || result.Summary != T("audit.ctr.escape_ok", 1) || !slices.Equal(result.Warnings, []string{T("audit.ctr.containerd_unreadable", 1)}) {
+		t.Fatalf("broken and plain = %+v", result)
+	}
+	result = auditContainerdRun(t, map[string][]byte{auditContainerdTestTasks + "/default/broken": broken})
+	if result.Status != StatusSkip || result.Summary != T("audit.ctr.containerd_unreadable", 1) {
+		t.Fatalf("broken only = %+v", result)
+	}
+	if result := auditContainerdRun(t, nil); result.Status != StatusPass || result.Summary != T("audit.ctr.containerd_none") {
+		t.Fatalf("no containerd = %+v", result)
+	}
+
+	// ctrJSONLimit보다 큰 설정은 읽지 않는다.
+	root := t.TempDir()
+	large := filepath.Join(root, auditContainerdTestTasks, "default", "large", "config.json")
+	writeAuditFile(t, root, auditContainerdTestTasks+"/default/large/config.json", "", 0o644)
+	if err := os.Truncate(large, ctrJSONLimit+1); err != nil {
+		t.Fatal(err)
+	}
+	// 나열한 뒤에 끝난 container는 config.json이 없다.
+	if err := os.MkdirAll(filepath.Join(root, auditContainerdTestTasks, "default", "ended"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var facts auditFacts
+	collectAuditContainerd(auditSources{root: root}, &facts)
+	if result := auditContainerdEscape(facts); result.Status != StatusSkip || facts.Containerd.Unreadable != 1 || result.Summary != T("audit.ctr.containerd_unreadable", 1) {
+		t.Fatalf("large = %+v, %+v", result, facts.Containerd)
+	}
+	if err := os.Remove(large); err != nil {
+		t.Fatal(err)
+	}
+	facts = auditFacts{}
+	collectAuditContainerd(auditSources{root: root}, &facts)
+	if result := auditContainerdEscape(facts); result.Status != StatusPass || result.Summary != T("audit.ctr.escape_ok", 0) || len(result.Warnings) != 0 {
+		t.Fatalf("ended = %+v", result)
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("root는 권한이 없는 디렉터리도 읽는다")
+	}
+	// 실제 task 디렉터리는 0711이라 root가 아니면 나열하지 못한다. 나열하지 못한 것을 컨테이너가 없다고 보지 않는다.
+	tasks := filepath.Join(root, auditContainerdTestTasks)
+	if err := os.Chmod(tasks, 0o311); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(tasks, 0o755) })
+	facts = auditFacts{}
+	collectAuditContainerd(auditSources{root: root}, &facts)
+	if result := auditContainerdEscape(facts); result.Status != StatusSkip || result.Summary != T("audit.skip.needs_root", auditContainerdTestTasks) {
+		t.Fatalf("denied = %+v", result)
+	}
+}
+
+func TestAuditContainerdEscapeLimitsEvidence(t *testing.T) {
+	risky := auditContainerdFixture(t, "risky", nil)
+	configs := map[string][]byte{}
+	for index := range 12 {
+		configs[fmt.Sprintf("%s/default/c%02d", auditContainerdTestTasks, index)] = risky
+	}
+	result := auditContainerdRun(t, configs)
+	lines := strings.Split(result.Evidence[0].Value, "\n")
+	heads := slices.DeleteFunc(slices.Clone(lines), func(line string) bool { return strings.HasPrefix(line, auditNotePrefix) })
+	if result.Status != StatusWarn || result.Summary != T("audit.ctr.escape_bad", 12) || len(heads) != 11 || heads[9] != "default/c09" || heads[10] != "+2" {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestAuditContainerdEscapeNextNamesTheK3sSocket(t *testing.T) {
+	risky := auditContainerdFixture(t, "risky", nil)
+	result := auditContainerdRun(t, map[string][]byte{"/run/k3s/containerd/io.containerd.runtime.v2.task/k8s.io/k3s": risky})
+	if result.Next != "ctr --address /run/k3s/containerd/containerd.sock -n k8s.io containers info k3s" {
+		t.Fatalf("next = %q", result.Next)
+	}
+	result = auditContainerdRun(t, map[string][]byte{auditContainerdTestTasks + "/default/risky": risky})
+	if result.Next != "ctr -n default containers info risky" {
+		t.Fatalf("next = %q", result.Next)
+	}
+}

@@ -483,3 +483,33 @@ func TestAuditContainerdEscapeNextNamesTheK3sSocket(t *testing.T) {
 		t.Fatalf("next = %q", result.Next)
 	}
 }
+
+func TestAuditContainerdEscapeComparesPIDNamespaces(t *testing.T) {
+	root := t.TempDir()
+	for path, target := range map[string]string{"/proc/812/ns/pid": auditHostPIDNamespace, "/proc/4242/ns/pid": "pid:[4026532999]"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.Dir(path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(root, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sources := auditSources{root: root}
+	for path, want := range map[string]bool{
+		"/proc/1/ns/pid": true,
+		// 1번이 아닌 호스트 process의 namespace도 호스트 PID namespace다.
+		"/proc/812/ns/pid":  true,
+		"/proc/4242/ns/pid": false,
+		"/proc/9999/ns/pid": false,
+		"":                  false,
+	} {
+		if got := auditOCIHostPID(sources, path); got != want {
+			t.Errorf("auditOCIHostPID(%q) = %t, want %t", path, got, want)
+		}
+	}
+	// 링크를 읽지 못하면 /proc/1/ns/pid만 호스트로 본다.
+	unreadable := auditSources{root: t.TempDir()}
+	if auditOCIHostPID(unreadable, "/proc/812/ns/pid") {
+		t.Fatal("judged an unreadable namespace as the host namespace")
+	}
+}

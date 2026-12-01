@@ -1205,8 +1205,12 @@ func checkUpdatesResult(facts checkFacts) Result {
 		if now.IsZero() {
 			now = time.Now()
 		}
-		days := int(now.Sub(updates.Updated) / (24 * time.Hour))
-		result.Evidence = append(result.Evidence, Evidence{Label: T("check.updates.evidence_updated"), Value: T("check.updates.since", auditLoginTime(updates.Updated), days)})
+		value := T("check.updates.since", auditLoginTime(updates.Updated), int(now.Sub(updates.Updated)/(24*time.Hour)))
+		// 시계를 뒤로 맞췄거나 미래 mtime인 스냅샷을 복원하면 기록 시각이 지금보다 뒤다. 지난 일수를 음수로 적지 않는다.
+		if updates.Updated.After(now) {
+			value = T("check.updates.since_future", auditLoginTime(updates.Updated))
+		}
+		result.Evidence = append(result.Evidence, Evidence{Label: T("check.updates.evidence_updated"), Value: value})
 	}
 	return result
 }

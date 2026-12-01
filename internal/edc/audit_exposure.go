@@ -375,6 +375,20 @@ type auditContainerdContainer struct {
 	auditContainer
 }
 
+// auditOCIHostPID는 OCI 설정의 pid namespace path가 호스트의 PID namespace인지다. path의 링크 대상을 호스트 PID namespace의 inode와 비교한다.
+// 링크를 읽지 못하면 path가 /proc/1/ns/pid일 때만 호스트로 본다.
+func auditOCIHostPID(sources auditSources, path string) bool {
+	// path가 비면 새 namespace를 만든다.
+	if path == "" {
+		return false
+	}
+	if path == "/proc/1/ns/pid" {
+		return true
+	}
+	target, err := os.Readlink(sources.file(path))
+	return err == nil && target == auditHostPIDNamespace
+}
+
 // auditIsContainerdSocket은 path가 containerd나 k3s containerd의 API socket인지다. 둘 다 mount하면 호스트에 container를 띄울 수 있다.
 func auditIsContainerdSocket(path string) bool {
 	for _, socket := range auditContainerdSockets {
@@ -453,7 +467,7 @@ func collectAuditContainerd(sources auditSources, facts *auditFacts) {
 				if !id.IsDir() {
 					continue
 				}
-				container, sandbox, err := readAuditContainerdConfig(sources.file(filepath.Join(namespaceDir, id.Name(), "config.json")))
+				container, sandbox, err := readAuditContainerdConfig(sources, filepath.Join(namespaceDir, id.Name(), "config.json"))
 				// 나열한 뒤에 끝난 container는 config.json이 없다.
 				if errors.Is(err, fs.ErrNotExist) || sandbox {
 					continue
@@ -473,8 +487,8 @@ func collectAuditContainerd(sources auditSources, facts *auditFacts) {
 }
 
 // readAuditContainerdConfig는 OCI 설정을 auditContainer로 바꾼다. sandbox면 pod의 pause container라 판정하지 않는다.
-func readAuditContainerdConfig(path string) (auditContainer, bool, error) {
-	file, err := os.Open(path)
+func readAuditContainerdConfig(sources auditSources, path string) (auditContainer, bool, error) {
+	file, err := os.Open(sources.file(path))
 	if err != nil {
 		return auditContainer{}, false, err
 	}
@@ -516,10 +530,11 @@ func readAuditContainerdConfig(path string) (auditContainer, bool, error) {
 			}
 		}
 	}
-	// 호스트 PID namespace를 쓰면 pid 항목이 없거나 path가 1번 process의 namespace다. 다른 process의 path는 pod의 pause container와 같이 쓰는 namespace다.
+	// 호스트 PID namespace를 쓰면 pid 항목이 없거나 path가 호스트의 namespace다. path는 1번 process가 아니어도 호스트 namespace의
+	// 다른 process를 가리킬 수 있어 namespace 번호로 비교한다. pod의 pause container를 가리키는 path는 호스트 namespace가 아니다.
 	container.PidMode = "host"
 	for _, namespace := range config.Linux.Namespaces {
-		if namespace.Type == "pid" && namespace.Path != "/proc/1/ns/pid" {
+		if namespace.Type == "pid" && !auditOCIHostPID(sources, namespace.Path) {
 			container.PidMode = ""
 		}
 	}

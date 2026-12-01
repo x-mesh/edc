@@ -240,7 +240,6 @@ audit:
     lsm_apparmor_off: "apparmor is disabled (enabled %s)"
     lsm_apparmor_unread: "apparmor state unreadable (%s)"
     lsm_apparmor_no_enforce: "apparmor has no profile in enforce mode"
-    lsm_apparmor_profiles_unread: "apparmor profiles not read (%s), so edc judged the module state only"
     lsm_selinux_unread: "cannot read selinux state (%s)"
     lsm_selinux_off: "selinux is permissive (enforce 0)"
   ctr:

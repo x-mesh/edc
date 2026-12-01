@@ -1244,6 +1244,7 @@ func sudoNoPasswdCommands(rule auditSudoRule, aliases map[string][]string) ([]au
 			}
 			spec = strings.TrimSpace(rest)
 		}
+		spec = sudoStripDigest(spec)
 		// 부정한 명령은 허용이 아니라 제외다. NOPASSWD: ALL은 user.sudo_nopass가 알린다.
 		if !nopasswd || spec == "" || spec == "ALL" || strings.HasPrefix(spec, "!") {
 			continue
@@ -1253,11 +1254,29 @@ func sudoNoPasswdCommands(rule auditSudoRule, aliases map[string][]string) ([]au
 			return nil, false
 		}
 		for _, command := range expanded {
-			name, args := sudoCutField(command)
+			// Cmnd_Alias의 명령에도 digest가 붙을 수 있다.
+			name, args := sudoCutField(sudoStripDigest(command))
+			if name == "" {
+				continue
+			}
 			commands = append(commands, auditSudoCommand{File: rule.file, Line: rule.line, User: rule.user, Runas: runas, Command: name, Args: args})
 		}
 	}
 	return commands, true
+}
+
+// sudoDigestAlgorithms는 sudoers가 명령 앞에 받는 digest의 알고리즘이다. "sha256:<digest> /bin/bash"처럼 쓴다.
+var sudoDigestAlgorithms = []string{"sha224", "sha256", "sha384", "sha512"}
+
+// sudoStripDigest는 명령 앞의 digest를 뗀다. digest는 실행 파일의 내용을 고정할 뿐이라 어떤 명령을 실행하는지는 그대로다.
+func sudoStripDigest(spec string) string {
+	for {
+		algorithm, rest, found := strings.Cut(spec, ":")
+		if !found || !slices.Contains(sudoDigestAlgorithms, algorithm) {
+			return spec
+		}
+		_, spec = sudoCutField(rest)
+	}
 }
 
 // sudoCutField는 첫 칸과 나머지를 나눈다. sudoers는 공백과 tab을 모두 칸 구분으로 쓴다.

@@ -742,3 +742,13 @@ func TestCheckUpdatesPermissionErrorDoesNotAskForRoot(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 }
+
+func TestCheckUpdatesStampLaterThanNow(t *testing.T) {
+	now := time.Date(2026, 11, 20, 6, 30, 0, 0, time.Local)
+	updated := now.Add(26 * time.Hour)
+	result := checkUpdatesResult(checkFacts{Now: now, Updates: checkUpdates{Total: 3, Security: 0, Updated: updated}})
+	want := []Evidence{{Label: T("check.updates.evidence_updated"), Value: T("check.updates.since_future", auditLoginTime(updated))}}
+	if result.Status != StatusPass || !reflect.DeepEqual(result.Evidence, want) {
+		t.Fatalf("result = %+v", result)
+	}
+}

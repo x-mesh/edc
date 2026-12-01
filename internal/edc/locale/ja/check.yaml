@@ -114,6 +114,7 @@ check:
     no_apt_check: "/usr/lib/update-notifier/apt-check がありません。この点検は Ubuntu で動作します"
     timed_out: "apt-check が制限時間内に終わりませんでした"
     since: "%s (%d 日前)"
+    since_future: "%s (現在時刻より後)"
     evidence_updated: "最後の apt update"
   group:
     summary: "ホスト %d 台、点検 %d 台、結果なし %d 台 · FAIL ホスト %d 台、WARN ホスト %d 台"

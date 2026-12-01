@@ -567,3 +567,26 @@ func TestAuditMacPlatformOnlyOnMac(t *testing.T) {
 		t.Fatalf("Mac = %+v", facts.Mac)
 	}
 }
+
+func TestAuditMacPlatformReadsStatusFromStderr(t *testing.T) {
+	for _, test := range []struct {
+		stderr string
+		err    error
+		status Status
+	}{
+		// spctl은 상태 문구를 stderr로만 내고 0이 아닌 코드로 끝날 수 있다.
+		{"assessments disabled\n", errors.New("exit status 1"), StatusWarn},
+		{"assessments enabled\n", nil, StatusPass},
+	} {
+		run := func(_ context.Context, name string, _ ...string) (string, string, error) {
+			if strings.HasSuffix(name, "/spctl") {
+				return "", test.stderr, test.err
+			}
+			return "System Integrity Protection status: enabled.\n", "", nil
+		}
+		result := auditMacGatekeeper(*collectAuditMac(context.Background(), run))
+		if result.Status != test.status || len(result.Evidence) != 1 || !strings.Contains(result.Evidence[0].Value, strings.TrimSpace(test.stderr)) {
+			t.Fatalf("stderr %q = %+v", test.stderr, result)
+		}
+	}
+}

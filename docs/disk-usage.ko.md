@@ -93,6 +93,7 @@ edc clean --json -              # 후보를 metrics.candidates에 담음
 | `swiftpm` (macOS) | `~/Library/Caches/org.swift.swiftpm` |
 | `temp-xcode-builds` (macOS) | `/tmp`의 Xcode 빌드 폴더 |
 | `cargo-registry`, `cargo-git` | `$CARGO_HOME/registry`, `$CARGO_HOME/git`, 없으면 `~/.cargo/registry`, `~/.cargo/git` |
+| `cargo-target` | `$CARGO_TARGET_DIR`, 없으면 `$CARGO_BUILD_TARGET_DIR`. 기본 경로가 없어서 두 변수가 모두 없으면 상태는 `absent`입니다. |
 | `zig` | `$ZIG_GLOBAL_CACHE_DIR`, `$XDG_CACHE_HOME/zig`, 없으면 `~/.cache/zig` |
 | `bun` | `$BUN_INSTALL_CACHE_DIR`, `$BUN_INSTALL/install/cache`, `$XDG_CACHE_HOME/.bun/install/cache`, 없으면 `~/.bun/install/cache` |
 | `playwright` | `$PLAYWRIGHT_BROWSERS_PATH`, 없으면 `~/Library/Caches/ms-playwright` (macOS) 또는 `$XDG_CACHE_HOME/ms-playwright`, `~/.cache/ms-playwright` (Linux) |
@@ -233,6 +234,8 @@ projects = ["/Users/me/work"]
 | `build` | `build.gradle` 또는 `build.gradle.kts` |
 
 이름만 같고 표지 파일이 없는 폴더는 소스일 수 있어 재지 않고 루트의 `unmarked`로 셉니다.
+
+`CARGO_TARGET_DIR`이나 `CARGO_BUILD_TARGET_DIR`을 지정하면 Cargo는 `target` 대신 그 폴더에 빌드합니다. 그 폴더는 `cargo-target` 후보가 잽니다.
 
 표지가 있는 폴더마다 git에 물어봅니다. git 저장소 밖의 폴더는 표지 파일만으로 다시 만들 수 있다고 봅니다. `git` 필드는 `none`입니다.
 

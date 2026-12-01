@@ -750,16 +750,20 @@ var auditRootExecValueOptions = map[string][]string{
 }
 
 // auditRootExecInitFiles는 bash가 --rcfile, --init-file로 받은 초기화 파일이다. -i로 실행한 bash는 스크립트보다 이 파일을 먼저 실행한다.
-// 첫 스크립트 뒤의 낱말은 스크립트의 인자라 보지 않는다.
+// bash는 대화형일 때만 이 파일을 읽으므로 -i가 없으면 돌려주지 않는다. 첫 스크립트 뒤의 낱말은 스크립트의 인자라 보지 않는다.
 func auditRootExecInitFiles(command string) []string {
 	words := auditRootExecWords(command)
 	if len(words) < 3 || strings.TrimRight(filepath.Base(words[0]), "0123456789.") != "bash" {
 		return nil
 	}
 	var files []string
+	interactive := false
 	for index := 1; index < len(words); index++ {
 		word := words[index]
 		switch {
+		// -i는 "-il"처럼 다른 짧은 옵션과 묶일 수 있다.
+		case len(word) > 1 && word[0] == '-' && word[1] != '-' && strings.Contains(word, "i") && !slices.Contains(auditRootExecValueOptions["bash"], word):
+			interactive = true
 		case (word == "--rcfile" || word == "--init-file") && index+1 < len(words):
 			index++
 			if value := words[index]; filepath.IsAbs(value) && !strings.ContainsAny(value, "$%") {
@@ -768,8 +772,11 @@ func auditRootExecInitFiles(command string) []string {
 		case slices.Contains(auditRootExecValueOptions["bash"], word):
 			index++
 		case !strings.HasPrefix(word, "-"):
-			return files
+			index = len(words)
 		}
+	}
+	if !interactive {
+		return nil
 	}
 	return files
 }

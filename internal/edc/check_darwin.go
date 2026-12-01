@@ -19,7 +19,7 @@ import (
 // checkDarwinCommandTimeout은 launchctl, ps, route 하나의 제한이다. 전체 --timeout과 따로 둔다.
 const checkDarwinCommandTimeout = 5 * time.Second
 
-// macOS에는 시계 동기화와 재부팅 필요 표시를 읽을 원천이 없어 clock과 reboot을 두지 않는다. 그 점검은 skip이다.
+// macOS에는 시계 동기화, 재부팅 필요 표시, 미적용 업데이트 수를 읽을 원천이 없어 clock, reboot, updates를 두지 않는다. 그 점검은 skip이다.
 // kernel은 커널 log 대신 진단 보고서를 읽는다.
 func hostCheckSources() (checkSources, bool) {
 	return checkSources{

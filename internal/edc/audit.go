@@ -136,6 +136,8 @@ type auditSources struct {
 	pid int
 	// fileCapability는 파일에 security.capability xattr이 있는지 읽는다. nil이면 setuid와 setgid bit만 본다.
 	fileCapability func(path string) (bool, error)
+	// rpmOwner는 파일을 가진 rpm 패키지 이름이다. 어느 패키지에도 없으면 이름이 비고 오류도 없다. nil이면 rpm 호스트에서 소속을 묻지 않는다.
+	rpmOwner func(path string) (string, error)
 
 	// accounts가 비어 있으면 /etc/passwd와 nsswitch.conf를 읽는다. macOS는 계정을 Directory Services에 두어 /etc/passwd에 사용자 계정이 없다.
 	accounts auditAccountSource
@@ -1047,9 +1049,11 @@ func auditSSHDEvidence(config sshdConfig, settings ...sshdDefault) Evidence {
 
 // auditSudoCommand는 NOPASSWD가 적용되는 명령 하나다. Args가 비면 규칙에 인자를 적지 않은 것이고, sudo는 그때 어떤 인자든 허용한다.
 type auditSudoCommand struct {
-	File    string
-	Line    int
-	User    string
+	File string
+	Line int
+	User string
+	// Runas는 규칙의 "(사용자 : group)" 칸을 괄호 없이 적은 것이다. 칸이 없으면 비고, sudo는 그때 root로 실행한다.
+	Runas   string
 	Command string
 	Args    string
 }
@@ -1203,12 +1207,13 @@ func sudoAliasName(name string) bool {
 func sudoNoPasswdCommands(rule auditSudoRule, aliases map[string][]string) ([]auditSudoCommand, bool) {
 	var commands []auditSudoCommand
 	nopasswd := false
+	runas := ""
 	for _, spec := range sudoSplitSpecs(rule.specs) {
 		spec = strings.TrimSpace(spec)
-		// Runas 칸 "(root : wheel)"은 태그로 읽지 않게 먼저 뗀다.
+		// Runas 칸 "(root : wheel)"은 태그로 읽지 않게 먼저 뗀다. 태그처럼 뒤따르는 명령에도 이어서 적용된다.
 		if strings.HasPrefix(spec, "(") {
-			if _, rest, found := strings.Cut(spec, ")"); found {
-				spec = strings.TrimSpace(rest)
+			if inside, rest, found := strings.Cut(spec[1:], ")"); found {
+				runas, spec = strings.TrimSpace(inside), strings.TrimSpace(rest)
 			}
 		}
 		for {
@@ -1234,7 +1239,7 @@ func sudoNoPasswdCommands(rule auditSudoRule, aliases map[string][]string) ([]au
 		}
 		for _, command := range expanded {
 			name, args := sudoCutField(command)
-			commands = append(commands, auditSudoCommand{File: rule.file, Line: rule.line, User: rule.user, Command: name, Args: args})
+			commands = append(commands, auditSudoCommand{File: rule.file, Line: rule.line, User: rule.user, Runas: runas, Command: name, Args: args})
 		}
 	}
 	return commands, true

@@ -229,7 +229,7 @@ func TestAuditFileSUIDSkipsWithoutDpkg(t *testing.T) {
 	root := t.TempDir()
 	writeAuditFile(t, root, "/usr/local/bin/rootme", "x", 0o755|os.ModeSetuid)
 	_, result := auditFileSUIDFor(t, root, nil, auditSUIDDirLimit)
-	if result.Status != StatusSkip || result.Summary != T("audit.skip.no_dpkg") {
+	if result.Status != StatusSkip || result.Summary != T("audit.file.suid_no_db") {
 		t.Fatalf("result = %+v", result)
 	}
 }
@@ -250,6 +250,12 @@ func TestAuditSudoEscapeSyntaxForms(t *testing.T) {
 		{"command not in list", "alice ALL=(ALL) NOPASSWD: /usr/bin/id\n", "", nil, 0},
 		{"question mark wildcard", "alice ALL=(root) NOPASSWD: /usr/bin/vim ?\n", "", []string{"alice /usr/bin/vim ?"}, 0},
 		{"character class wildcard", "alice ALL=(root) NOPASSWD: /usr/bin/less /var/log/[a-z]og\n", "", []string{"alice /usr/bin/less /var/log/[a-z]og"}, 0},
+		{"runs as another user only", "alice ALL=(bob) NOPASSWD: /usr/bin/vim\n", "", nil, 0},
+		{"runs as root among others", "alice ALL=(bob, root) NOPASSWD: /usr/bin/vim\n", "", []string{"alice /usr/bin/vim"}, 0},
+		{"runs as uid 0", "alice ALL=(#0) NOPASSWD: /usr/bin/vim\n", "", []string{"alice /usr/bin/vim"}, 0},
+		{"group only keeps the caller", "alice ALL=(:wheel) NOPASSWD: /usr/bin/vim\n", "", nil, 0},
+		{"runas alias may hold root", "alice ALL=(OPS) NOPASSWD: /usr/bin/vim\n", "", []string{"alice /usr/bin/vim"}, 0},
+		{"runas carries to the next command", "alice ALL=(bob) NOPASSWD: /usr/bin/vim, /usr/bin/less, (root) /usr/bin/find\n", "", []string{"alice /usr/bin/find"}, 0},
 		{"alias with a trailing comment", "Cmnd_Alias EDITORS = /usr/bin/vim # editor\nalice ALL = NOPASSWD: EDITORS\n", "", []string{"alice /usr/bin/vim"}, 0},
 		{"trailing comment", "alice ALL=(#0) NOPASSWD: /usr/bin/vim # editor\n", "", []string{"alice /usr/bin/vim"}, 0},
 		{"list names in a comment", "alice ALL=(ALL) NOPASSWD: /usr/bin/id # vim, less, EDIT\n", "", nil, 0},
@@ -314,7 +320,7 @@ func TestAuditSudoEscapeEvidence(t *testing.T) {
 	if result.Next != "sudo grep -n NOPASSWD /etc/sudoers.d/90-ops" {
 		t.Fatalf("next = %q", result.Next)
 	}
-	want := auditItem("/etc/sudoers.d/90-ops:3", []string{"ops", "/usr/bin/vim"}, nil)
+	want := auditItem("/etc/sudoers.d/90-ops:3", []string{"ops", "(ALL) /usr/bin/vim"}, nil)
 	if len(result.Evidence) != 1 || result.Evidence[0].Value != want {
 		t.Fatalf("evidence = %+v", result.Evidence)
 	}
@@ -630,6 +636,9 @@ func TestAuditKernelLSMAppArmorProfiles(t *testing.T) {
 			if result.Status != test.want || len(result.Warnings) != test.warnings {
 				t.Fatalf("result = %+v", result)
 			}
+			if test.warnings == 1 && !strings.HasPrefix(result.Warnings[0], strings.Split(T("audit.kernel.lsm_apparmor_profiles_unread", ""), "(")[0]) {
+				t.Fatalf("warning = %q", result.Warnings[0])
+			}
 			if test.want == StatusWarn && (!strings.Contains(result.Summary, T("audit.kernel.lsm_apparmor_no_enforce")) || result.Next != "aa-status") {
 				t.Fatalf("result = %+v", result)
 			}
@@ -719,13 +728,8 @@ func TestAuditRootExecWritableChecksEveryDirectoryOnThePath(t *testing.T) {
 
 func TestAuditRootExecWritableEmptyExecStartResets(t *testing.T) {
 	unit := "[Service]\nExecStartPre=/opt/pre\nExecStart=/opt/old\nExecStart=\nExecStart=/usr/bin/safe\n"
-	commands, root := auditRootExecUnit(unit)
-	var paths []string
-	for _, command := range commands {
-		paths = append(paths, command[1])
-	}
-	if !root || !slices.Equal(paths, []string{"/opt/pre", "/usr/bin/safe"}) {
-		t.Fatalf("commands = %q, root = %t", paths, root)
+	if paths := auditRootExecUnitPaths(auditRootExecFragment{Path: "/etc/systemd/system/a.service", Text: unit}); !slices.Equal(paths, []string{"/opt/pre", "/usr/bin/safe"}) {
+		t.Fatalf("commands = %q", paths)
 	}
 }
 
@@ -733,6 +737,198 @@ func TestAuditRootExecWritableCronDirectorySkipsNonExecutable(t *testing.T) {
 	root := t.TempDir()
 	writeAuditFile(t, root, "/etc/cron.daily/logrotate", "#!/bin/sh\n", 0o755)
 	writeAuditFile(t, root, "/etc/cron.daily/notes.txt", "memo", 0o666)
+	facts, result := auditRootExecFor(t, root)
+	if paths := auditRootExecPaths(facts); !slices.Equal(paths, []string{"/etc/cron.daily/logrotate"}) || result.Status != StatusPass {
+		t.Fatalf("paths = %q, result = %+v", paths, result)
+	}
+}
+
+func auditRootExecUnitPaths(fragments ...auditRootExecFragment) []string {
+	var paths []string
+	for _, command := range auditRootExecUnit(fragments) {
+		paths = append(paths, command.Command)
+	}
+	return paths
+}
+
+func TestAuditFileSUIDPartialDirectoryReadWarns(t *testing.T) {
+	root := auditFileSUIDRoot(t)
+	writeAuditFile(t, root, "/usr/bin/passwd", "x", 0o755|os.ModeSetuid)
+	writeAuditFile(t, root, "/usr/bin/rootme", "x", 0o755|os.ModeSetuid)
+	entries, err := os.ReadDir(filepath.Join(root, "usr/bin"))
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries = %v, err = %v", entries, err)
+	}
+	facts := auditFacts{}
+	// 두 항목 가운데 하나만 돌려주고 읽기 오류가 난 디렉터리다.
+	collectAuditSUIDEntries(auditSources{root: root}, &facts.SUID, "/usr/bin", entries[:1], syscall.EIO, auditSUIDDirLimit)
+	result := auditFileSUID(facts)
+	if len(facts.SUID.Files) != 1 || !slices.Equal(facts.SUID.Unread, []string{"/usr/bin"}) {
+		t.Fatalf("files = %+v, unread = %q", facts.SUID.Files, facts.SUID.Unread)
+	}
+	if len(result.Warnings) != 1 || result.Warnings[0] != T("audit.file.suid_unread", 1, "/usr/bin") {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestAuditFileSUIDAsksRPMWithoutDpkg(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		rpmDB  bool
+		owner  func(string) (string, error)
+		want   Status
+		reason string
+	}{
+		{"file outside packages", true, func(path string) (string, error) {
+			if filepath.Base(path) == "passwd" {
+				return "passwd", nil
+			}
+			return "", nil
+		}, StatusWarn, ""},
+		{"every file in a package", true, func(string) (string, error) { return "shadow-utils", nil }, StatusPass, ""},
+		{"rpm cannot answer", true, func(string) (string, error) { return "", syscall.EAGAIN }, StatusSkip, ""},
+		{"no rpm records", false, func(string) (string, error) { return "x", nil }, StatusSkip, T("audit.file.suid_no_db")},
+		{"no rpm tool", true, nil, StatusSkip, T("audit.file.suid_no_db")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if test.rpmDB {
+				writeAuditFile(t, root, "/var/lib/rpm/rpmdb.sqlite", "", 0o644)
+			}
+			writeAuditFile(t, root, "/usr/bin/passwd", "x", 0o755|os.ModeSetuid)
+			writeAuditFile(t, root, "/usr/local/bin/rootme", "x", 0o755|os.ModeSetuid)
+			sources := auditSources{root: root, euid: 1000, rpmOwner: test.owner}
+			facts := auditFacts{}
+			facts.PathDirs, _, _ = auditPathEntries(sources)
+			collectAuditSUID(sources, &facts, auditSUIDDirLimit)
+			result := auditFileSUID(facts)
+			if result.Status != test.want || (test.reason != "" && result.Summary != test.reason) {
+				t.Fatalf("result = %+v", result)
+			}
+			if test.want == StatusWarn && (result.Summary != T("audit.file.suid_bad", 1) || !strings.Contains(result.Evidence[0].Value, "/usr/local/bin/rootme")) {
+				t.Fatalf("result = %+v", result)
+			}
+		})
+	}
+}
+
+func TestAuditFileSUIDParsesRPMOwner(t *testing.T) {
+	for _, test := range []struct {
+		output string
+		err    error
+		want   string
+		fails  bool
+	}{
+		{"shadow-utils\n", nil, "shadow-utils", false},
+		{"pam\npam\n", nil, "pam", false},
+		{"file /usr/local/bin/rootme is not owned by any package\n", syscall.EPERM, "", false},
+		{"error: file /x: No such file or directory\n", syscall.EPERM, "", true},
+		{"", nil, "", true},
+	} {
+		got, err := parseRPMOwner(test.output, test.err)
+		if got != test.want || (err != nil) != test.fails {
+			t.Errorf("parseRPMOwner(%q, %v) = %q, %v", test.output, test.err, got, err)
+		}
+	}
+}
+
+func TestAuditRootExecWritableInterpreterScript(t *testing.T) {
+	for _, test := range []struct {
+		command string
+		want    string
+		found   bool
+	}{
+		{"/usr/bin/python3 /opt/job.py --all", "/opt/job.py", true},
+		{"/usr/bin/python3.12 -u /opt/job.py", "/opt/job.py", true},
+		{"/bin/sh /opt/run.sh >> /var/log/run.log 2>&1", "/opt/run.sh", true},
+		{"/usr/bin/perl \"/opt/my job.pl\"", "/opt/my job.pl", true},
+		{"/bin/sh -c /opt/run.sh", "", false},
+		{"/usr/bin/python3 -m http.server", "", false},
+		{"/usr/bin/python3 job.py", "", false},
+		{"/usr/bin/python3 $HOME/job.py", "", false},
+		{"/usr/bin/rsync /opt/a /opt/b", "", false},
+		{"/usr/bin/python3", "", false},
+	} {
+		got, found := auditRootExecScript(test.command)
+		if got != test.want || found != test.found {
+			t.Errorf("auditRootExecScript(%q) = %q, %t", test.command, got, found)
+		}
+	}
+	root := t.TempDir()
+	writeAuditFile(t, root, "/usr/bin/python3", "x", 0o755)
+	writeAuditFile(t, root, "/opt/job.py", "x", 0o646)
+	writeAuditFile(t, root, "/etc/crontab", "0 3 * * * root /usr/bin/python3 /opt/job.py\n", 0o644)
+	facts, result := auditRootExecFor(t, root)
+	if paths := auditRootExecPaths(facts); !slices.Equal(paths, []string{"/usr/bin/python3", "/opt/job.py"}) {
+		t.Fatalf("paths = %q", paths)
+	}
+	if result.Status != StatusFail || !strings.Contains(result.Evidence[0].Value, "/opt/job.py") {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestAuditRootExecWritableUnitFragments(t *testing.T) {
+	main := auditRootExecFragment{Path: "/etc/systemd/system/a.service", Text: "[Service]\nExecStart=/opt/main\nExecStartPre=/opt/pre\n"}
+	for _, test := range []struct {
+		name   string
+		dropin string
+		want   []string
+	}{
+		{"drop-in adds a command", "[Service]\nExecStartPost=/opt/post\n", []string{"/opt/main", "/opt/pre", "/opt/post"}},
+		{"drop-in resets and replaces", "[Service]\nExecStart=\nExecStart=/opt/new\n", []string{"/opt/pre", "/opt/new"}},
+		{"drop-in makes the unit non-root", "[Service]\nUser=app\n", nil},
+		{"privileged commands stay in a non-root unit", "[Service]\nUser=app\nExecStartPre=+/opt/plus\nExecStartPre=!/opt/bang\nExecStartPre=!!/opt/both\nExecStartPre=-/opt/minus\n", []string{"/opt/plus", "/opt/bang"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			paths := auditRootExecUnitPaths(main, auditRootExecFragment{Path: "/etc/systemd/system/a.service.d/10.conf", Text: test.dropin})
+			if !slices.Equal(paths, test.want) {
+				t.Fatalf("paths = %q, want %q", paths, test.want)
+			}
+		})
+	}
+}
+
+func TestAuditRootExecWritableReadsDropIns(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"/opt/main", "/opt/first", "/opt/second", "/opt/packaged", "/opt/extra"} {
+		writeAuditFile(t, root, path, "x", 0o755)
+	}
+	writeAuditFile(t, root, "/etc/systemd/system/a.service", "[Service]\nExecStart=/opt/main\n", 0o644)
+	writeAuditFile(t, root, "/etc/systemd/system/a.service.d/20-second.conf", "[Service]\nExecStartPost=/opt/second\n", 0o644)
+	writeAuditFile(t, root, "/etc/systemd/system/a.service.d/10-first.conf", "[Service]\nExecStartPost=/opt/first\n", 0o644)
+	writeAuditFile(t, root, "/etc/systemd/system/a.service.d/notes.txt", "[Service]\nExecStartPost=/opt/ignored\n", 0o644)
+	// 본문이 패키지 디렉터리에 있고 /etc에는 drop-in만 있는 unit이다.
+	writeAuditFile(t, root, "/usr/lib/systemd/system/b.service", "[Service]\nExecStart=/opt/packaged\n", 0o644)
+	writeAuditFile(t, root, "/etc/systemd/system/b.service.d/override.conf", "[Service]\nExecStartPre=/opt/extra\n", 0o644)
+	writeAuditFile(t, root, "/etc/systemd/system/c.service.d/override.conf", "[Service]\nExecStartPre=/opt/orphan\n", 0o644)
+	facts, result := auditRootExecFor(t, root)
+	want := []string{"/opt/main", "/opt/first", "/opt/second", "/opt/packaged", "/opt/extra"}
+	if paths := auditRootExecPaths(facts); !slices.Equal(paths, want) || result.Status != StatusPass || len(facts.RootExec.Unjudged) != 0 {
+		t.Fatalf("paths = %q, unjudged = %q, result = %+v", paths, facts.RootExec.Unjudged, result)
+	}
+	if job := facts.RootExec.Targets[1].Job; job != "/etc/systemd/system/a.service.d/10-first.conf:2" {
+		t.Fatalf("job = %q", job)
+	}
+}
+
+func TestAuditRootExecWritableRunPartsNames(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		debian bool
+		want   bool
+	}{
+		{"logrotate", true, true}, {"0anacron", true, true}, {"apt-compat", true, true},
+		{"backup.sh", true, false}, {"job.dpkg-old", true, false}, {".placeholder", true, false},
+		{"backup.sh", false, true}, {"job.rpmsave", false, false}, {"job~", false, false}, {".placeholder", false, false},
+	} {
+		if got := auditRunPartsRuns(test.name, test.debian); got != test.want {
+			t.Errorf("auditRunPartsRuns(%q, %t) = %t", test.name, test.debian, got)
+		}
+	}
+	root := t.TempDir()
+	writeAuditFile(t, root, "/etc/debian_version", "13\n", 0o644)
+	writeAuditFile(t, root, "/etc/cron.daily/logrotate", "#!/bin/sh\n", 0o755)
+	writeAuditFile(t, root, "/etc/cron.daily/backup.sh", "#!/bin/sh\n", 0o777)
 	facts, result := auditRootExecFor(t, root)
 	if paths := auditRootExecPaths(facts); !slices.Equal(paths, []string{"/etc/cron.daily/logrotate"}) || result.Status != StatusPass {
 		t.Fatalf("paths = %q, result = %+v", paths, result)

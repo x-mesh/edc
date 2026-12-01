@@ -181,13 +181,18 @@ func (suid *auditSUID) unread(path string, err error) {
 // collectAuditSUID는 root PATH 디렉터리의 바로 아래 항목만 본다. 하위 디렉터리까지 내려가면 /usr/lib 같은 큰 트리를 읽게 된다.
 func collectAuditSUID(sources auditSources, facts *auditFacts, limit int) {
 	suid := &facts.SUID
+	dpkg := true
 	if _, err := os.Stat(sources.file("/var/lib/dpkg/info")); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			suid.NoDB = true
-		} else {
+		if !errors.Is(err, fs.ErrNotExist) {
 			suid.Err = err
+			return
 		}
-		return
+		// dpkg 기록이 없는 호스트는 rpm 기록이 있고 rpm으로 물을 수 있을 때만 판정한다.
+		if !auditHasRPMDB(sources) || sources.rpmOwner == nil {
+			suid.NoDB = true
+			return
+		}
+		dpkg = false
 	}
 	// /bin이 /usr/bin을 가리키는 usrmerge 호스트에서 같은 파일을 두 번 알리지 않게 실제 경로로 비교한다.
 	seen := map[string]bool{}
@@ -213,6 +218,18 @@ func collectAuditSUID(sources auditSources, facts *auditFacts, limit int) {
 	for _, file := range suid.Files {
 		paths = append(paths, file.Path)
 	}
+	if !dpkg {
+		for index := range suid.Files {
+			owner, err := sources.rpmOwner(suid.Files[index].Path)
+			if err != nil {
+				// 소속을 묻지 못한 파일을 패키지 밖의 파일로 알리면 오탐이다. 판정하지 않는다.
+				suid.Files, suid.Err = nil, err
+				return
+			}
+			suid.Files[index].Package = owner
+		}
+		return
+	}
 	owners, found := auditDpkgOwners(sources, paths)
 	if !found {
 		suid.NoDB = true
@@ -221,6 +238,37 @@ func collectAuditSUID(sources auditSources, facts *auditFacts, limit int) {
 	for index := range suid.Files {
 		suid.Files[index].Package = owners[suid.Files[index].Path]
 	}
+}
+
+// auditRPMDBDirs는 rpm 기록이 있는 디렉터리다. 새 배포판은 sysimage 아래에 둔다.
+var auditRPMDBDirs = []string{"/var/lib/rpm", "/usr/lib/sysimage/rpm"}
+
+func auditHasRPMDB(sources auditSources) bool {
+	return slices.ContainsFunc(auditRPMDBDirs, func(dir string) bool {
+		info, err := os.Stat(sources.file(dir))
+		return err == nil && info.IsDir()
+	})
+}
+
+// auditRPMTimeout은 rpm -qf 한 번의 상한이다. rpm 기록이 잠겨 있을 때 audit 전체가 멈추지 않게 한다.
+const auditRPMTimeout = 5 * time.Second
+
+// auditRPMNotOwned는 rpm -qf가 어느 패키지에도 없는 파일에 적는 문구다. LC_ALL=C로 실행해 이 문구를 고정한다.
+const auditRPMNotOwned = "is not owned by any package"
+
+// parseRPMOwner는 "rpm -qf --queryformat '%{NAME}\n' <path>"의 출력을 읽는다. 패키지가 없는 파일은 이름이 비고 오류도 없다.
+func parseRPMOwner(output string, runErr error) (string, error) {
+	if strings.Contains(output, auditRPMNotOwned) {
+		return "", nil
+	}
+	if runErr != nil {
+		return "", fmt.Errorf("rpm -qf: %s", infoSingleLine(cmp.Or(strings.TrimSpace(output), runErr.Error())))
+	}
+	name, _, _ := strings.Cut(strings.TrimSpace(output), "\n")
+	if name == "" {
+		return "", errors.New("rpm -qf: no output")
+	}
+	return name, nil
 }
 
 func collectAuditSUIDDir(sources auditSources, suid *auditSUID, dir string, limit int) {
@@ -233,6 +281,12 @@ func collectAuditSUIDDir(sources auditSources, suid *auditSUID, dir string, limi
 	}
 	defer handle.Close()
 	entries, err := handle.ReadDir(limit + 1)
+	collectAuditSUIDEntries(sources, suid, dir, entries, err, limit)
+}
+
+// collectAuditSUIDEntries는 디렉터리에서 읽은 항목을 본다. readErr는 그 읽기가 돌려준 오류다.
+func collectAuditSUIDEntries(sources auditSources, suid *auditSUID, dir string, entries []fs.DirEntry, readErr error, limit int) {
+	err := readErr
 	// 일부만 읽고 오류가 나도 읽은 항목은 본다. 나머지를 보지 못했다는 것은 알린다.
 	if err != nil && !errors.Is(err, io.EOF) {
 		suid.unread(dir, err)
@@ -301,10 +355,10 @@ func auditFileSUID(facts auditFacts) Result {
 	const id = "file.suid"
 	suid := facts.SUID
 	if suid.NoDB {
-		return auditResult(id, StatusSkip, T("audit.skip.no_dpkg"))
+		return auditResult(id, StatusSkip, T("audit.file.suid_no_db"))
 	}
 	if suid.Err != nil {
-		return auditSkip(id, "/var/lib/dpkg/info", suid.Err)
+		return auditSkip(id, "dpkg/rpm", suid.Err)
 	}
 	var unowned []auditSUIDFile
 	for _, file := range suid.Files {
@@ -335,7 +389,7 @@ func auditFileSUID(facts auditFacts) Result {
 			if file.Link != "" {
 				head = file.Link + " -> " + file.Path
 			}
-			items = append(items, auditItem(head, details, []string{T("audit.proc.lib_no_package")}))
+			items = append(items, auditItem(head, details, []string{T("audit.file.suid_no_package")}))
 		}
 		result.Evidence = []Evidence{{Label: T("audit.evidence.files"), Value: strings.Join(items, "\n")}}
 		result.Next = "ls -l " + quoteLocalShellWord(unowned[0].Path)
@@ -361,6 +415,10 @@ var auditSudoEscapeCommands = []string{
 func auditSudoEscapes(commands []auditSudoCommand) []auditSudoCommand {
 	var escapes []auditSudoCommand
 	for _, command := range commands {
+		// root가 아닌 계정으로만 실행하는 규칙은 root shell을 주지 않는다. 그 계정의 권한만 준다.
+		if !sudoRunasRoot(command.Runas) {
+			continue
+		}
 		// sudoers는 인자에서 *, ?, [...]를 wildcard로 읽는다. 하나라도 있으면 인자가 고정되지 않는다.
 		if command.Args != "" && !strings.ContainsAny(command.Args, "*?[") {
 			continue
@@ -372,6 +430,23 @@ func auditSudoEscapes(commands []auditSudoCommand) []auditSudoCommand {
 		}
 	}
 	return escapes
+}
+
+// sudoRunasRoot는 Runas 칸이 root로 실행하게 하는지다. 칸이 없으면 sudo의 기본값인 root다.
+// Runas_Alias는 펼치지 않으므로 별칭 이름은 root를 담을 수 있다고 본다.
+func sudoRunasRoot(runas string) bool {
+	users, _, _ := strings.Cut(runas, ":")
+	if strings.TrimSpace(users) == "" {
+		// "(:group)"처럼 group만 적으면 사용자는 sudo를 부른 계정 그대로다.
+		return !strings.Contains(runas, ":")
+	}
+	for _, user := range strings.Split(users, ",") {
+		switch user = strings.TrimSpace(user); {
+		case user == "root" || user == "ALL" || user == "#0" || sudoAliasName(user):
+			return true
+		}
+	}
+	return false
 }
 
 func auditSudoEscape(facts auditFacts) Result {
@@ -388,6 +463,9 @@ func auditSudoEscape(facts auditFacts) Result {
 		items := make([]string, 0, len(escapes))
 		for _, escape := range escapes {
 			command := strings.TrimSpace(escape.Command + " " + escape.Args)
+			if escape.Runas != "" {
+				command = "(" + escape.Runas + ") " + command
+			}
 			items = append(items, auditItem(fmt.Sprintf("%s:%d", escape.File, escape.Line), []string{escape.User, command}, nil))
 		}
 		result.Evidence = []Evidence{{Label: T("audit.evidence.rules"), Value: strings.Join(items, "\n")}}
@@ -520,6 +598,13 @@ func (rootExec *auditRootExec) add(sources auditSources, seen map[string]bool, j
 		rootExec.Unjudged = append(rootExec.Unjudged, job)
 		return
 	}
+	rootExec.addPath(sources, seen, job, path)
+	if script, ok := auditRootExecScript(command); ok {
+		rootExec.addPath(sources, seen, job, script)
+	}
+}
+
+func (rootExec *auditRootExec) addPath(sources auditSources, seen map[string]bool, job, path string) {
 	resolved, dirs, err := auditRootExecResolve(sources, path)
 	var info fs.FileInfo
 	if err == nil {
@@ -568,48 +653,145 @@ func (rootExec *auditRootExec) read(sources auditSources, path string) (string, 
 	return string(data), true
 }
 
-// auditRootExecUnit은 unit 파일의 [Service] 명령이다. User=가 Exec 줄 뒤에 올 수 있어 끝까지 읽고 root인지 정한다.
-func auditRootExecUnit(text string) (commands [][2]string, root bool) {
+// auditRootExecFragment는 unit 하나를 이루는 파일이다. 본문 뒤에 drop-in이 이름 순서로 온다.
+type auditRootExecFragment struct {
+	Path string
+	Text string
+}
+
+// auditRootExecCommand는 unit의 명령 하나다. Job은 "파일:줄"이다.
+type auditRootExecCommand struct {
+	Job     string
+	Command string
+	key     string
+	// privileged는 접두 문자 '+'나 '!'가 붙은 명령이다. systemd는 User=와 상관없이 root로 실행한다.
+	privileged bool
+}
+
+// auditRootExecUnit은 unit의 [Service] 명령 가운데 root로 실행하는 것이다. drop-in이 User=와 명령을 바꿀 수 있어 모든 파일을 끝까지 읽고 정한다.
+// User=가 root가 아닌 unit에서는 접두 문자로 root 권한을 받은 명령만 남는다.
+func auditRootExecUnit(fragments []auditRootExecFragment) []auditRootExecCommand {
 	user := ""
-	section := ""
-	// keys는 commands와 같은 자리의 명령이 나온 설정 이름이다.
-	var keys []string
-	for number, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || line[0] == '#' || line[0] == ';' {
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
-			section = line
-			continue
-		}
-		if section != "[Service]" {
-			continue
-		}
-		key, value, found := strings.Cut(line, "=")
-		if !found {
-			continue
-		}
-		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		switch {
-		case key == "User":
-			user = value
-		// 빈 ExecStart=는 그 설정에 앞서 적은 명령을 모두 지운다. systemd는 그 뒤의 명령만 실행한다.
-		case slices.Contains(auditRootExecKeys, key) && value == "":
-			kept := commands[:0]
-			for index, command := range commands {
-				if keys[index] != key {
-					kept = append(kept, command)
-					keys[len(kept)-1] = keys[index]
-				}
+	var commands []auditRootExecCommand
+	for _, fragment := range fragments {
+		section := ""
+		for number, line := range strings.Split(fragment.Text, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || line[0] == '#' || line[0] == ';' {
+				continue
 			}
-			commands, keys = kept, keys[:len(kept)]
-		case slices.Contains(auditRootExecKeys, key):
-			commands = append(commands, [2]string{strconv.Itoa(number + 1), strings.TrimLeft(value, "-@+!:")})
-			keys = append(keys, key)
+			if strings.HasPrefix(line, "[") {
+				section = line
+				continue
+			}
+			if section != "[Service]" {
+				continue
+			}
+			key, value, found := strings.Cut(line, "=")
+			if !found {
+				continue
+			}
+			key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+			switch {
+			case key == "User":
+				user = value
+			// 빈 ExecStart=는 그 설정에 앞서 적은 명령을 모두 지운다. systemd는 그 뒤의 명령만 실행한다.
+			case slices.Contains(auditRootExecKeys, key) && value == "":
+				commands = slices.DeleteFunc(commands, func(command auditRootExecCommand) bool { return command.key == key })
+			case slices.Contains(auditRootExecKeys, key):
+				command := strings.TrimLeft(value, "-@+!:")
+				prefix := value[:len(value)-len(command)]
+				commands = append(commands, auditRootExecCommand{
+					Job: fragment.Path + ":" + strconv.Itoa(number+1), Command: command, key: key,
+					// "!!"는 ambient capability가 있는 커널에서 User=의 계정으로 실행한다. '!' 하나와 '+'만 root다.
+					privileged: strings.Contains(prefix, "+") || strings.Count(prefix, "!") == 1,
+				})
+			}
 		}
 	}
-	return commands, user == "" || user == "root" || user == "0"
+	if user == "" || user == "root" || user == "0" {
+		return commands
+	}
+	return slices.DeleteFunc(commands, func(command auditRootExecCommand) bool { return !command.privileged })
+}
+
+// auditRootExecPackageUnitDirs는 패키지가 unit을 두는 디렉터리다. /etc에 drop-in만 있는 unit의 본문을 여기서 읽는다.
+var auditRootExecPackageUnitDirs = []string{"/usr/lib/systemd/system", "/lib/systemd/system"}
+
+// auditRootExecInterpreters는 첫 인자로 받은 스크립트를 실행하는 프로그램이다. 그 스크립트를 바꾸면 root가 실행할 내용이 바뀐다.
+var auditRootExecInterpreters = []string{"bash", "dash", "ksh", "lua", "node", "nodejs", "perl", "php", "python", "ruby", "sh", "zsh"}
+
+// auditRootExecWords는 명령을 낱말로 나눈다. 따옴표 안의 공백은 나누지 않고 따옴표는 벗긴다.
+func auditRootExecWords(command string) []string {
+	var words []string
+	var word strings.Builder
+	quote, inWord := rune(0), false
+	for _, char := range command {
+		switch {
+		case quote != 0:
+			if char == quote {
+				quote = 0
+			} else {
+				word.WriteRune(char)
+			}
+		case char == '"' || char == '\'':
+			quote, inWord = char, true
+		case char == ' ' || char == '\t':
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+				inWord = false
+			}
+		default:
+			word.WriteRune(char)
+			inWord = true
+		}
+	}
+	if inWord {
+		words = append(words, word.String())
+	}
+	return words
+}
+
+// auditRootExecScript는 인터프리터가 실행하는 스크립트의 절대 경로다. -c, -e, -m은 파일이 아니라 코드나 모듈 이름을 받으므로 거기서 멈춘다.
+func auditRootExecScript(command string) (string, bool) {
+	words := auditRootExecWords(command)
+	if len(words) < 2 {
+		return "", false
+	}
+	// python3.12, perl5.36처럼 버전이 붙은 이름도 같은 프로그램이다.
+	if !slices.Contains(auditRootExecInterpreters, strings.TrimRight(filepath.Base(words[0]), "0123456789.")) {
+		return "", false
+	}
+	for _, word := range words[1:] {
+		if word == "-c" || word == "-e" || word == "-m" {
+			return "", false
+		}
+		if strings.HasPrefix(word, "-") {
+			continue
+		}
+		if !filepath.IsAbs(word) || strings.ContainsAny(word, "$%") {
+			return "", false
+		}
+		return filepath.Clean(word), true
+	}
+	return "", false
+}
+
+// auditRunPartsRuns는 run-parts가 이 이름의 파일을 실행하는지다. Debian은 영문자, 숫자, '_', '-'만 있는 이름을 실행한다.
+// 그 밖의 배포판은 편집기 백업과 패키지가 남긴 파일의 접미사만 건너뛴다.
+func auditRunPartsRuns(name string, debian bool) bool {
+	if debian {
+		return name != "" && strings.IndexFunc(name, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+		}) < 0
+	}
+	for _, suffix := range []string{"~", ",", ".rpmsave", ".rpmorig", ".rpmnew", ".swp", ",v"} {
+		if strings.HasSuffix(name, suffix) {
+			return false
+		}
+	}
+	return !strings.HasPrefix(name, ".")
 }
 
 // collectAuditRootExec는 root로 도는 cron 작업과 systemd service가 실행하는 파일을 찾는다.
@@ -617,6 +799,8 @@ func auditRootExecUnit(text string) (commands [][2]string, root bool) {
 func collectAuditRootExec(sources auditSources, facts *auditFacts) {
 	rootExec := &facts.RootExec
 	seen := map[string]bool{}
+	_, err := os.Stat(sources.file("/etc/debian_version"))
+	debian := err == nil
 	cronFiles := []string{"/etc/crontab"}
 	if matches, err := filepath.Glob(sources.file("/etc/cron.d/*")); err == nil {
 		for _, match := range matches {
@@ -654,7 +838,7 @@ func collectAuditRootExec(sources auditSources, facts *auditFacts) {
 		}
 		rootExec.Found = true
 		for _, entry := range entries {
-			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || entry.Name() == "README" {
+			if entry.IsDir() || !auditRunPartsRuns(entry.Name(), debian) {
 				continue
 			}
 			path := filepath.Join(dir, entry.Name())
@@ -675,13 +859,39 @@ func collectAuditRootExec(sources auditSources, facts *auditFacts) {
 		return
 	}
 	rootExec.Found = true
+	// unit 이름마다 본문 경로를 정한다. /etc에 drop-in 디렉터리만 있으면 본문은 패키지 디렉터리에 있다.
+	mains := map[string]string{}
+	var names []string
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".service") || entry.IsDir() {
+		name := entry.Name()
+		switch {
+		case strings.HasSuffix(name, ".service") && !entry.IsDir():
+			mains[name] = filepath.Join(auditRootExecUnitDir, name)
+		case strings.HasSuffix(name, ".service.d") && entry.IsDir():
+			name = strings.TrimSuffix(name, ".d")
+		default:
 			continue
 		}
-		path := filepath.Join(auditRootExecUnitDir, entry.Name())
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		main, found := mains[name]
+		for _, dir := range auditRootExecPackageUnitDirs {
+			if found {
+				break
+			}
+			if _, err := os.Stat(sources.file(filepath.Join(dir, name))); err == nil {
+				main, found = filepath.Join(dir, name), true
+			}
+		}
+		if !found {
+			continue
+		}
 		// mask한 unit은 /dev/null을 가리킨다. 대상이 일반 파일인 symlink만 읽는다.
-		resolved, _, err := auditRootExecResolve(sources, path)
+		resolved, _, err := auditRootExecResolve(sources, main)
 		if err != nil {
 			continue
 		}
@@ -692,12 +902,17 @@ func collectAuditRootExec(sources auditSources, facts *auditFacts) {
 		if !ok {
 			continue
 		}
-		commands, root := auditRootExecUnit(text)
-		if !root {
-			continue
+		fragments := []auditRootExecFragment{{Path: main, Text: text}}
+		dropins, _ := filepath.Glob(sources.file(filepath.Join(auditRootExecUnitDir, name+".d", "*.conf")))
+		slices.Sort(dropins)
+		for _, dropin := range dropins {
+			path := filepath.Join(auditRootExecUnitDir, name+".d", filepath.Base(dropin))
+			if text, ok := rootExec.read(sources, path); ok {
+				fragments = append(fragments, auditRootExecFragment{Path: path, Text: text})
+			}
 		}
-		for _, command := range commands {
-			rootExec.add(sources, seen, path+":"+command[0], command[1])
+		for _, command := range auditRootExecUnit(fragments) {
+			rootExec.add(sources, seen, command.Job, command.Command)
 		}
 	}
 }

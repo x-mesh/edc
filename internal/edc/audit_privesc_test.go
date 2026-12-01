@@ -30,13 +30,13 @@ func TestAuditKernelLSMStatus(t *testing.T) {
 		want  Status
 		next  string
 	}{
-		{"apparmor enabled", map[string]string{auditLSMPath: ubuntu, auditAppArmorPath: "Y\n"}, StatusPass, ""},
+		{"apparmor enabled", map[string]string{auditLSMPath: ubuntu, auditAppArmorPath: "Y\n", auditAppArmorProfilesPath: "/usr/sbin/cupsd (enforce)\n"}, StatusPass, ""},
 		{"no module", map[string]string{auditLSMPath: "lockdown,capability,landlock,yama\n"}, StatusWarn, "cat " + auditLSMPath},
 		{"apparmor disabled", map[string]string{auditLSMPath: ubuntu, auditAppArmorPath: "N\n"}, StatusWarn, "aa-status"},
 		{"apparmor unreadable", map[string]string{auditLSMPath: ubuntu}, StatusWarn, "aa-status"},
 		{"selinux enforcing", map[string]string{auditLSMPath: "capability,yama,selinux\n", auditSELinuxPath: "1\n"}, StatusPass, ""},
 		{"selinux unreadable", map[string]string{auditLSMPath: "capability,yama,selinux\n"}, StatusWarn, "getenforce"},
-		{"apparmor enforcing beside permissive selinux", map[string]string{auditLSMPath: "capability,apparmor,selinux\n", auditAppArmorPath: "Y\n", auditSELinuxPath: "0\n"}, StatusPass, ""},
+		{"apparmor enforcing beside permissive selinux", map[string]string{auditLSMPath: "capability,apparmor,selinux\n", auditAppArmorPath: "Y\n", auditAppArmorProfilesPath: "/usr/sbin/cupsd (enforce)\n", auditSELinuxPath: "0\n"}, StatusPass, ""},
 		{"selinux permissive", map[string]string{auditLSMPath: "capability,yama,selinux\n", auditSELinuxPath: "0\n"}, StatusWarn, "getenforce"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -63,7 +63,7 @@ func TestAuditKernelLSMSkipsWithoutList(t *testing.T) {
 
 func TestAuditKernelLSMLockdownIsEvidenceOnly(t *testing.T) {
 	for _, lockdown := range []string{"[none] integrity confidentiality", "none integrity [confidentiality]"} {
-		files := map[string]string{auditLSMPath: "lockdown,capability,yama,apparmor\n", auditAppArmorPath: "Y\n", auditLockdownPath: lockdown + "\n"}
+		files := map[string]string{auditLSMPath: "lockdown,capability,yama,apparmor\n", auditAppArmorPath: "Y\n", auditAppArmorProfilesPath: "/usr/sbin/cupsd (enforce)\n", auditLockdownPath: lockdown + "\n"}
 		result := auditKernelLSMFor(t, files)
 		if result.Status != StatusPass || !strings.Contains(result.Evidence[0].Value, auditLockdownPath+" = "+lockdown) {
 			t.Fatalf("lockdown %q = %+v", lockdown, result)
@@ -253,6 +253,9 @@ func TestAuditSudoEscapeSyntaxForms(t *testing.T) {
 		{"runs as another user only", "alice ALL=(bob) NOPASSWD: /usr/bin/vim\n", "", nil, 0},
 		{"runs as root among others", "alice ALL=(bob, root) NOPASSWD: /usr/bin/vim\n", "", []string{"alice /usr/bin/vim"}, 0},
 		{"runs as uid 0", "alice ALL=(#0) NOPASSWD: /usr/bin/vim\n", "", []string{"alice /usr/bin/vim"}, 0},
+		{"sha256 digest before the command", "alice ALL=(root) NOPASSWD: sha256:3B8wQyhoHqxkKMDhRBMXyZ8mYBiGE+zCmo7HOs4xPIY= /bin/bash\n", "", []string{"alice /bin/bash"}, 0},
+		{"digest with fixed arguments", "alice ALL=(root) NOPASSWD: sha512:0a1b2c /usr/bin/systemctl restart nginx\n", "", nil, 0},
+		{"digest inside a Cmnd_Alias", "Cmnd_Alias SHELLS = sha224:abcd /bin/sh\nalice ALL = NOPASSWD: SHELLS\n", "", []string{"alice /bin/sh"}, 0},
 		{"group only keeps the caller", "alice ALL=(:wheel) NOPASSWD: /usr/bin/vim\n", "", nil, 0},
 		{"runas alias may hold root", "alice ALL=(OPS) NOPASSWD: /usr/bin/vim\n", "", []string{"alice /usr/bin/vim"}, 0},
 		{"runas list without root", "alice ALL=(ALL, !root) NOPASSWD: /usr/bin/vim\n", "", nil, 0},
@@ -629,7 +632,7 @@ func TestAuditKernelLSMAppArmorProfiles(t *testing.T) {
 		{"an enforce profile", "/usr/sbin/cupsd (enforce)\nfirefox (complain)\n", true, StatusPass, 0},
 		{"complain profiles only", "firefox (complain)\nsnap.x (unconfined)\n", true, StatusWarn, 0},
 		{"no profile", "\n", true, StatusWarn, 0},
-		{"profile list unreadable", "", false, StatusPass, 1},
+		{"profile list unreadable", "", false, StatusSkip, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			files := map[string]string{auditLSMPath: list, auditAppArmorPath: "Y\n"}
@@ -640,8 +643,8 @@ func TestAuditKernelLSMAppArmorProfiles(t *testing.T) {
 			if result.Status != test.want || len(result.Warnings) != test.warnings {
 				t.Fatalf("result = %+v", result)
 			}
-			if test.warnings == 1 && !strings.HasPrefix(result.Warnings[0], strings.Split(T("audit.kernel.lsm_apparmor_profiles_unread", ""), "(")[0]) {
-				t.Fatalf("warning = %q", result.Warnings[0])
+			if test.want == StatusSkip && !strings.Contains(result.Summary, auditAppArmorProfilesPath) {
+				t.Fatalf("summary = %q", result.Summary)
 			}
 			if test.want == StatusWarn && (!strings.Contains(result.Summary, T("audit.kernel.lsm_apparmor_no_enforce")) || result.Next != "aa-status") {
 				t.Fatalf("result = %+v", result)
@@ -984,5 +987,12 @@ func TestAuditRootExecWritableRunPartsNames(t *testing.T) {
 	facts, result := auditRootExecFor(t, root)
 	if paths := auditRootExecPaths(facts); !slices.Equal(paths, []string{"/etc/cron.daily/logrotate"}) || result.Status != StatusPass {
 		t.Fatalf("paths = %q, result = %+v", paths, result)
+	}
+}
+
+func TestAuditKernelLSMUnreadProfilesPassWithEnforcingSELinux(t *testing.T) {
+	result := auditKernelLSMFor(t, map[string]string{auditLSMPath: "capability,apparmor,selinux\n", auditAppArmorPath: "Y\n", auditSELinuxPath: "1\n"})
+	if result.Status != StatusPass || result.Summary != T("audit.kernel.lsm_ok", "selinux") || len(result.Warnings) != 0 {
+		t.Fatalf("result = %+v", result)
 	}
 }

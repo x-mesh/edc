@@ -90,6 +90,8 @@ func auditKernelLSM(facts auditFacts) Result {
 	selinux := slices.Contains(lsm.Modules, "selinux")
 	var bad, enforcing []string
 	next := ""
+	// unknown은 AppArmor가 켜져 있지만 enforce 모드의 프로필이 있는지 읽지 못한 이유다. 그때는 강제 적용 여부를 판정할 수 없다.
+	var unknown error
 	switch {
 	case !apparmor && !selinux:
 		bad = append(bad, T("audit.kernel.lsm_none"))
@@ -100,7 +102,9 @@ func auditKernelLSM(facts auditFacts) Result {
 	case apparmor && lsm.AppArmor != "Y":
 		bad = append(bad, T("audit.kernel.lsm_apparmor_off", lsm.AppArmor))
 		next = "aa-status"
-	case apparmor && lsm.ProfilesErr == nil && lsm.Enforced == 0:
+	case apparmor && lsm.ProfilesErr != nil:
+		unknown = lsm.ProfilesErr
+	case apparmor && lsm.Enforced == 0:
 		bad = append(bad, T("audit.kernel.lsm_apparmor_no_enforce"))
 		next = "aa-status"
 	case apparmor:
@@ -118,14 +122,15 @@ func auditKernelLSM(facts auditFacts) Result {
 	}
 	var result Result
 	// 한 모듈이라도 강제 적용 중이면 접근 통제가 있는 것이다. 다른 모듈이 꺼져 있어도 warn이 아니다.
-	if len(enforcing) > 0 {
+	switch {
+	case len(enforcing) > 0:
 		result = auditResult(id, StatusPass, T("audit.kernel.lsm_ok", strings.Join(enforcing, ", ")))
-	} else {
+	// 프로필 목록은 root만 읽는다. 읽지 못했는데 pass로 적으면 보지 않은 정책을 강제 적용 중이라고 하는 셈이다.
+	case unknown != nil:
+		result = auditSkip(id, auditAppArmorProfilesPath, unknown)
+	default:
 		result = auditResult(id, StatusWarn, T("audit.kernel.lsm_bad", strings.Join(bad, ", ")))
 		result.Next = next
-	}
-	if apparmor && lsm.AppArmor == "Y" && lsm.ProfilesErr != nil {
-		result.Warnings = append(result.Warnings, T("audit.kernel.lsm_apparmor_profiles_unread", infoSingleLine(lsm.ProfilesErr.Error())))
 	}
 	values := make([]string, 0, len(lsm.Values))
 	for _, value := range lsm.Values {

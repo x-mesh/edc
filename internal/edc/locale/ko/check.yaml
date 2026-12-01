@@ -114,6 +114,7 @@ check:
     no_apt_check: "/usr/lib/update-notifier/apt-check가 없습니다. 이 점검은 Ubuntu에서 동작합니다"
     timed_out: "apt-check가 제한 시간 안에 끝나지 않았습니다"
     since: "%s (%d일 전)"
+    since_future: "%s (현재 시각보다 뒤)"
     evidence_updated: "마지막 apt update"
   group:
     summary: "호스트 %d개, 점검 %d개, 결과 없음 %d개 · FAIL 호스트 %d개, WARN 호스트 %d개"

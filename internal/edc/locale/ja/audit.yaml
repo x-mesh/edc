@@ -240,7 +240,6 @@ audit:
     lsm_apparmor_off: "apparmor は無効 (enabled %s)"
     lsm_apparmor_unread: "apparmor の状態を読めない (%s)"
     lsm_apparmor_no_enforce: "apparmor に enforce モードのプロファイルなし"
-    lsm_apparmor_profiles_unread: "apparmor のプロファイル一覧を読めないため (%s) モジュールの状態だけで判定しました"
     lsm_selinux_unread: "selinux の状態を読み取れない (%s)"
     lsm_selinux_off: "selinux は permissive モード (enforce 0)"
   ctr:

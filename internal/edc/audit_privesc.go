@@ -440,13 +440,21 @@ func sudoRunasRoot(runas string) bool {
 		// "(:group)"처럼 group만 적으면 사용자는 sudo를 부른 계정 그대로다.
 		return !strings.Contains(runas, ":")
 	}
+	// 목록은 앞에서부터 읽고 나중에 맞는 항목이 이긴다. "(ALL, !root)"는 root를 뺀 목록이다.
+	// 부정한 별칭은 root를 담았는지 모르므로 root를 빼는 것으로 보지 않는다.
+	root := false
 	for _, user := range strings.Split(users, ",") {
-		switch user = strings.TrimSpace(user); {
-		case user == "root" || user == "ALL" || user == "#0" || sudoAliasName(user):
-			return true
+		user = strings.TrimSpace(user)
+		negated := strings.HasPrefix(user, "!")
+		user = strings.TrimSpace(strings.TrimPrefix(user, "!"))
+		switch {
+		case user == "root" || user == "ALL" || user == "#0":
+			root = !negated
+		case sudoAliasName(user) && !negated:
+			root = true
 		}
 	}
-	return false
+	return root
 }
 
 func auditSudoEscape(facts auditFacts) Result {
@@ -602,6 +610,9 @@ func (rootExec *auditRootExec) add(sources auditSources, seen map[string]bool, j
 	if script, ok := auditRootExecScript(command); ok {
 		rootExec.addPath(sources, seen, job, script)
 	}
+	for _, file := range auditRootExecInitFiles(command) {
+		rootExec.addPath(sources, seen, job, file)
+	}
 }
 
 func (rootExec *auditRootExec) addPath(sources auditSources, seen map[string]bool, job, path string) {
@@ -721,6 +732,48 @@ var auditRootExecPackageUnitDirs = []string{"/usr/lib/systemd/system", "/lib/sys
 // auditRootExecInterpreters는 첫 인자로 받은 스크립트를 실행하는 프로그램이다. 그 스크립트를 바꾸면 root가 실행할 내용이 바뀐다.
 var auditRootExecInterpreters = []string{"bash", "dash", "ksh", "lua", "node", "nodejs", "perl", "php", "python", "ruby", "sh", "zsh"}
 
+// auditRootExecValueOptions는 인터프리터가 값을 다음 낱말로 받는 option이다. 같은 글자가 다른 인터프리터에서는 값이 없는 flag라
+// (python -O, bash -C) 인터프리터마다 따로 둔다.
+var auditRootExecValueOptions = map[string][]string{
+	"python": {"-W", "-X"},
+	"perl":   {"-I"},
+	"ruby":   {"-C", "-E", "-I", "-r"},
+	"node":   {"-r", "--import", "--require"},
+	"nodejs": {"-r", "--import", "--require"},
+	"lua":    {"-l"},
+	"php":    {"-d"},
+	"bash":   {"-O", "-o", "--init-file", "--rcfile"},
+	"dash":   {"-o"},
+	"ksh":    {"-o"},
+	"sh":     {"-o"},
+	"zsh":    {"-o"},
+}
+
+// auditRootExecInitFiles는 bash가 --rcfile, --init-file로 받은 초기화 파일이다. -i로 실행한 bash는 스크립트보다 이 파일을 먼저 실행한다.
+// 첫 스크립트 뒤의 낱말은 스크립트의 인자라 보지 않는다.
+func auditRootExecInitFiles(command string) []string {
+	words := auditRootExecWords(command)
+	if len(words) < 3 || strings.TrimRight(filepath.Base(words[0]), "0123456789.") != "bash" {
+		return nil
+	}
+	var files []string
+	for index := 1; index < len(words); index++ {
+		word := words[index]
+		switch {
+		case (word == "--rcfile" || word == "--init-file") && index+1 < len(words):
+			index++
+			if value := words[index]; filepath.IsAbs(value) && !strings.ContainsAny(value, "$%") {
+				files = append(files, filepath.Clean(value))
+			}
+		case slices.Contains(auditRootExecValueOptions["bash"], word):
+			index++
+		case !strings.HasPrefix(word, "-"):
+			return files
+		}
+	}
+	return files
+}
+
 // auditRootExecWords는 명령을 낱말로 나눈다. 따옴표 안의 공백은 나누지 않고 따옴표는 벗긴다.
 func auditRootExecWords(command string) []string {
 	var words []string
@@ -760,12 +813,23 @@ func auditRootExecScript(command string) (string, bool) {
 		return "", false
 	}
 	// python3.12, perl5.36처럼 버전이 붙은 이름도 같은 프로그램이다.
-	if !slices.Contains(auditRootExecInterpreters, strings.TrimRight(filepath.Base(words[0]), "0123456789.")) {
+	interpreter := strings.TrimRight(filepath.Base(words[0]), "0123456789.")
+	if !slices.Contains(auditRootExecInterpreters, interpreter) {
 		return "", false
 	}
+	skipValue := false
 	for _, word := range words[1:] {
+		if skipValue {
+			skipValue = false
+			continue
+		}
 		if word == "-c" || word == "-e" || word == "-m" {
 			return "", false
+		}
+		// "-W ignore"처럼 값을 다음 낱말로 받는 option은 그 값을 스크립트로 읽지 않는다.
+		if slices.Contains(auditRootExecValueOptions[interpreter], word) {
+			skipValue = true
+			continue
 		}
 		if strings.HasPrefix(word, "-") {
 			continue

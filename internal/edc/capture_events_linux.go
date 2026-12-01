@@ -589,7 +589,7 @@ var captureTCPLengthTracepointsAvailable = func() bool {
 
 // captureAttachments는 protocol에 필요한 hook만 고른다. fentry와 fexit는 뗄 때 kernel이 하나씩 처리해 hook마다
 // 0.1초 넘게 걸리므로, 쓰지 않는 hook을 붙이면 trace를 끝낼 때마다 그만큼 늦어진다. 빈 protocol은 모든 hook을 고른다.
-func captureAttachments(objects *captureEventsObjects, protocol string) ([]captureTracepoint, []captureTracing) {
+func captureAttachments(objects *captureEventsObjects, protocols ...string) ([]captureTracepoint, []captureTracing) {
 	tcp, udp := []string{"tcp"}, []string{"udp", "dns"}
 	// DNS는 port 53으로 가는 TCP 연결을 inet_sock_set_state로, 질의를 UDP 송신 hook으로 본다.
 	tracepoints := []captureTracepoint{
@@ -626,8 +626,8 @@ func captureAttachments(objects *captureEventsObjects, protocol string) ([]captu
 		{tcp, "fentry/__inet_stream_connect", objects.InetStreamConnectEntry},
 	}
 	// 빈 protocol은 capture다. capture는 TCP와 UDP hook을 모두 쓰고 DNS 전용 hook은 쓰지 않는다.
-	wanted := []string{protocol}
-	if protocol == "" {
+	wanted := protocols
+	if len(protocols) == 1 && protocols[0] == "" {
 		wanted = []string{"tcp", "udp"}
 	}
 	unwanted := func(protocols []string) bool {
@@ -641,7 +641,7 @@ func captureAttachments(objects *captureEventsObjects, protocol string) ([]captu
 // captureAttachmentsFor는 captureAttachments에 --payload=all의 hook을 더한다. tcp_sendmsg가 끝날 때의 hook은 실제로 보낸
 // byte 수를 알려 주지만 모든 TCP 송신에 붙으므로, --payload=all일 때만 붙인다.
 func captureAttachmentsFor(objects *captureEventsObjects, scope traceScope) ([]captureTracepoint, []captureTracing) {
-	tracepoints, tracing := captureAttachments(objects, scope.protocol)
+	tracepoints, tracing := captureAttachments(objects, scope.protocolList()...)
 	if scope.protocol == "tcp" && !captureTCPLengthTracepointsAvailable() {
 		tracepoints = slices.DeleteFunc(tracepoints, func(hook captureTracepoint) bool {
 			return hook.group == "sock" && (hook.name == "sock_send_length" || hook.name == "sock_recv_length")
@@ -709,10 +709,36 @@ func captureProcessFilter(name string) (low, high uint64) {
 	return binary.NativeEndian.Uint64(comm[:8]), binary.NativeEndian.Uint64(comm[8:])
 }
 
+// captureEventFilterFor는 함께 볼 protocol마다 필터를 만들어 합친다. 켠 event는 어느 protocol이 켜도 켜고, port와
+// 크기는 protocol마다 다른 변수를 쓰므로 정한 쪽의 값을 쓴다.
 func captureEventFilterFor(scope traceScope) captureEventFilter {
+	protocols := scope.protocolList()
+	filter := captureEventFilterForProtocol(scope, protocols[0])
+	for _, protocol := range protocols[1:] {
+		other := captureEventFilterForProtocol(scope, protocol)
+		filter.udpEvents = filter.udpEvents || other.udpEvents
+		filter.dnsSent = filter.dnsSent || other.dnsSent
+		filter.server = filter.server || other.server
+		filter.tcpStatePort = cmp.Or(filter.tcpStatePort, other.tcpStatePort)
+		filter.httpMessages = filter.httpMessages || other.httpMessages
+		filter.dnsTCP = filter.dnsTCP || other.dnsTCP
+		filter.httpPayload = filter.httpPayload || other.httpPayload
+		filter.httpPort = cmp.Or(filter.httpPort, other.httpPort)
+		filter.httpMessageLimit = cmp.Or(filter.httpMessageLimit, other.httpMessageLimit)
+		filter.mysqlPort = cmp.Or(filter.mysqlPort, other.mysqlPort)
+		filter.mysqlResponseSize = cmp.Or(filter.mysqlResponseSize, other.mysqlResponseSize)
+		filter.mysqlTailSize = cmp.Or(filter.mysqlTailSize, other.mysqlTailSize)
+		filter.allTCPDestroys = filter.allTCPDestroys || other.allTCPDestroys
+		filter.clickHouseHTTPPort = cmp.Or(filter.clickHouseHTTPPort, other.clickHouseHTTPPort)
+		filter.tlsPlaintext = filter.tlsPlaintext || other.tlsPlaintext
+	}
+	return filter
+}
+
+func captureEventFilterForProtocol(scope traceScope, protocol string) captureEventFilter {
 	filter := captureEventFilter{udpEvents: true, dnsSent: true}
 	filter.processLow, filter.processHigh = captureProcessFilter(scope.process)
-	switch scope.protocol {
+	switch protocol {
 	case "tcp":
 		// skb_consume_udp는 target 이름을 지을 DNS 응답만 보낸다.
 		filter.udpEvents = false
@@ -908,7 +934,6 @@ func tcpRecvmsgArgumentCount() (int, error) {
 var captureAttachedHook func()
 
 func collectCaptureEventsFor(scope traceScope, duration time.Duration, onEvent func(captureEvent) error, stop <-chan struct{}) (captureSummary, error) {
-	protocol := scope.protocol
 	tlsNotices := newTraceTLSNoticeBuffer()
 	queueTLSNotice := tlsNotices.offer
 	if scope.tlsFinder != nil {
@@ -1230,7 +1255,7 @@ func collectCaptureEventsFor(scope traceScope, duration time.Duration, onEvent f
 				names.rememberAnswer(packet.pid, dnsAnswerNames(packet.payload))
 			}
 			// DNS 레코드는 다른 protocol에서 target 이름에만 쓴다. capture와 trace tcp/udp의 출력에 섞지 않는다.
-			if protocol != "dns" {
+			if !scope.wants("dns") {
 				continue
 			}
 			// 서버 쪽 레코드는 --side server일 때만 BPF가 보낸다. client 쪽 레코드는 늘 오므로 tracker가 다른 쪽을 거른다.
@@ -1310,7 +1335,7 @@ func collectCaptureEventsFor(scope traceScope, duration time.Duration, onEvent f
 			}
 			// record 형식은 두 protocol이 같고 port 필터만 다르므로, trace의 protocol이 해석할 쪽을 정한다.
 			var events []captureEvent
-			switch protocol {
+			switch scope.databaseProtocol() {
 			case "clickhouse":
 				events = clickhouse.events(packet, clockOffset)
 			case "postgres":
@@ -1327,7 +1352,7 @@ func collectCaptureEventsFor(scope traceScope, duration time.Duration, onEvent f
 		}
 		// 끝부분 레코드는 trace postgres만 켠다. 다른 protocol에서 오면 struct event로 읽지 않도록 버린다.
 		if packet, ok := parseMySQLTailRecord(record.RawSample); ok {
-			if protocol == "postgres" && captureRecordAfterAttached(packet.bootTimeNS, attached) {
+			if scope.wants("postgres") && captureRecordAfterAttached(packet.bootTimeNS, attached) {
 				if err := emit(postgres.tailEvents(packet, clockOffset)); err != nil {
 					return captureSummary{}, err
 				}
@@ -1335,7 +1360,7 @@ func collectCaptureEventsFor(scope traceScope, duration time.Duration, onEvent f
 			continue
 		}
 		if socket, ok := parseTCPDestroyRecord(record.RawSample); ok {
-			if protocol == "http" {
+			if scope.wants("http") {
 				events := requests.forget(socket)
 				if messages != nil {
 					events = append(events, messages.forget(socket)...)
@@ -1345,21 +1370,21 @@ func collectCaptureEventsFor(scope traceScope, duration time.Duration, onEvent f
 				}
 				splits.forget(socket)
 			}
-			if protocol == "mysql" {
+			if scope.wants("mysql") {
 				mysql.forgetSocket(socket)
 			}
-			if protocol == "postgres" {
+			if scope.wants("postgres") {
 				postgres.forgetSocket(socket)
 			}
-			if protocol == "redis" {
+			if scope.wants("redis") {
 				redis.forgetSocket(socket)
 			}
-			if protocol == "clickhouse" {
+			if scope.wants("clickhouse") {
 				if err := emit(clickhouse.forgetSocket(socket)); err != nil {
 					return captureSummary{}, err
 				}
 			}
-			if protocol == "dns" {
+			if scope.wants("dns") {
 				streams.forgetSocket(socket)
 			}
 			continue
@@ -1386,7 +1411,7 @@ func collectCaptureEventsFor(scope traceScope, duration time.Duration, onEvent f
 		}
 		event.Target, event.TargetSource = resolveTraceTarget(event, commandTarget, names)
 		event.Target, event.TargetSource = sockets.target(event)
-		if protocol == "dns" {
+		if scope.wants("dns") {
 			if dnsEvent, ok := queries.tcpEvent(event); ok {
 				event = dnsEvent
 			}

@@ -566,6 +566,9 @@ command:
         - "trace arp는 Linux와 macOS에서 neighbor table 변화를 표시합니다. root 불필요."
       ndp:
         - "trace ndp는 IPv6 neighbor에 대해 같은 일을 합니다."
+      multi:
+        - "edc trace http,postgres,dns는 여러 protocol을 한 trace에서 보고, 끝날 때 protocol마다 요약을 출력합니다."
+        - "http와 dns에 mysql, postgres, redis 중 하나를 함께 볼 수 있습니다. 함께 보는 trace는 Linux에서만 동작하며 --duration, --json, --process, --destination, --container, --detail을 받습니다."
       http:
         - "trace http: v는 payload 줄, m은 가린 값, z는 gzip 풀기를 켜고 끕니다."
         - "trace http는 path로도 묶습니다. u를 누르거나 --group-by path를 씁니다."

@@ -1391,6 +1391,27 @@ The summary after Ctrl-C shows one row for each side and command name. A row sho
 - After PSYNC or SYNC, edc does not read the replication stream as replies. A replica sends `REPLCONF ACK` to its master each second. On the master, `--side server` shows one `REPLCONF ACK` with `no_reply: true` for each replica each second.
 - If the trace starts in the middle of a connection, edc finds the framing at a later command.
 
+## Several protocols in one trace
+
+Join protocol names with commas to see them in one trace. edc loads one set of eBPF programs and prints one summary for each protocol at the end.
+
+```bash
+edc trace http,postgres,dns --duration 30s
+edc trace http,redis --container api --json -
+```
+
+Use this trace to find which part of a request is slow. The HTTP summary shows the time of each path on the server side. The client side and the database summary show the time of each external call.
+
+The combined trace has these rules:
+
+- It runs on Linux only.
+- It combines `http`, `dns`, and one of `mysql`, `postgres`, and `redis`. The database protocols share one port filter, so edc accepts only one of them.
+- It takes `--duration`, `--json`, `--process`, `--destination`, `--container`, and `--detail`.
+- It prints no event rows and opens no full-screen view. The protocols have different columns.
+- It reads HTTPS plaintext as `trace http` does by default. It does not keep message bodies.
+- It uses the default port of each protocol. For another port, run the protocol alone with `--port`.
+- With `--json`, the output is one object. Each key is a protocol name, and each value is the summary of that protocol.
+
 ## trace socket
 
 Use `trace socket` on Linux to follow one unix domain socket file. Give the path of the socket file. edc prints each connect, accept, send, recv, end of data (`eof`), and close on that socket. The options can come before or after the path.

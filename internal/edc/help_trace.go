@@ -8,7 +8,7 @@ import (
 
 // traceNoteGroups는 edc help trace가 notes를 잇는 순서다. 묶음은 locale의 command.trace.note_group 아래에 있다.
 var traceNoteGroups = []string{
-	"screen", "grouped", "stop", "raw", "slow", "container", "flow", "side", "dns", "arp", "ndp", "http",
+	"screen", "grouped", "stop", "raw", "slow", "container", "flow", "side", "dns", "arp", "ndp", "http", "multi",
 	"mysql", "clickhouse", "postgres", "redis", "socket", "drop", "io", "sched", "exec", "syscall", "priv",
 	"reclaim", "cpu", "lock", "why", "show",
 }

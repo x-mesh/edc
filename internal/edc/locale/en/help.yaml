@@ -566,6 +566,9 @@ command:
         - "trace arp shows neighbor table changes on Linux and macOS. It needs no root."
       ndp:
         - "trace ndp does the same for IPv6 neighbors."
+      multi:
+        - "edc trace http,postgres,dns sees the protocols in one trace and prints one summary for each protocol at the end."
+        - "Combine http and dns with one of mysql, postgres, and redis. The combined trace runs on Linux and takes --duration, --json, --process, --destination, --container, and --detail."
       http:
         - "trace http: v shows payload lines, m shows secrets, z decodes gzip."
         - "trace http also groups by path. Press u, or use --group-by path."

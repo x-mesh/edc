@@ -890,6 +890,10 @@ func TestAuditRootExecWritableBashInitFile(t *testing.T) {
 		{"/bin/bash /opt/run.sh --rcfile /opt/rc", nil},
 		{"/bin/bash --rcfile rc -i /opt/run.sh", nil},
 		{"/bin/sh --rcfile /opt/rc /opt/run.sh", nil},
+		{"/bin/bash --rcfile /opt/rc /opt/run.sh", nil},
+		{"/bin/bash --init-file /opt/rc -O extglob /opt/run.sh", nil},
+		{"/bin/bash --rcfile /opt/rc -il /opt/run.sh", []string{"/opt/rc"}},
+		{"/bin/bash --rcfile /opt/rc /opt/run.sh -i", nil},
 	} {
 		if got := auditRootExecInitFiles(test.command); !slices.Equal(got, test.want) {
 			t.Errorf("auditRootExecInitFiles(%q) = %q, want %q", test.command, got, test.want)
@@ -906,6 +910,12 @@ func TestAuditRootExecWritableBashInitFile(t *testing.T) {
 	}
 	if result.Status != StatusFail || !strings.Contains(result.Evidence[0].Value, "/opt/rc") {
 		t.Fatalf("result = %+v", result)
+	}
+	// -i가 없으면 bash는 /opt/rc를 읽지 않는다. 쓸 수 있어도 root가 실행하는 파일이 아니다.
+	writeAuditFile(t, root, "/etc/crontab", "0 3 * * * root /bin/bash --rcfile /opt/rc /opt/run.sh\n", 0o644)
+	facts, result = auditRootExecFor(t, root)
+	if paths := auditRootExecPaths(facts); !slices.Equal(paths, []string{"/bin/bash", "/opt/run.sh"}) || result.Status != StatusPass {
+		t.Fatalf("paths = %q, result = %+v", paths, result)
 	}
 }
 

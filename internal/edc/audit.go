@@ -93,6 +93,9 @@ var auditSensitiveFiles = []auditSensitiveFile{
 	{"/var/run/docker.sock", 0o002},
 }
 
+// auditSysctlSourcePaths는 sysctl 설정을 두는 경로다. 호스트마다 일부만 있다.
+var auditSysctlSourcePaths = []string{"/etc/sysctl.conf", "/etc/sysctl.d", "/usr/lib/sysctl.d", "/run/sysctl.d"}
+
 // auditContainerMarkers가 있으면 IP forwarding이 켜진 것이 정상이다. container network가 forwarding을 쓴다.
 var auditContainerMarkers = []struct{ path, name string }{
 	{"/var/run/docker.sock", "docker"},
@@ -290,6 +293,8 @@ type auditFacts struct {
 	PathDetails []string
 
 	Sysctl map[string]string
+	// SysctlSources는 auditSysctlSourcePaths 가운데 이 호스트에 있는 경로다.
+	SysctlSources []string
 
 	// AllowPorts는 설정에서 열어 두기로 한 포트다. net.exposed 판정에서 빼고 따로 알린다.
 	AllowPorts []int
@@ -570,6 +575,11 @@ func collectAuditFacts(ctx context.Context, sources auditSources) auditFacts {
 	for _, rule := range auditSysctlRules {
 		if value, err := readTrimmed(sources.file("/proc/sys/" + strings.ReplaceAll(rule.name, ".", "/"))); err == nil {
 			facts.Sysctl[rule.name] = value
+		}
+	}
+	for _, path := range auditSysctlSourcePaths {
+		if _, err := os.Stat(sources.file(path)); err == nil {
+			facts.SysctlSources = append(facts.SysctlSources, path)
 		}
 	}
 
@@ -1406,8 +1416,12 @@ func auditFirewallResult(facts auditFacts) Result {
 }
 
 // auditSysctlSourceNext는 sysctl 값을 정한 설정 파일을 찾는 명령이다. 줄이 나오지 않으면 그 값은 커널 기본값이거나 실행 중에 바뀐 값이다.
-func auditSysctlSourceNext(name string) string {
-	return "grep -rnsF " + quoteLocalShellWord(name) + " /etc/sysctl.conf /etc/sysctl.d /usr/lib/sysctl.d /run/sysctl.d"
+// grep은 없는 경로를 받으면 -s를 주어도 줄을 찾고서 종료 상태 2로 끝난다. 그래서 이 호스트에 있는 경로만 넘기고, 하나도 없으면 명령을 적지 않는다.
+func auditSysctlSourceNext(name string, paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	return "grep -rnsF " + quoteLocalShellWord(name) + " " + strings.Join(paths, " ")
 }
 
 func auditIPForward(facts auditFacts) Result {
@@ -1419,7 +1433,7 @@ func auditIPForward(facts auditFacts) Result {
 	// macOS는 sysctl.d가 없어 값을 정한 파일을 찾는 명령을 적지 않는다.
 	next := ""
 	if strings.HasPrefix(name, "net.ipv4.") {
-		next = auditSysctlSourceNext(name)
+		next = auditSysctlSourceNext(name, facts.SysctlSources)
 	}
 	switch {
 	case facts.IPForward == "0":
@@ -1728,7 +1742,7 @@ func auditKernelSysctl(facts auditFacts) Result {
 		number, err := strconv.Atoi(value)
 		if err != nil || !rule.ok(number) {
 			if len(bad) == 0 {
-				next = auditSysctlSourceNext(rule.name)
+				next = auditSysctlSourceNext(rule.name, facts.SysctlSources)
 			}
 			bad = append(bad, fmt.Sprintf("%s=%s (want %s)", rule.name, value, rule.want))
 			line += "  (want " + rule.want + ")"

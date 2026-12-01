@@ -429,7 +429,7 @@ func TestAuditOmitsContainerChecksOnHost(t *testing.T) {
 }
 
 func TestAuditResultIDsFitTheLabel(t *testing.T) {
-	results := evaluateAudit(auditFacts{Container: "docker", CapErr: errors.New("x"), PIDNSErr: errors.New("x")})
+	results := evaluateAudit(auditFacts{Container: "docker", CapErr: errors.New("x"), PIDNSErr: errors.New("x"), Mac: &auditMac{}})
 	for _, result := range results {
 		if len(result.Probe) > 24 {
 			t.Errorf("%s는 %d자로 24자를 넘는다", result.Probe, len(result.Probe))
@@ -439,7 +439,7 @@ func TestAuditResultIDsFitTheLabel(t *testing.T) {
 
 func TestAuditCheckIDsMatchEvaluate(t *testing.T) {
 	var ids []string
-	for _, result := range evaluateAudit(auditFacts{Container: "docker", CapErr: errors.New("x"), PIDNSErr: errors.New("x")}) {
+	for _, result := range evaluateAudit(auditFacts{Container: "docker", CapErr: errors.New("x"), PIDNSErr: errors.New("x"), Mac: &auditMac{}}) {
 		ids = append(ids, strings.TrimPrefix(result.Probe, "audit."))
 	}
 	if !slices.Equal(ids, auditCheckIDs) {

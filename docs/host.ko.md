@@ -168,7 +168,7 @@ webhook이 2xx로 답하지 않으면 edc는 이유를 stderr에 적고, 점검�
 
 ## 호스트 점검 (Linux와 macOS)
 
-`edc audit`는 Linux와 macOS 호스트의 노출 상태와 설정을 읽습니다. Linux에서는 파일, sysctl 값, listen 소켓, 로그인 기록, `/proc`, docker socket만 읽습니다. macOS에서 읽는 원천은 아래 macOS 단락에 있습니다. 아무것도 바꾸지 않으며 외부로 보내지 않습니다. 읽는 파일이 page cache에 있으면 1초 안에 끝납니다. journal이 큰 호스트의 첫 실행은 몇 초 걸릴 수 있습니다.
+`edc audit`는 Linux와 macOS 호스트의 노출 상태와 설정을 읽습니다. Linux에서는 파일, sysctl 값, listen 소켓, 로그인 기록, `/proc`, docker socket, containerd task 디렉터리만 읽습니다. macOS에서 읽는 원천은 아래 macOS 단락에 있습니다. 아무것도 바꾸지 않으며 외부로 보내지 않습니다. 읽는 파일이 page cache에 있으면 1초 안에 끝납니다. journal이 큰 호스트의 첫 실행은 몇 초 걸릴 수 있습니다.
 
 ```bash
 sudo edc audit
@@ -205,7 +205,7 @@ sudo edc audit --json -         # 점검마다 결과 하나
 | `proc.socket_shell` | | process의 표준 입력이나 출력이 TCP 연결임(reverse shell) |
 | `proc.raw_socket` | | 실행 파일이 임시 디렉터리, 지워진 파일, 메모리에 있거나 어느 dpkg 패키지에도 없는 process가 packet·raw 소켓을 쥠 |
 | `proc.remote_share` | | 밖의 중계 서버로 터미널을 공유하는 도구(`tmate`, `sshx`, `upterm`, `tty-share`)가 실행 중이거나, systemd system 서비스 밖에서 터널 도구(`ngrok`, `cloudflared`, `frpc`, `chisel`, `bore`)가 실행 중임 |
-| `persist.changed` | | cron, systemd, 시작 스크립트, `sudoers.d`, `pam.d`, `ld.so.conf.d`, udev, motd 파일이나 계정의 shell 시작 파일, `~/.ssh/rc`가 최근 7일 안에 바뀜 |
+| `persist.changed` | | cron, systemd, launchd, 시작 스크립트, `sudoers.d`, `pam.d`, `ld.so.conf.d`, udev, motd 파일이나 계정의 shell 시작 파일, `~/.ssh/rc`가 최근 7일 안에 바뀜 |
 | `file.sensitive` | 다른 사용자가 `/etc/shadow`를 읽거나 `/etc/passwd`, `/etc/sudoers`, `docker.sock`에 쓸 수 있음 | |
 | `file.path_writable` | 다른 사용자가 root `PATH`의 디렉터리에 쓸 수 있거나 `PATH`에 상대 경로가 있음 | |
 | `file.root_exec` | root cron 작업이나 root systemd service가 실행하는 파일, 또는 그 파일까지 가는 경로의 디렉터리에 다른 사용자가 쓸 수 있거나, 그 소유자가 root가 아님 | 그 파일이나 경로의 디렉터리에 group이 쓸 수 있음 |
@@ -214,15 +214,20 @@ sudo edc audit --json -         # 점검마다 결과 하나
 | `kernel.sysctl` | | 하드닝 값이 권장 값과 다름 |
 | `kernel.taint` | | `/proc/sys/kernel/tainted`에 강제 적재(F), 커널 트리 밖(O), 서명 없음(E) 모듈이 표시됨 |
 | `kernel.lsm` | | AppArmor와 SELinux 가운데 강제 적용 중인 것이 없음: LSM 목록에 없거나, 꺼져 있거나, AppArmor에 enforce 모드인 프로필이 없거나, SELinux가 permissive 모드이거나, 상태를 읽지 못함 |
-| `docker.escape` | | 실행 중인 docker 컨테이너가 privileged이거나, 호스트 PID namespace를 쓰거나, `SYS_ADMIN` 같은 capability를 더하거나, `docker.sock`이나 호스트 `/`를 쓰기 가능하게 mount함 |
+| `docker.escape` | | 실행 중인 docker 컨테이너가 privileged이거나, 호스트 PID namespace를 쓰거나, `SYS_ADMIN` 같은 capability를 더하거나, `docker.sock`, `containerd.sock`, 호스트 `/`를 쓰기 가능하게 mount함 |
+| `containerd.escape` | | containerd나 Kubernetes로 실행 중인 컨테이너에 `docker.escape`가 찾는 설정이 있음 |
 | `ctr.privileged` | edc가 모든 capability를 가져 컨테이너가 privileged임 | |
 | `ctr.docker_sock` | 컨테이너 안의 `/var/run/docker.sock`이나 `/run/docker.sock`이 socket임 | |
 | `ctr.root_user` | | edc가 컨테이너 안에서 UID 0으로 실행됨 |
 | `ctr.host_ns` | 컨테이너가 호스트의 PID namespace를 씀 | |
+| `mac.sip` | | System Integrity Protection이 꺼져 있거나 사용자 지정 설정임 |
+| `mac.gatekeeper` | | Gatekeeper가 꺼져 있음 |
 
 DB·파일 공유·원격 데스크톱·제어 포트는 111, 139, 445, 2049, 2181, 2375, 2376, 2379, 3306, 3389, 4369, 5432, 5672, 5900, 5984, 6379, 8086, 8500, 9042, 9092, 9200, 10250, 11211, 15672, 27017입니다. 호스트 방화벽이 들어오는 트래픽을 막을 때는, docker가 모든 주소에 publish한 그 밖의 포트도 `net.exposed`의 warn이 됩니다. 이 포트는 FORWARD chain을 지나므로 INPUT 차단이 적용되지 않습니다. 이 포트는 `docker-proxy`와 docker socket에서 읽으므로, docker daemon을 `userland-proxy=false`로 실행해도 찾습니다.
 
 `ctr.*` 점검은 컨테이너 안에서만 실행됩니다. 컨테이너인지는 `edc info`와 같은 표식(`KUBERNETES_SERVICE_HOST`, `/.dockerenv`, `/run/.containerenv`)으로 판단하고, 호스트에서는 보고서에 나오지 않습니다. 컨테이너가 호스트의 PID namespace를 쓰면 `ctr.host_ns`는 network namespace도 PID 1의 것과 비교합니다.
+
+`mac.*` 점검은 macOS에서만 실행되고, Linux에서는 보고서에 나오지 않습니다.
 
 `kernel.sysctl`은 다음 값을 권장 값과 비교합니다: `kernel.randomize_va_space`(2), `kernel.kptr_restrict`(1 이상), `kernel.dmesg_restrict`(1), `kernel.yama.ptrace_scope`(1 이상), `kernel.unprivileged_bpf_disabled`(1 이상), `fs.suid_dumpable`(0이나 2), `fs.protected_symlinks`(1), `fs.protected_hardlinks`(1), `fs.protected_fifos`(1 이상), `fs.protected_regular`(1 이상), `net.ipv4.conf.all.accept_redirects`(0), `net.ipv4.conf.all.accept_source_route`(0), `net.ipv4.tcp_syncookies`(1 이상), `kernel.perf_event_paranoid`(2 이상). `/proc/sys`에 없는 값은 결과에 나오지 않습니다. `kernel.kexec_load_disabled`, `kernel.unprivileged_userns_clone`, `net.ipv4.conf.all.rp_filter`, `kernel.sysrq`는 보지 않습니다. 이 값은 배포판 기본값이 권장 값과 다릅니다. 규칙에 넣으면 기본 설정의 호스트도 warn이 되므로 넣지 않았습니다.
 
@@ -254,7 +259,9 @@ SSH 키 점검은 `AuthorizedKeysFile`의 파일을 읽습니다. 기본값은 `
 
 `file.root_exec`는 `/etc/crontab`, `/etc/cron.d/*`, root crontab(`/var/spool/cron/crontabs/root` 또는 `/var/spool/cron/root`)을 읽습니다. `/etc/systemd/system` 바로 아래의 `*.service` 파일과 `/etc/cron.hourly`, `/etc/cron.daily`, `/etc/cron.weekly`, `/etc/cron.monthly` 바로 아래의 스크립트도 읽습니다. cron 디렉터리에서는 `run-parts`가 실행하는 파일만 봅니다. 실행 권한이 있어야 하고, Debian 계열에서는 이름이 영문자, 숫자, `_`, `-`로만 이루어져야 합니다. 그 밖의 배포판에서는 `~`, `.rpmsave`, `.rpmnew` 같은 접미사가 붙은 파일을 뺍니다. root 작업만 봅니다. 사용자 칸이 `root`인 cron 줄, root crontab, `User=`가 없거나 `User=root`인 unit입니다. unit에서는 `ExecStart`, `ExecStartPre`, `ExecStartPost`, `ExecStop`, `ExecStopPost`, `ExecReload`를 읽습니다. 대상은 systemd 접두 문자(`-`, `@`, `+`, `!`, `:`)를 뗀 명령의 첫 낱말입니다. `/usr/bin/python3 /opt/job.py`처럼 shell이나 인터프리터로 실행하는 작업은 그 뒤에 절대 경로로 적힌 스크립트도 봅니다. `-c`, `-e`, `-m` 뒤의 값과 상대 경로 스크립트는 보지 않습니다. `python3 -W ignore`, `perl -I /opt/lib`처럼 값을 받는 option의 값은 스크립트로 읽지 않습니다. `bash -i`에 `--rcfile`이나 `--init-file`로 준 초기화 파일도 봅니다. bash는 대화형일 때만 이 파일을 읽으므로 `-i`가 없으면 보지 않습니다. `bash -i`는 스크립트보다 이 파일을 먼저 실행하기 때문입니다. symlink는 풀어서 실제 파일을 봅니다. 디렉터리는 작업에 적힌 경로에서 실제 파일까지 가며 지나는 것을 `/`부터 모두 보고, symlink가 놓인 디렉터리도 봅니다. 그 가운데 하나에 쓸 수 있으면 그 아래 항목을 바꿔 root가 실행할 파일을 바꿀 수 있습니다. 둘 중 하나에 다른 사용자가 쓸 수 있거나 소유자가 root가 아니면 `fail`입니다. `sh -c`나 `cd /srv && ./run`처럼 첫 낱말이 절대 경로가 아닌 명령은 판정하지 않으며, shell wrapper 안쪽의 명령도 해석하지 않습니다. 경로에 변수(`$`, `%`)가 있거나 실행할 파일이 없는 명령도 판정하지 않고, 그 수를 경고로 알립니다. `/etc/systemd/system`의 drop-in(`*.service.d/*.conf`)은 이름 순서로 본문 뒤에 읽으며, drop-in이 바꾼 `User=`와 명령을 따릅니다. `/etc`에 drop-in만 있는 unit은 본문을 `/usr/lib/systemd/system`에서 읽습니다. `User=`가 root가 아닌 unit에서는 접두 문자 `+`나 `!`가 붙은 명령만 봅니다. systemd가 이 명령을 root로 실행하기 때문입니다. drop-in이 없는 `/usr/lib/systemd/system`의 unit, `/run`의 drop-in, 사용자 crontab은 읽지 않습니다. systemd timer가 깨우는 unit도 그 파일이 `/etc/systemd/system` 바로 아래에 있을 때만 읽습니다. 파일의 group은 읽지 않으므로, group이 root여도 group이 쓸 수 있으면 `warn`입니다. 읽지 못한 작업 파일과 대상은 경고에 이름을 적습니다.
 
-`persist.changed`는 로그인, 부팅, 정해진 시각에 명령을 실행하는 파일을 읽습니다. 파일마다 mtime과 ctime 가운데 늦은 쪽을 봅니다. `systemctl enable`이 만든 symlink도 파일로 셉니다. 바뀐 때로부터 1시간 안에 dpkg가 그 파일의 패키지 목록을 고쳤다면 패키지 업그레이드가 바꾼 것이라 판정하지 않고, 그 수를 경고로 알립니다. 근거에는 바뀌기 바로 전의 `wtmp` 로그인이 나옵니다. `docker.escape`는 docker socket으로 실행 중인 컨테이너를 읽습니다. socket은 `edc ctr`과 같은 순서로 고르므로 `DOCKER_HOST`와 rootless Docker 같은 docker context가 적용됩니다. socket을 고르지 못하면 `docker.escape`는 그 이유와 함께 `skip`입니다. 호스트 `/`를 읽기 전용으로 mount하거나 host network를 쓰는 것은 모니터링 컨테이너에서 흔해 판정하지 않습니다. docker 없이 containerd나 Kubernetes로 띄운 컨테이너는 읽지 않습니다.
+`persist.changed`는 로그인, 부팅, 정해진 시각에 명령을 실행하는 파일을 읽습니다. 파일마다 mtime과 ctime 가운데 늦은 쪽을 봅니다. `systemctl enable`이 만든 symlink도 파일로 셉니다. 바뀐 때로부터 1시간 안에 dpkg가 그 파일의 패키지 목록을 고쳤다면 패키지 업그레이드가 바꾼 것이라 판정하지 않고, 그 수를 경고로 알립니다. 근거에는 바뀌기 바로 전의 `wtmp` 로그인이 나옵니다. `docker.escape`는 docker socket으로 실행 중인 컨테이너를 읽습니다. socket은 `edc ctr`과 같은 순서로 고르므로 `DOCKER_HOST`와 rootless Docker 같은 docker context가 적용됩니다. socket을 고르지 못하면 `docker.escape`는 그 이유와 함께 `skip`입니다. 호스트 `/`를 읽기 전용으로 mount하거나 host network를 쓰는 것은 모니터링 컨테이너에서 흔해 판정하지 않습니다. docker 없이 containerd나 Kubernetes로 띄운 컨테이너는 `containerd.escape`가 읽습니다.
+
+`containerd.escape`는 `/run/containerd/io.containerd.runtime.v2.task`와 `/run/k3s/containerd/io.containerd.runtime.v2.task` 아래의 `<namespace>/<id>/config.json`을 읽습니다. `moby` namespace는 docker가 만든 컨테이너라 `docker.escape`가 보므로 읽지 않습니다. 설정에 PID namespace가 없거나 그 path가 `/proc/1/ns/pid`이면 호스트 PID namespace를 쓰는 것으로 봅니다. pod의 pause 컨테이너와 PID namespace를 같이 쓰는 컨테이너는 호스트 PID namespace를 쓰지 않습니다. `SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`, `SYS_RAWIO`, `DAC_READ_SEARCH`를 모두 가지면 privileged로 봅니다. Kubernetes pod의 pause 컨테이너는 판정하지 않습니다. Kubernetes 노드에서는 CNI(예: `calico-node`)와 `kube-proxy` 같은 시스템 DaemonSet이 privileged로 실행되므로, 기본 구성에서도 이 점검은 warn입니다. 근거에서 그 컨테이너만 나온 것을 확인한 뒤 `accept`로 받아들일 수 있습니다. `docker.escape`와 같이 호스트 `/`를 읽기 전용으로 mount하거나 host network를 쓰는 것은 판정하지 않습니다. task 디렉터리가 하나도 없으면 `pass`이고, root가 아니어서 task 디렉터리를 나열하지 못하는 경우처럼 읽지 못하면 `skip`입니다. JSON이 아니거나 16MiB보다 큰 설정은 읽지 못한 수로 경고에 적고, 읽은 설정이 하나도 없으면 `skip`입니다. CRI-O와 podman 컨테이너는 읽지 않습니다.
 
 `proc.unusual_exe`는 `/proc/<pid>/exe`를 읽습니다. 패키지를 업그레이드하면 실행 중인 daemon의 binary가 지워진 채 남으므로 `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64` 아래에서 지워진 binary는 판정하지 않습니다. `runc`가 자기를 메모리에 복제해 실행하는 것도 판정하지 않습니다. 근거에는 시작 시각, 부모 process, 지워진 파일의 지금 상태가 나옵니다. 같은 경로에 새 파일이 있으면 그 process는 재시작하기 전까지 옛 binary로 돌고 있는 것이고, 경로에 파일이 없으면 파일을 지운 것입니다. 같은 규칙으로 `/proc/<pid>/maps`에서 지워진 공유 라이브러리를 찾습니다. `proc.preload`는 `/etc/ld.so.preload`와 `/proc/<pid>/environ`의 `LD_PRELOAD`를 읽습니다. 다른 사용자 process의 환경은 root만 읽을 수 있습니다. 호스트에 dpkg 기록이 있으면 근거에 미리 넣은 라이브러리마다 소속 패키지가 나옵니다. 어느 패키지에도 속하지 않은 라이브러리는 누가 직접 넣은 것입니다. 경로의 `/lib`와 `/usr/lib` 형태와 symlink의 대상까지 확인합니다.
 
@@ -264,7 +271,11 @@ SSH 키 점검은 `AuthorizedKeysFile`의 파일을 읽습니다. 기본값은 `
 
 root로 실행하세요. root가 아니면 방화벽, `/etc/shadow`, `/etc/sudoers`, 다른 사용자의 홈 디렉터리를 읽지 못합니다. 이 점검은 `pass`가 아니라 `skip`으로 나옵니다.
 
-macOS에서는 계정을 `dscl`로 로컬 Directory Services 노드(`/Local/Default`)에서 읽고, UID 501 이상을 사용자 계정으로 봅니다. 검색 경로에 LDAP나 Active Directory 노드가 있으면 그 계정은 확인하지 않았다고 경고로 알립니다. 방화벽은 Application Firewall(`socketfilterfw --getglobalstate`)과 pf(`pfctl -s info`, `pfctl -s rules`)를 읽습니다. Application Firewall은 앱마다 들어오는 연결을 거르므로, 켜져 있으면 loopback 밖에 열린 DB·제어 포트를 `fail`이 아니라 `warn`으로 알립니다. pf는 root로 실행할 때만 읽습니다. pf anchor 안의 규칙도 읽습니다. anchor에 조건 없는 규칙이 있으면 그 규칙이 들어오는 트래픽 전체의 처리를 바꿀 수 있어 pf를 판정하지 않습니다. 인터넷 공유가 넣는 규칙처럼 인터페이스나 주소를 지정한 anchor 규칙은 판정을 바꾸지 않습니다. root가 아니면 다른 사용자 process의 소켓이 보이지 않으므로, 열린 포트를 찾지 못한 `net.exposed`와 `net.ipv6_open`은 `pass`가 아니라 `skip`입니다. IP forwarding은 `net.inet.ip.forwarding`을 읽습니다. `/proc`, `/sys`, `wtmp`, journal, dpkg, cron, systemd unit, `/etc/shadow`를 읽는 점검(`login.*`, `history.tampered`, `proc.*`, `net.reverse_tunnel`, `ssh.extra_sshd`, `persist.changed`, `file.pkg_modified`, `file.suid`, `file.root_exec`, `kernel.*`, `user.empty_pass`, `user.root_groups`, `docker.escape`)은 macOS에서 `skip`입니다.
+macOS에서는 계정을 `dscl`로 로컬 Directory Services 노드(`/Local/Default`)에서 읽고, UID 501 이상을 사용자 계정으로 봅니다. 검색 경로에 LDAP나 Active Directory 노드가 있으면 그 계정은 확인하지 않았다고 경고로 알립니다. 방화벽은 Application Firewall(`socketfilterfw --getglobalstate`)과 pf(`pfctl -s info`, `pfctl -s rules`)를 읽습니다. Application Firewall은 앱마다 들어오는 연결을 거르므로, 켜져 있으면 loopback 밖에 열린 DB·제어 포트를 `fail`이 아니라 `warn`으로 알립니다. pf는 root로 실행할 때만 읽습니다. pf anchor 안의 규칙도 읽습니다. anchor에 조건 없는 규칙이 있으면 그 규칙이 들어오는 트래픽 전체의 처리를 바꿀 수 있어 pf를 판정하지 않습니다. 인터넷 공유가 넣는 규칙처럼 인터페이스나 주소를 지정한 anchor 규칙은 판정을 바꾸지 않습니다. root가 아니면 다른 사용자 process의 소켓이 보이지 않으므로, 열린 포트를 찾지 못한 `net.exposed`와 `net.ipv6_open`은 `pass`가 아니라 `skip`입니다. IP forwarding은 `net.inet.ip.forwarding`을 읽습니다. `/proc`, `/sys`, `wtmp`, journal, dpkg, cron, systemd unit, `/etc/shadow`를 읽는 점검(`login.*`, `history.tampered`, `proc.*`, `net.reverse_tunnel`, `ssh.extra_sshd`, `file.pkg_modified`, `file.suid`, `file.root_exec`, `kernel.*`, `user.empty_pass`, `user.root_groups`, `docker.escape`, `containerd.escape`)은 macOS에서 `skip`입니다.
+
+macOS에서 `persist.changed`는 `/Library/LaunchDaemons`, `/Library/LaunchAgents`, 로그인 계정마다 `~/Library/LaunchAgents`를 읽습니다. `/etc/periodic/daily`, `/etc/periodic/weekly`, `/etc/periodic/monthly`, `/usr/lib/cron/tabs`, `/etc/sudoers`, `/etc/sudoers.d`, `/etc/pam.d`, `/etc/ssh/sshd_config`, `/etc/ssh/sshd_config.d`, `/etc/profile`, `/etc/zshrc`, `/etc/zprofile`과 계정의 shell 시작 파일도 읽습니다. `/System/Library`는 System Integrity Protection이 보호하므로 읽지 않습니다. 바뀐 launchd plist마다 그 plist가 실행하는 프로그램을 근거에 적습니다. 프로그램은 `plutil`로 읽은 `Program`이고, 없으면 `ProgramArguments`의 첫 값입니다. plist를 읽지 못하면 프로그램 줄만 빠집니다. macOS에는 dpkg와 `wtmp`가 없어 패키지 업그레이드를 거르지 않고, 근거에 로그인도 나오지 않습니다. 앱 업데이트가 launchd plist를 자주 다시 쓰므로 많은 Mac에서 이 점검은 warn입니다. 예상한 변경이면 `[audit]` 표의 `accept`에 `persist.changed`를 넣어 받아들일 수 있습니다. root가 아니면 `/usr/lib/cron/tabs`와 다른 계정의 홈을 읽지 못합니다.
+
+`mac.sip`는 `/usr/bin/csrutil status`를, `mac.gatekeeper`는 `/usr/sbin/spctl --status`를 읽습니다. 두 명령 모두 root 없이 실행됩니다. 명령이 없거나 제한 시간 안에 끝나지 않거나 edc가 모르는 줄을 내면 그 이유와 함께 `skip`입니다. `spctl`은 Gatekeeper가 꺼져 있으면 0이 아닌 코드로 끝날 수 있어, 종료 코드보다 출력을 먼저 봅니다.
 
 방화벽 점검은 `nft list ruleset`을 읽고, nft에 input chain이 없으면 `iptables-save`를 읽습니다. input 규칙의 수는 세지만 규칙 순서는 해석하지 않습니다. 이 호스트만 보므로 클라우드 보안 그룹이 포트를 막고 있을 수 있습니다. `fail`은 호스트 자체가 그 포트를 막지 않는다는 뜻입니다. `net.ipv6_open`은 IPv6 input을 따로 읽습니다. nft의 `ip6`·`inet` 표나 `ip6tables-save`입니다. IPv4만 막고 IPv6는 허용하는 호스트가 많습니다. 공인 IPv6 주소가 있을 때만 warn입니다. Tailscale의 `fd7a::/48` 같은 ULA 주소와 link-local 주소는 공인 주소로 보지 않습니다.
 

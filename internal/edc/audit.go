@@ -154,6 +154,12 @@ type auditSources struct {
 	vmContainers bool
 	// unsupported는 이 OS에서 읽을 원천이 없는 점검이다. 결과를 판정하지 않고 skip으로 둔다.
 	unsupported []string
+	// persistPaths는 persist.changed가 읽는 위치다. nil이면 Linux 위치를 읽고 dpkg로 패키지 업그레이드가 바꾼 파일을 거른다.
+	persistPaths *auditPersistPaths
+	// launchdProgram은 launchd plist가 실행하는 프로그램이다. nil이거나 읽지 못하면 근거에 프로그램을 적지 않는다.
+	launchdProgram func(path string) (string, error)
+	// macTool은 csrutil과 spctl을 실행한다. nil이면 mac.* 점검을 하지 않는다.
+	macTool func(ctx context.Context, name string, args ...string) (string, string, error)
 }
 
 type auditAccountSource struct {
@@ -293,6 +299,7 @@ type auditFacts struct {
 	Containers         []auditContainer
 	// ContainersErr가 fs.ErrNotExist면 docker socket이 없는 호스트다.
 	ContainersErr error
+	Containerd    auditContainerd
 	// Addrs는 이 호스트의 인터페이스 주소다. IPv6 방화벽 공백을 판정할 때 공인 IPv6가 있는지 본다.
 	Addrs     []netip.Addr
 	AddrsErr  error
@@ -314,6 +321,9 @@ type auditFacts struct {
 
 	// AllowPorts는 설정에서 열어 두기로 한 포트다. net.exposed 판정에서 빼고 따로 알린다.
 	AllowPorts []int
+
+	// Mac은 macOS에서만 채운다. 있을 때만 mac.* 점검을 한다.
+	Mac *auditMac
 
 	Container     string
 	EUID          int
@@ -392,7 +402,8 @@ var auditCheckIDs = []string{
 	"login.mismatch", "login.local_source", "history.tampered", "history.disabled",
 	"proc.unusual_exe", "proc.preload", "proc.socket_shell", "proc.raw_socket", "proc.remote_share",
 	"persist.changed", "file.sensitive", "file.path_writable", "file.root_exec", "file.pkg_modified", "file.suid", "kernel.sysctl", "kernel.taint", "kernel.lsm",
-	"docker.escape", "ctr.privileged", "ctr.docker_sock", "ctr.root_user", "ctr.host_ns",
+	"docker.escape", "containerd.escape", "ctr.privileged", "ctr.docker_sock", "ctr.root_user", "ctr.host_ns",
+	"mac.sip", "mac.gatekeeper",
 }
 
 func init() {
@@ -590,6 +601,7 @@ func collectAuditFacts(ctx context.Context, sources auditSources) auditFacts {
 	collectAuditPkgVerify(sources, &facts)
 	collectAuditSUID(sources, &facts, auditSUIDDirLimit)
 	collectAuditRootExec(sources, &facts)
+	collectAuditContainerd(sources, &facts)
 
 	facts.Sysctl = map[string]string{}
 	for _, rule := range auditSysctlRules {
@@ -605,6 +617,9 @@ func collectAuditFacts(ctx context.Context, sources auditSources) auditFacts {
 
 	if sources.container != "" {
 		collectAuditContainer(sources, &facts)
+	}
+	if sources.macTool != nil {
+		facts.Mac = collectAuditMac(ctx, sources.macTool)
 	}
 	result := <-containers
 	facts.Containers, facts.ContainersErr = result.containers, result.err
@@ -1501,9 +1516,13 @@ func evaluateAudit(facts auditFacts) []Result {
 		auditKernelTaint(facts),
 		auditKernelLSM(facts),
 		auditContainerEscape(facts),
+		auditContainerdEscape(facts),
 	}
 	if facts.Container != "" {
 		results = append(results, auditPrivileged(facts), auditDockerSocket(facts), auditRootUser(facts), auditHostNamespace(facts))
+	}
+	if facts.Mac != nil {
+		results = append(results, auditMacSIP(*facts.Mac), auditMacGatekeeper(*facts.Mac))
 	}
 	return results
 }

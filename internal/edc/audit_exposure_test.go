@@ -512,4 +512,23 @@ func TestAuditContainerdEscapeComparesPIDNamespaces(t *testing.T) {
 	if auditOCIHostPID(unreadable, "/proc/812/ns/pid") {
 		t.Fatal("judged an unreadable namespace as the host namespace")
 	}
+
+	// config.json을 읽어 판정하는 경로도 같은 비교를 쓴다.
+	setPID := func(path string) func(map[string]any) {
+		return func(config map[string]any) {
+			for _, namespace := range config["linux"].(map[string]any)["namespaces"].([]any) {
+				if namespace := namespace.(map[string]any); namespace["type"] == "pid" {
+					namespace["path"] = path
+				}
+			}
+		}
+	}
+	writeAuditFile(t, root, auditContainerdTestTasks+"/default/host/config.json", string(auditContainerdFixture(t, "plain", setPID("/proc/812/ns/pid"))), 0o644)
+	writeAuditFile(t, root, auditContainerdTestTasks+"/default/pod/config.json", string(auditContainerdFixture(t, "plain", setPID("/proc/4242/ns/pid"))), 0o644)
+	var facts auditFacts
+	collectAuditContainerd(sources, &facts)
+	result := auditContainerdEscape(facts)
+	if want := "default/host\n" + auditNotePrefix + T("audit.ctr.risk_host_pid"); result.Status != StatusWarn || result.Summary != T("audit.ctr.escape_bad", 1) || len(result.Evidence) != 1 || result.Evidence[0].Value != want {
+		t.Fatalf("result = %+v", result)
+	}
 }

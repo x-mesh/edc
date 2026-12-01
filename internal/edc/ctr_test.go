@@ -303,7 +303,7 @@ func TestFilterCtrLogKeepsTheLastErrorLines(t *testing.T) {
 func TestEvaluateCtrRunningContainer(t *testing.T) {
 	facts := collectCtrFacts(context.Background(), "web", ctrTestSources(ctrInspectLine("running", 0, false, 0, "healthy"), nil))
 	results := evaluateCtr(facts)
-	if len(results) != 8 || results[7].Probe != "ctr.disk" {
+	if len(results) != 9 || results[7].Probe != "ctr.disk" || results[8].Probe != "ctr.mounts" {
 		t.Fatalf("results = %d: %+v", len(results), results)
 	}
 	for _, result := range results {

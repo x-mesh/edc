@@ -25,8 +25,24 @@ const traceScreenEventLimit = 10000
 
 // traceScreenGCPercent는 전체 화면 trace의 GC 빈도를 낮춘다. 요약만 쌓으면 heap이 작아 GC가 자주 돌고, 할당이 많은
 // group 화면 갱신이 느려져 초당 수만 event에서 ring buffer 유실이 늘었다. 800이면 유실이 모든 event를 두던
-// 때와 같고, 메모리는 일정하다.
+// 때와 같다.
 const traceScreenGCPercent = 800
+
+// traceScreenMemoryLimit는 GC 800이 키우는 heap의 상한이다. 1MiB payload의 HTTP event가 이어지면 화면이 보관하는 양은
+// 117MiB인데 heap은 그 9배인 1.2GiB까지 커졌다. 여기에 event channel 256칸이 1MiB씩 찬 경우를 더한 계산상 최악의
+// 보관량 약 370MiB보다 크게 잡아, 작은 event만 오는 경우에는 상한에 닿지 않고 GC 빈도도 그대로다.
+const traceScreenMemoryLimit = 512 << 20
+
+// applyTraceScreenGC는 사용자가 GOGC나 GOMEMLIMIT을 정했으면 그 값을 둔다. 통계 화면은 tick마다 보고서 하나만 만들어
+// 할당이 적다. GC를 늦추면 쓰레기만 쌓여 메모리를 아끼려는 뜻과 어긋나므로 GC 비율은 바꾸지 않는다.
+func applyTraceScreenGC(getenv func(string) string, statsOnly bool) {
+	if getenv("GOGC") == "" && !statsOnly {
+		debug.SetGCPercent(traceScreenGCPercent)
+	}
+	if getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(traceScreenMemoryLimit)
+	}
+}
 
 type traceEventMsg struct{ events []captureEvent }
 type traceDetailBuiltMsg struct {
@@ -1944,10 +1960,7 @@ func runTraceScreen(protocol string, options tcpTraceOptions) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 3
 	}
-	// 통계 화면은 tick마다 보고서 하나만 만들어 할당이 적다. GC를 늦추면 쓰레기만 쌓여 메모리를 아끼려는 뜻과 어긋난다.
-	if os.Getenv("GOGC") == "" && !options.statsOnly {
-		debug.SetGCPercent(traceScreenGCPercent)
-	}
+	applyTraceScreenGC(os.Getenv, options.statsOnly)
 	eventCh := make(chan captureEvent, 256)
 	resultCh := make(chan traceFinishedMsg, 1)
 	stop := make(chan struct{})

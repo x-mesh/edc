@@ -63,7 +63,18 @@ ctr:
     log_driver: "log driver %s"
     no_rotation: "rotation なし"
     writable_large: "container が writable layer に %s を書きました。container を作り直すと消えるため、データは volume に置いてください"
+  mounts:
+    summary: "マウント %d 件 (%s)"
+    none: "マウントなし"
+    docker_socket: "このホストの Docker を操作できる"
+  compose:
+    summary: "compose プロジェクト %s · サービス %s"
+    one_off: "単発の実行"
   evidence:
+    mounts: "マウント"
+    compose_dir: "compose の実行場所"
+    compose_files: "compose ファイル"
+    compose_version: "compose のバージョン"
     resources: "リソース値"
     resource_cpu: "CPU: %s"
     resource_memory: "memory: %s"

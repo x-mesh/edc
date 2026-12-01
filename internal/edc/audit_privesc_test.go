@@ -255,6 +255,7 @@ func TestAuditSudoEscapeSyntaxForms(t *testing.T) {
 		{"runs as uid 0", "alice ALL=(#0) NOPASSWD: /usr/bin/vim\n", "", []string{"alice /usr/bin/vim"}, 0},
 		{"sha256 digest before the command", "alice ALL=(root) NOPASSWD: sha256:3B8wQyhoHqxkKMDhRBMXyZ8mYBiGE+zCmo7HOs4xPIY= /bin/bash\n", "", []string{"alice /bin/bash"}, 0},
 		{"digest with fixed arguments", "alice ALL=(root) NOPASSWD: sha512:0a1b2c /usr/bin/systemctl restart nginx\n", "", nil, 0},
+		{"digest with a wildcard argument", "alice ALL=(root) NOPASSWD: sha512:0a1b2c /usr/bin/less /var/log/*\n", "", []string{"alice /usr/bin/less /var/log/*"}, 0},
 		{"digest inside a Cmnd_Alias", "Cmnd_Alias SHELLS = sha224:abcd /bin/sh\nalice ALL = NOPASSWD: SHELLS\n", "", []string{"alice /bin/sh"}, 0},
 		{"group only keeps the caller", "alice ALL=(:wheel) NOPASSWD: /usr/bin/vim\n", "", nil, 0},
 		{"runas alias may hold root", "alice ALL=(OPS) NOPASSWD: /usr/bin/vim\n", "", []string{"alice /usr/bin/vim"}, 0},

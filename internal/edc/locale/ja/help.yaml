@@ -566,6 +566,9 @@ command:
         - "trace arp は Linux と macOS で neighbor table の変化を表示します。root 不要。"
       ndp:
         - "trace ndp は IPv6 neighbor について同じことをします。"
+      multi:
+        - "edc trace http,postgres,dns は複数の protocol を 1 つの trace で観測し、終了時に protocol ごとの要約を出力します。"
+        - "http と dns に mysql、postgres、redis のうち 1 つを組み合わせられます。組み合わせた trace は Linux でだけ動き、--duration、--json、--process、--destination、--container、--detail を受け付けます。"
       http:
         - "trace http: v は payload 行、m は secret、z は gzip 展開を切り替えます。"
         - "trace http は path でもまとめます。u を押すか --group-by path を使います。"

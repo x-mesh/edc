@@ -40,6 +40,7 @@ func hostCheckSources() (checkSources, bool) {
 		containers:  readCheckContainers,
 		fileHandles: readCheckFileHandles,
 		reboot:      readCheckReboot,
+		updates:     readCheckUpdates,
 		storage:     readLinuxStorage,
 		certs:       readCheckCerts,
 		endpoints:   probeCheckEndpoints,
@@ -211,6 +212,37 @@ func readCheckReboot() checkReboot {
 		}
 	}
 	return reboot
+}
+
+// aptCheckTimeout은 apt-check 한 번의 제한이다. apt 캐시를 모두 읽어 1초쯤 걸린다.
+const aptCheckTimeout = 10 * time.Second
+
+func readCheckUpdates(ctx context.Context) checkUpdates {
+	var updates checkUpdates
+	if info, err := os.Stat("/var/lib/apt/periodic/update-success-stamp"); err == nil {
+		updates.Updated = info.ModTime()
+	}
+	if _, err := os.Stat(aptCheckPath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			err = errCheckNoAptCheck
+		}
+		updates.Err = err
+		return updates
+	}
+	ctx, cancel := context.WithTimeout(ctx, aptCheckTimeout)
+	defer cancel()
+	var stderr strings.Builder
+	command := exec.CommandContext(ctx, aptCheckPath)
+	// apt-check의 출력 형식이 지역 설정을 따르지 않게 한다.
+	command.Env = append(os.Environ(), "LC_ALL=C")
+	command.Stderr = &stderr
+	err := command.Run()
+	// 시간이 끝나 죽인 process의 오류는 signal: killed라서 ctx로 판별한다.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = ctx.Err()
+	}
+	updates.Total, updates.Security, updates.Err = parseAptCheck(stderr.String(), err)
+	return updates
 }
 
 // smartctlTimeout은 장치 하나를 읽는 제한이다. 잠든 HDD는 깨어나는 데 몇 초가 걸린다.

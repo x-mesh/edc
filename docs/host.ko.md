@@ -35,7 +35,7 @@ Linux에서는 `edc info`의 `Network Limits`에 conntrack 사용량과 한도, 
 
 ## 상태 점검 (Linux와 macOS)
 
-`edc check`는 Linux나 macOS 호스트에서 지금 고장 난 곳을 찾습니다. service, process, 메모리, 디스크, 커널 로그, 시간, 네트워크, container, 파일 핸들, 재부팅 필요 여부를 읽습니다. 기본 점검은 아무것도 바꾸지 않고 외부로 보내지 않습니다. 예외는 `endpoint` 하나이며, 설정 파일에 `require_endpoints`를 적었을 때만 돕니다. [루틴](#점검-루틴)은 설정 파일에 적은 셸 명령도 실행합니다. 문제마다 이어서 볼 edc 명령을 알려 줍니다.
+`edc check`는 Linux나 macOS 호스트에서 지금 고장 난 곳을 찾습니다. service, process, 메모리, 디스크, 커널 로그, 시간, 네트워크, container, 파일 핸들, 재부팅 필요 여부, 미적용 보안 업데이트를 읽습니다. 기본 점검은 아무것도 바꾸지 않고 외부로 보내지 않습니다. 예외는 `endpoint` 하나이며, 설정 파일에 `require_endpoints`를 적었을 때만 돕니다. [루틴](#점검-루틴)은 설정 파일에 적은 셸 명령도 실행합니다. 문제마다 이어서 볼 edc 명령을 알려 줍니다.
 
 ```bash
 edc check
@@ -58,6 +58,7 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 | `container` | restart policy가 있는 container가 0이 아닌 코드나 메모리 부족으로 멈춤, 또는 `always`나 `unless-stopped` container가 코드 0으로 멈춤 | restart policy가 없는 container가 최근 24시간 안에 오류로 멈췄거나, container가 재시작·일시 정지 중이거나 unhealthy |
 | `filehandles` | `fs.file-max`의 90% 이상을 사용 | `fs.file-max`의 80% 이상을 사용 |
 | `reboot` | | 패키지가 재부팅을 요구하거나 `/boot`에 실행 중인 커널보다 새 커널이 있음 |
+| `updates` | | Ubuntu에 설치하지 않은 보안 업데이트가 1개 이상 있음 |
 
 fail이 하나라도 있으면 종료 코드가 1입니다. NIC drop처럼 부팅 뒤 늘어나기만 하는 카운터는 한 번 읽어서는 언제 늘었는지 알 수 없습니다. 그래서 Linux의 `network`는 drop 카운터를 1초 간격으로 두 번 읽고, 늘어난 카운터가 있으면 warn입니다. 보는 카운터는 listen 대기열의 overflow와 drop, softnet drop, NIC의 missed·FIFO 오류, conntrack drop과 insert 실패, UDP 수신 buffer 오류, TCP 메모리 pressure와 abort입니다. 두 번째로 읽기 전에 `--timeout`이 끝나면 카운터는 판정하지 않고 요약에 그렇게 적습니다. tun, WireGuard, Tailscale 같은 가상 interface는 link 상태를 `unknown`으로 알리므로 판정하지 않습니다. gateway는 neighbor table만 읽고 패킷을 보내지 않습니다. table에 gateway 항목이 없으면 아직 gateway로 보낸 적이 없는 것이라 경고하지 않습니다.
 
@@ -78,9 +79,11 @@ macOS에서는 다음 원천을 읽습니다.
 
 Linux의 `storage`는 `/proc/mdstat`과 `smartctl --json`을 읽습니다. `smartctl`이 없으면 SMART 쪽은 `skip`이고, `smartmontools`를 설치하면 확인할 수 있습니다. `smartctl`은 root가 필요합니다. root가 아니면 md 배열만 판정하고 경고 줄을 남깁니다. MegaRAID 컨트롤러 뒤의 디스크는 `/dev/bus/0 [megaraid,1]`처럼 `-d` 종류를 함께 보여 줍니다.
 
-macOS에서 `time`과 `reboot`은 `skip`입니다. Linux 결과에는 `thermal`과 `backup`이 없습니다.
+macOS에서 `time`, `reboot`, `updates`는 `skip`입니다. Linux 결과에는 `thermal`과 `backup`이 없습니다.
 
 `reboot`는 `/var/run/reboot-required`, `/var/run/reboot-required.pkgs`, `/boot`의 커널을 읽습니다. 요약에는 재부팅이 필요한 이유가 나옵니다. `/boot`에 실행 중인 것보다 새 커널이 있으면 커널 업데이트가 재부팅해야 적용된다는 뜻입니다. 커널이 아닌 패키지도 재부팅을 요청할 수 있고, 그 업데이트도 재부팅해야 적용될 수 있습니다. 근거에는 재부팅을 요청한 시각과 지난 일수, 설치된 커널과 실행 중인 커널의 부팅 시각, 요청한 패키지가 나옵니다. `-v`가 없으면 근거의 묶음마다 앞의 5줄과 나머지 줄 수만 보이고, `-v`와 `--json`은 모두 보여 줍니다.
+
+`updates`는 Ubuntu의 `/usr/lib/update-notifier/apt-check`를 `LC_ALL=C`로 실행하고, 표준 오류에 나오는 업데이트 수를 읽습니다. 수는 마지막 `apt update`로 받은 로컬 apt 캐시 기준입니다. 서버에 접속하지 않고 CVE 목록과 대조하지도 않습니다. 요약에는 보안 업데이트 수와 전체 업데이트 수가 나오고, 근거에는 마지막으로 `apt update`가 성공한 시각과 지난 일수가 나옵니다. 그 시각은 `/var/lib/apt/periodic/update-success-stamp`의 수정 시각이며, 파일이 없으면 근거를 적지 않습니다. `apt-check`는 1초쯤 걸리므로 `edc check`도 1초쯤 길어질 수 있습니다. Ubuntu가 아닌 Linux처럼 `apt-check`가 없으면 `skip`입니다. `apt-check`가 실패하거나 10초 안에 끝나지 않거나 출력 형식이 다르면 이유와 함께 `skip`입니다.
 
 `service`가 실패한 unit을 찾으면 계속 떠 있어야 하는 unit을 요약의 앞에 적습니다. `systemd-run`이 `--unit` 없이 만든 `run-r…`나 `run-p…-i….service` 같은 unit은 그 뒤에 오고, `next`는 목록의 첫 unit을 엽니다.
 

@@ -109,6 +109,12 @@ check:
     evidence_request: "要求"
     evidence_kernels: "インストール済みのカーネル"
     evidence_packages: "パッケージ"
+  updates:
+    count: "未適用のセキュリティ更新 %d 件、全体 %d 件"
+    no_apt_check: "/usr/lib/update-notifier/apt-check がありません。この点検は Ubuntu で動作します"
+    timed_out: "apt-check が制限時間内に終わりませんでした"
+    since: "%s (%d 日前)"
+    evidence_updated: "最後の apt update"
   group:
     summary: "ホスト %d 台、点検 %d 台、結果なし %d 台 · FAIL ホスト %d 台、WARN ホスト %d 台"
     col:

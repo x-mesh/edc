@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -646,6 +647,57 @@ func TestCollectAuditFactsKeepsExistingSysctlSources(t *testing.T) {
 	}
 	if next, want := auditIPForward(facts).Next, "grep -rnsF net.ipv4.ip_forward /etc/sysctl.d /run/sysctl.d"; next != want {
 		t.Errorf("next = %q, want %q", next, want)
+	}
+}
+
+// 새 규칙은 /proc/sys 경로를 점마다 디렉터리로 바꿔 읽는다. 점이 여러 개인 net.ipv4.conf.all.* 이름도 같다.
+func TestAuditSysctlNetworkRules(t *testing.T) {
+	values := []struct{ name, pass, bad, want string }{
+		{"fs.protected_fifos", "1", "0", "fs.protected_fifos=0 (want >=1)"},
+		{"fs.protected_regular", "2", "0", "fs.protected_regular=0 (want >=1)"},
+		{"net.ipv4.conf.all.accept_redirects", "0", "1", "net.ipv4.conf.all.accept_redirects=1 (want 0)"},
+		{"net.ipv4.conf.all.accept_source_route", "0", "1", "net.ipv4.conf.all.accept_source_route=1 (want 0)"},
+		{"net.ipv4.tcp_syncookies", "1", "0", "net.ipv4.tcp_syncookies=0 (want >=1)"},
+		{"kernel.perf_event_paranoid", "2", "1", "kernel.perf_event_paranoid=1 (want >=2)"},
+	}
+	collect := func(t *testing.T, files map[string]string) auditFacts {
+		t.Helper()
+		root := t.TempDir()
+		for name, value := range files {
+			writeAuditFile(t, root, "/proc/sys/"+strings.ReplaceAll(name, ".", "/"), value+"\n", 0o644)
+		}
+		return collectAuditFacts(context.Background(), auditSources{
+			root:     root,
+			listen:   func() ([]listenSocket, error) { return nil, nil },
+			firewall: func(context.Context) (auditFirewall, error) { return auditFirewall{}, errAuditNoFirewallTool },
+			owner:    func(fs.FileInfo) (uint32, bool) { return 0, false },
+		})
+	}
+
+	passing := map[string]string{}
+	for _, value := range values {
+		passing[value.name] = value.pass
+	}
+	if result := auditKernelSysctl(collect(t, passing)); result.Status != StatusPass || len(result.Evidence) != 1 || strings.Count(result.Evidence[0].Value, "\n") != len(values)-1 {
+		t.Fatalf("pass = %+v", result)
+	}
+
+	for _, value := range values {
+		files := maps.Clone(passing)
+		files[value.name] = value.bad
+		result := auditKernelSysctl(collect(t, files))
+		if result.Status != StatusWarn || !strings.Contains(result.Summary, value.want) || strings.Count(result.Summary, "(want ") != 1 {
+			t.Errorf("%s: violation = %+v", value.name, result)
+		}
+	}
+
+	// /proc/sys 파일이 없는 규칙은 결과에 넣지 않는다.
+	facts := collect(t, map[string]string{"net.ipv4.conf.all.accept_redirects": "0"})
+	if want := map[string]string{"net.ipv4.conf.all.accept_redirects": "0"}; !maps.Equal(facts.Sysctl, want) {
+		t.Fatalf("Sysctl = %q, want %q", facts.Sysctl, want)
+	}
+	if result := auditKernelSysctl(facts); result.Status != StatusPass || len(result.Evidence) != 1 || result.Evidence[0].Value != "net.ipv4.conf.all.accept_redirects = 0" {
+		t.Errorf("absent = %+v", result)
 	}
 }
 

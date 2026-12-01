@@ -14,7 +14,7 @@ import (
 var darwinAuditUnsupported = []string{
 	"user.empty_pass", "user.root_groups", "login.mismatch", "login.local_source", "history.tampered",
 	"proc.unusual_exe", "proc.preload", "proc.socket_shell", "proc.raw_socket", "proc.remote_share", "net.reverse_tunnel", "ssh.extra_sshd",
-	"persist.changed", "file.pkg_modified", "kernel.sysctl", "kernel.taint", "docker.escape",
+	"persist.changed", "file.pkg_modified", "file.suid", "file.root_exec", "kernel.sysctl", "kernel.taint", "kernel.lsm", "docker.escape",
 }
 
 // darwinLoginUID는 macOS가 처음 만든 사용자에게 주는 UID다. 그 아래는 _로 시작하는 서비스 계정이다.

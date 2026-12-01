@@ -43,6 +43,10 @@ func hostAuditSources() (auditSources, bool) {
 			return time.Unix(stat.Ctim.Sec, stat.Ctim.Nsec), true
 		},
 		container: linuxContainer("/", os.Getenv("KUBERNETES_SERVICE_HOST") != ""),
+		fileCapability: func(path string) (bool, error) {
+			size, err := unix.Getxattr(path, "security.capability", nil)
+			return size > 0, err
+		},
 
 		interfaceAddrs: readHostInterfaceAddrs,
 		tcpConnected:   readHostConnectedTCP,

@@ -63,7 +63,18 @@ ctr:
     log_driver: "log driver %s"
     no_rotation: "no rotation"
     writable_large: "the container wrote %s into its writable layer, which a new container does not keep: put the data in a volume"
+  mounts:
+    summary: "mounts: %d (%s)"
+    none: "no mounts"
+    docker_socket: "can control Docker on this host"
+  compose:
+    summary: "compose project %s · service %s"
+    one_off: "one-off run"
   evidence:
+    mounts: "mounts"
+    compose_dir: "compose directory"
+    compose_files: "compose files"
+    compose_version: "compose version"
     resources: "Resource values"
     resource_cpu: "CPU: %s"
     resource_memory: "Memory: %s"

@@ -410,6 +410,8 @@ sudo edc jobs -v   # 모든 작업, 사용자 crontab과 launchd daemon까지
 
 `edc ctr <container>`는 Unix socket으로 Docker Engine API를 읽어 container 하나를 보여 줍니다. Docker CLI를 실행하거나 container 상태를 바꾸지 않습니다.
 
+상세에는 container의 마운트도 나오고, `docker compose`가 만든 container면 compose 프로젝트도 나옵니다. `ctr.mounts`는 마운트마다 `host 경로 → container 경로 · 종류 · rw`를 한 줄씩 보여 줍니다. 이름 있는 volume은 이름과 Docker가 만든 host 경로를 함께 보여 줍니다. `docker.sock`을 bind mount한 container는 호스트의 Docker를 제어할 수 있으므로 줄에 표시합니다. 모니터링이나 proxy 도구가 이 mount를 흔히 쓰므로 표시가 상태를 바꾸지는 않습니다. `ctr.compose`는 프로젝트, 서비스, `docker compose`를 실행한 디렉터리, compose 파일, Compose 버전을 보여 줍니다. Compose가 container를 만들 때 붙이는 label에서 읽습니다. label은 그 뒤에 바뀌지 않으므로 파일이 다른 곳으로 옮겨졌을 수 있습니다. Compose가 만들지 않은 container에는 `ctr.compose` 줄이 없습니다. `--json`에서는 `ctr.mounts`와 `ctr.compose`의 metrics에 같은 값이 들어갑니다.
+
 ```bash
 edc ctr web
 edc ctr -v 0123456789ab

@@ -91,7 +91,7 @@ var (
 	cleanCategories = []string{"build_cache", "package_cache", "downloaded_binary", "xcode_support", "app_cache", "logs", "model", "toolchain"}
 	cleanCosts      = []string{"low", "medium", "high", "unknown", "lost"}
 	cleanSpecIDs    = []string{"go-build", "go-mod", "npm", "pnpm", "uv", "homebrew", cleanDerivedID, "swiftpm",
-		"temp-xcode-builds", "cargo-registry", "cargo-git", "zig", "bun", "pip", "playwright", "puppeteer", "node-gyp", "electron",
+		"temp-xcode-builds", "cargo-registry", "cargo-git", "cargo-target", "zig", "bun", "pip", "playwright", "puppeteer", "node-gyp", "electron",
 		"xcode-device-support", "coresimulator-caches", "app-updates", "app-logs", "huggingface", "rustup-toolchains", "ollama",
 		"app-caches", "dot-cache", "journald", "apt-archives"}
 	cleanNotMeasured = []cleanNotMeasuredItem{
@@ -187,6 +187,10 @@ func cleanCatalog(goos, home string) []cleanSpec {
 			envs: []cleanEnv{{"CARGO_HOME", "registry"}}, regenerable: true, cost: "medium", remove: true},
 		cleanSpec{id: "cargo-git", category: "package_cache", priority: "P1", fixed: at(".cargo/git"),
 			envs: []cleanEnv{{"CARGO_HOME", "git"}}, regenerable: true, cost: "medium", remove: true},
+		// 변수가 없으면 Cargo는 프로젝트마다 target을 쓰고, 그 폴더는 --project 섹션이 찾는다. Cargo는 CARGO_TARGET_DIR을
+		// build.target-dir(CARGO_BUILD_TARGET_DIR)보다 먼저 본다. 설정 파일의 build.target-dir은 읽지 않는다.
+		cleanSpec{id: "cargo-target", category: "build_cache", priority: "P1",
+			envs: []cleanEnv{{"CARGO_TARGET_DIR", ""}, {"CARGO_BUILD_TARGET_DIR", ""}}, regenerable: true, cost: "medium"},
 		cleanSpec{id: "zig", category: "build_cache", priority: "P1", fixed: at(".cache/zig"),
 			envs: []cleanEnv{{"ZIG_GLOBAL_CACHE_DIR", ""}, {"XDG_CACHE_HOME", "zig"}}, regenerable: true, cost: "medium", remove: true,
 			// zig의 resolveGlobalCacheDir(src/introspect.zig)는 빈 XDG_CACHE_HOME을 건너뛰고 ~/.cache/zig를 쓴다.
@@ -935,6 +939,10 @@ func (scanner *cleanScanner) locateByPath(spec cleanSpec, item *cleanItem) (stri
 			return "", false
 		}
 		return filepath.Join(value, candidate.suffix), true
+	}
+	if spec.fixed == "" {
+		item.LocatedBy, item.Status = "env:"+spec.envs[0].name, cleanAbsent
+		return "", false
 	}
 	item.LocatedBy = "fixed_path"
 	if len(spec.envs) > 0 {

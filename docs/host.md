@@ -45,7 +45,7 @@ On Linux, `edc info` adds `Network Limits`: conntrack occupancy, TCP memory page
 
 ## Health check (Linux and macOS)
 
-`edc check` looks for what is broken on a Linux or macOS host now. It reads services, processes, memory, disks, the kernel log, time, network, containers, file handles, and the reboot state. The built-in checks change nothing, and they send nothing over the network. The one exception is `endpoint`, which runs only when the config file lists `require_endpoints`. A [routine](#check-routines) can also run shell commands from the config file. Each finding names the edc command that shows more.
+`edc check` looks for what is broken on a Linux or macOS host now. It reads services, processes, memory, disks, the kernel log, time, network, containers, file handles, the reboot state, and the security updates that are not installed. The built-in checks change nothing, and they send nothing over the network. The one exception is `endpoint`, which runs only when the config file lists `require_endpoints`. A [routine](#check-routines) can also run shell commands from the config file. Each finding names the edc command that shows more.
 
 ```bash
 edc check
@@ -68,6 +68,7 @@ edc check --group daily             # run edc check on each host of an edc remot
 | `container` | a container with a restart policy stopped with a nonzero code or for memory, or an `always` or `unless-stopped` container stopped with code 0 | a container without a restart policy stopped with an error in the last 24 hours, or a container restarts, pauses, or is unhealthy |
 | `filehandles` | 90% or more of `fs.file-max` is in use | 80% or more of `fs.file-max` is in use |
 | `reboot` | | a package asks for a reboot, or `/boot` has a newer kernel than the running kernel |
+| `updates` | | an Ubuntu host has 1 or more security updates that are not installed |
 
 A `fail` makes the exit code 1. Some counters, such as NIC drops, only grow after boot. One reading cannot show when they changed. Thus on Linux, `network` reads the drop counters two times, 1 second apart. If a counter grew, the check warns. The counters are listen overflows and drops, softnet drops, NIC missed and FIFO errors, conntrack drops and insert failures, UDP receive buffer errors, and TCP memory pressure and aborts. If `--timeout` ends before the second reading, edc does not judge the counters, and the summary tells you. A virtual interface, such as tun, WireGuard, or Tailscale, reports the link state `unknown`. edc does not judge that state. For the gateway, edc reads only the neighbor table and sends no packets. If the table has no entry for the gateway, the host did not send to it yet, and edc does not warn.
 
@@ -88,9 +89,11 @@ On macOS, the checks read other sources:
 
 On Linux, `storage` reads `/proc/mdstat` and `smartctl --json`. If `smartctl` is not installed, the SMART part shows `skip`. Install `smartmontools` to check it. `smartctl` needs root. Without root, edc judges only the md arrays and adds a warning line. A disk behind a MegaRAID controller shows its `-d` type, for example `/dev/bus/0 [megaraid,1]`.
 
-`time` and `reboot` show `skip` on macOS. Linux results do not include `thermal` and `backup`.
+`time`, `reboot`, and `updates` show `skip` on macOS. Linux results do not include `thermal` and `backup`.
 
 `reboot` reads `/var/run/reboot-required`, `/var/run/reboot-required.pkgs`, and the kernels in `/boot`. The summary names the reason. A newer kernel in `/boot` means that the update takes effect only after a reboot. A package other than the kernel can also ask for the reboot, and its update can need the reboot too. The evidence shows the time of the request with the number of days, the installed kernels with the running kernel and its boot time, and the packages of the request. Without `-v`, each part of the evidence shows its first 5 lines and the number of the other lines. `-v` and `--json` show all lines.
+
+`updates` runs `/usr/lib/update-notifier/apt-check` with `LC_ALL=C` and reads the counts from its standard error. The counts come from the local apt cache of the last `apt update`. edc does not connect to a server, and it does not compare the packages with CVE lists. The summary shows the number of security updates and the number of all updates. The evidence shows the time of the last successful `apt update` with the number of days. That time is the modification time of `/var/lib/apt/periodic/update-success-stamp`. If the file does not exist, the evidence is empty. `apt-check` takes about 1 second, so `edc check` can take about 1 second more. A Linux host without `apt-check` shows `skip`. If `apt-check` fails, does not finish in 10 seconds, or gives an unknown output, the check shows `skip` with the reason.
 
 If `service` finds failed units, the summary names first the units that must keep running. A unit that `systemd-run` made without `--unit`, such as `run-r…` or `run-p…-i….service`, comes after them, and `next` opens the first unit of the list.
 

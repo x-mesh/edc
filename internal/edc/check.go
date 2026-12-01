@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -146,6 +147,15 @@ type checkReboot struct {
 	Since, Boot time.Time
 }
 
+// checkUpdates는 apt-check가 센 미적용 업데이트 수다. 수는 마지막 apt update 때 받은 목록 기준이다.
+type checkUpdates struct {
+	// Err는 apt-check를 실행하지 못했거나 출력을 읽지 못한 이유다.
+	Err             error
+	Total, Security int
+	// Updated는 마지막으로 apt update가 성공한 시각이다. stamp 파일이 없으면 비어 있다.
+	Updated time.Time
+}
+
 // checkSources는 점검이 읽는 원천이다. 테스트는 함수들을 가짜로 넣는다.
 type checkSources struct {
 	services    func(ctx context.Context) ([]svcListItem, error)
@@ -158,6 +168,7 @@ type checkSources struct {
 	containers  func(ctx context.Context) ([]ctrListItem, error)
 	fileHandles func() (*infoFileHandles, error)
 	reboot      func() checkReboot
+	updates     func(ctx context.Context) checkUpdates
 	storage     func(ctx context.Context) checkStorage
 	// certs는 인증서 파일을 읽는다. certPaths는 설정의 cert_paths이고 runCheck가 정책에서 채운다.
 	certs     func(extra []string) checkCerts
@@ -194,6 +205,7 @@ type checkFacts struct {
 	FileHandles    *infoFileHandles
 	FileHandlesErr error
 	Reboot         checkReboot
+	Updates        checkUpdates
 	Storage        checkStorage
 	Certs          checkCerts
 	// Endpoints는 policy.requireEndpoints와 같은 순서다.
@@ -328,6 +340,10 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 			reboot := sources.reboot()
 			return func(facts *checkFacts) { facts.Reboot = reboot }
 		},
+		"updates": func() func(*checkFacts) {
+			updates := sources.updates(ctx)
+			return func(facts *checkFacts) { facts.Updates = updates }
+		},
 		"cert": func() func(*checkFacts) {
 			certs := sources.certs(sources.certPaths)
 			return func(facts *checkFacts) { facts.Certs = certs }
@@ -350,7 +366,7 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 		"service": sources.services != nil, "process": sources.processes != nil, "memory": sources.memory != nil,
 		"disk": sources.disks != nil, "kernel": sources.kernel != nil, "time": sources.clock != nil, "network": sources.network != nil,
 		"container": sources.containers != nil, "filehandles": sources.fileHandles != nil, "reboot": sources.reboot != nil,
-		"storage": sources.storage != nil, "cert": sources.certs != nil, "thermal": sources.thermal != nil, "backup": sources.backup != nil,
+		"updates": sources.updates != nil, "storage": sources.storage != nil, "cert": sources.certs != nil, "thermal": sources.thermal != nil, "backup": sources.backup != nil,
 	} {
 		if !available {
 			delete(jobs, id)
@@ -424,6 +440,7 @@ func evaluateCheck(facts checkFacts, policy checkPolicy) []Result {
 		checkContainers(facts, policy),
 		checkFileHandles(facts, policy),
 		checkRebootResult(facts),
+		checkUpdatesResult(facts),
 		checkThermal(facts),
 		checkBackupResult(facts),
 	}
@@ -1125,6 +1142,71 @@ func checkRebootResult(facts checkFacts) Result {
 	}
 	if len(reboot.Packages) > 0 {
 		result.Evidence = append(result.Evidence, Evidence{Label: T("check.reboot.evidence_packages"), Value: strings.Join(reboot.Packages, "\n")})
+	}
+	return result
+}
+
+// aptCheckPath는 Ubuntu의 apt-check다. 로컬 apt 캐시만 읽는다.
+const aptCheckPath = "/usr/lib/update-notifier/apt-check"
+
+var (
+	// errCheckNoAptCheck는 apt-check가 없는 Linux다. Ubuntu가 아니면 미적용 업데이트를 셀 원천이 없다.
+	errCheckNoAptCheck      = &messageError{key: "check.updates.no_apt_check"}
+	errCheckAptCheckTimeout = &messageError{key: "check.updates.timed_out"}
+)
+
+func init() {
+	// 수는 마지막 apt update 기준이라, 그 시각이 오래됐으면 warn의 수도 믿기 어렵다. -v 없이도 시각을 보인다.
+	warnEvidenceProbes["check.updates"] = true
+}
+
+// parseAptCheck는 apt-check의 결과를 읽는다. apt-check는 "<전체>;<보안>"을 stdout이 아니라 stderr에 쓴다.
+// --human-readable의 문장은 시스템 언어를 따르므로 쓰지 않는다.
+func parseAptCheck(stderr string, runErr error) (total, security int, err error) {
+	output := strings.TrimSpace(stderr)
+	switch {
+	case errors.Is(runErr, context.DeadlineExceeded):
+		return 0, 0, errCheckAptCheckTimeout
+	case runErr != nil && output != "":
+		return 0, 0, fmt.Errorf("%w: %s", runErr, output)
+	case runErr != nil:
+		return 0, 0, runErr
+	}
+	fields := strings.Split(output, ";")
+	if len(fields) == 2 {
+		total, totalErr := strconv.Atoi(fields[0])
+		security, securityErr := strconv.Atoi(fields[1])
+		if totalErr == nil && securityErr == nil && total >= 0 && security >= 0 {
+			return total, security, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("unexpected output %q", output)
+}
+
+// checkUpdatesResult는 미적용 보안 업데이트를 알린다. 서버에 묻거나 CVE와 대조하지 않고 마지막 apt update의 목록만 센다.
+func checkUpdatesResult(facts checkFacts) Result {
+	const id = "updates"
+	updates := facts.Updates
+	switch {
+	case errors.Is(updates.Err, errCheckNoAptCheck), errors.Is(updates.Err, errCheckAptCheckTimeout):
+		return checkResult(id, StatusSkip, updates.Err.Error())
+	// apt-check는 root가 아니어도 실행된다. 권한 오류는 실행 권한이나 noexec mount 때문이라 root가 필요하다고 적지 않는다.
+	case updates.Err != nil:
+		return checkResult(id, StatusSkip, T("check.skip.unreadable", "apt-check", infoSingleLine(updates.Err.Error())))
+	}
+	summary := T("check.updates.count", updates.Security, updates.Total)
+	result := checkResult(id, StatusPass, summary)
+	if updates.Security > 0 {
+		result = checkResult(id, StatusWarn, summary)
+		result.Next = "apt list --upgradable"
+	}
+	if !updates.Updated.IsZero() {
+		now := facts.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		days := int(now.Sub(updates.Updated) / (24 * time.Hour))
+		result.Evidence = append(result.Evidence, Evidence{Label: T("check.updates.evidence_updated"), Value: T("check.updates.since", auditLoginTime(updates.Updated), days)})
 	}
 	return result
 }

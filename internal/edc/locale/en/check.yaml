@@ -109,6 +109,12 @@ check:
     evidence_request: "request"
     evidence_kernels: "installed kernels"
     evidence_packages: "packages"
+  updates:
+    count: "%d security updates pending, %d updates in all"
+    no_apt_check: "/usr/lib/update-notifier/apt-check is not installed. This check runs on Ubuntu"
+    timed_out: "apt-check did not finish in time"
+    since: "%s (%d days ago)"
+    evidence_updated: "last apt update"
   group:
     summary: "%d hosts, %d checked, %d without a result; FAIL on %d, WARN on %d"
     col:

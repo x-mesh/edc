@@ -26,6 +26,9 @@ type auditLSM struct {
 	AppArmorErr error
 	SELinux     string
 	SELinuxErr  error
+	// Enforced는 enforce 모드인 AppArmor 프로필의 수다. ProfilesErr가 nil일 때만 뜻이 있다. 프로필 목록은 root만 읽는다.
+	Enforced    int
+	ProfilesErr error
 }
 
 const (
@@ -33,6 +36,8 @@ const (
 	auditAppArmorPath = "/sys/module/apparmor/parameters/enabled"
 	auditSELinuxPath  = "/sys/fs/selinux/enforce"
 	auditLockdownPath = "/sys/kernel/security/lockdown"
+	// 모듈이 켜져 있어도 프로필이 모두 complain 모드이거나 하나도 없으면 강제 적용되는 정책이 없다.
+	auditAppArmorProfilesPath = "/sys/kernel/security/apparmor/profiles"
 )
 
 func collectAuditLSM(sources auditSources, facts *auditFacts) {
@@ -47,6 +52,23 @@ func collectAuditLSM(sources auditSources, facts *auditFacts) {
 	lsm.AppArmor, lsm.AppArmorErr = readTrimmed(sources.file(auditAppArmorPath))
 	if lsm.AppArmorErr == nil {
 		lsm.Values = append(lsm.Values, [2]string{auditAppArmorPath, lsm.AppArmor})
+	}
+	if slices.Contains(lsm.Modules, "apparmor") {
+		var profiles string
+		profiles, lsm.ProfilesErr = readTrimmed(sources.file(auditAppArmorProfilesPath))
+		if lsm.ProfilesErr == nil {
+			total := 0
+			for _, line := range strings.Split(profiles, "\n") {
+				if strings.TrimSpace(line) == "" {
+					continue
+				}
+				total++
+				if strings.HasSuffix(strings.TrimSpace(line), "(enforce)") {
+					lsm.Enforced++
+				}
+			}
+			lsm.Values = append(lsm.Values, [2]string{auditAppArmorProfilesPath, fmt.Sprintf("%d enforce / %d", lsm.Enforced, total)})
+		}
 	}
 	lsm.SELinux, lsm.SELinuxErr = readTrimmed(sources.file(auditSELinuxPath))
 	if lsm.SELinuxErr == nil {
@@ -78,6 +100,9 @@ func auditKernelLSM(facts auditFacts) Result {
 	case apparmor && lsm.AppArmor != "Y":
 		bad = append(bad, T("audit.kernel.lsm_apparmor_off", lsm.AppArmor))
 		next = "aa-status"
+	case apparmor && lsm.ProfilesErr == nil && lsm.Enforced == 0:
+		bad = append(bad, T("audit.kernel.lsm_apparmor_no_enforce"))
+		next = "aa-status"
 	case apparmor:
 		enforcing = append(enforcing, "apparmor")
 	}
@@ -99,6 +124,9 @@ func auditKernelLSM(facts auditFacts) Result {
 		result = auditResult(id, StatusWarn, T("audit.kernel.lsm_bad", strings.Join(bad, ", ")))
 		result.Next = next
 	}
+	if apparmor && lsm.AppArmor == "Y" && lsm.ProfilesErr != nil {
+		result.Warnings = append(result.Warnings, T("audit.kernel.lsm_apparmor_profiles_unread", infoSingleLine(lsm.ProfilesErr.Error())))
+	}
 	values := make([]string, 0, len(lsm.Values))
 	for _, value := range lsm.Values {
 		values = append(values, value[0]+" = "+value[1])
@@ -114,7 +142,9 @@ const auditSUIDDirLimit = 20000
 var auditSUIDExtraDirs = []string{"/usr/local/bin", "/usr/local/sbin"}
 
 type auditSUIDFile struct {
-	Path       string
+	Path string
+	// Link는 PATH 디렉터리에서 이 파일을 가리키는 symlink다. 파일이 PATH 디렉터리에 직접 있으면 비어 있다.
+	Link       string
 	Mode       fs.FileMode
 	UID        uint32
 	UIDKnown   bool
@@ -136,6 +166,9 @@ type auditSUID struct {
 	UnreadErr error
 	// Limited는 항목이 상한을 넘어 끝까지 읽지 않은 디렉터리다.
 	Limited []string
+
+	// seen은 이미 본 파일이다. 여러 symlink가 한 파일을 가리켜도 한 번만 알린다.
+	seen map[string]bool
 }
 
 func (suid *auditSUID) unread(path string, err error) {
@@ -160,7 +193,14 @@ func collectAuditSUID(sources auditSources, facts *auditFacts, limit int) {
 	seen := map[string]bool{}
 	for _, dir := range append(slices.Clone(facts.PathDirs), auditSUIDExtraDirs...) {
 		resolved, err := filepath.EvalSymlinks(sources.file(dir))
-		if err != nil || seen[resolved] {
+		if err != nil {
+			// 없는 디렉터리는 볼 것이 없다. 그 밖의 오류는 보지 못한 것이라 알린다.
+			if !errors.Is(err, fs.ErrNotExist) {
+				suid.unread(dir, err)
+			}
+			continue
+		}
+		if seen[resolved] {
 			continue
 		}
 		seen[resolved] = true
@@ -193,23 +233,38 @@ func collectAuditSUIDDir(sources auditSources, suid *auditSUID, dir string, limi
 	}
 	defer handle.Close()
 	entries, err := handle.ReadDir(limit + 1)
-	if err != nil && !errors.Is(err, io.EOF) && len(entries) == 0 {
+	// 일부만 읽고 오류가 나도 읽은 항목은 본다. 나머지를 보지 못했다는 것은 알린다.
+	if err != nil && !errors.Is(err, io.EOF) {
 		suid.unread(dir, err)
-		return
 	}
 	if len(entries) > limit {
 		entries = entries[:limit]
 		suid.Limited = append(suid.Limited, dir)
 	}
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() {
+		path, link := filepath.Join(dir, entry.Name()), ""
+		var info fs.FileInfo
+		var err error
+		switch {
+		case entry.Type().IsRegular():
+			info, err = entry.Info()
+		// symlink를 실행하면 대상 파일의 setuid bit와 capability가 적용된다. 대상이 PATH 밖에 있어도 본다.
+		case entry.Type()&fs.ModeSymlink != 0:
+			var target string
+			if target, _, err = auditRootExecResolve(sources, path); err == nil {
+				path, link = target, path
+				info, err = os.Stat(sources.file(target))
+			}
+		default:
 			continue
 		}
-		path := filepath.Join(dir, entry.Name())
-		info, err := entry.Info()
-		if err != nil {
+		if err != nil || !info.Mode().IsRegular() || suid.seen[path] {
 			continue
 		}
+		if suid.seen == nil {
+			suid.seen = map[string]bool{}
+		}
+		suid.seen[path] = true
 		special := info.Mode()&(fs.ModeSetuid|fs.ModeSetgid) != 0
 		capability := false
 		if sources.fileCapability != nil {
@@ -231,7 +286,7 @@ func collectAuditSUIDDir(sources auditSources, suid *auditSUID, dir string, limi
 		if !special && !capability {
 			continue
 		}
-		file := auditSUIDFile{Path: path, Mode: info.Mode(), Capability: capability, ModTime: info.ModTime()}
+		file := auditSUIDFile{Path: path, Link: link, Mode: info.Mode(), Capability: capability, ModTime: info.ModTime()}
 		if sources.owner != nil {
 			file.UID, file.UIDKnown = sources.owner(info)
 		}
@@ -276,7 +331,11 @@ func auditFileSUID(facts auditFacts) Result {
 				details = append(details, T("audit.file.suid_capability"))
 			}
 			details = append(details, T("audit.ssh.key_changed_at", auditLoginTime(auditLater(file.ChangeTime, file.ModTime))))
-			items = append(items, auditItem(file.Path, details, []string{T("audit.proc.lib_no_package")}))
+			head := file.Path
+			if file.Link != "" {
+				head = file.Link + " -> " + file.Path
+			}
+			items = append(items, auditItem(head, details, []string{T("audit.proc.lib_no_package")}))
 		}
 		result.Evidence = []Evidence{{Label: T("audit.evidence.files"), Value: strings.Join(items, "\n")}}
 		result.Next = "ls -l " + quoteLocalShellWord(unowned[0].Path)
@@ -302,7 +361,8 @@ var auditSudoEscapeCommands = []string{
 func auditSudoEscapes(commands []auditSudoCommand) []auditSudoCommand {
 	var escapes []auditSudoCommand
 	for _, command := range commands {
-		if command.Args != "" && !strings.Contains(command.Args, "*") {
+		// sudoers는 인자에서 *, ?, [...]를 wildcard로 읽는다. 하나라도 있으면 인자가 고정되지 않는다.
+		if command.Args != "" && !strings.ContainsAny(command.Args, "*?[") {
 			continue
 		}
 		name := filepath.Base(command.Command)
@@ -355,12 +415,19 @@ type auditRootExecTarget struct {
 	Job  string
 	Path string
 	Mode fs.FileMode
-	// Dir는 Path의 부모 디렉터리다. 그 디렉터리에 쓸 수 있으면 파일을 지우고 새로 만들 수 있다.
-	Dir     string
-	DirMode fs.FileMode
 	// UIDKnown이 false면 소유자를 읽지 못해 소유자 조건을 판정하지 않는다.
-	UID, DirUID           uint32
-	UIDKnown, DirUIDKnown bool
+	UID      uint32
+	UIDKnown bool
+	// Dirs는 작업이 적은 경로에서 대상 파일까지 가며 지나는 모든 디렉터리다. symlink가 놓인 디렉터리도 들어간다.
+	// 그 가운데 하나에라도 쓸 수 있으면 그 아래 항목을 지우고 새로 만들어 root가 실행할 파일을 바꿀 수 있다.
+	Dirs []auditRootExecDir
+}
+
+type auditRootExecDir struct {
+	Path     string
+	Mode     fs.FileMode
+	UID      uint32
+	UIDKnown bool
 }
 
 type auditRootExec struct {
@@ -403,8 +470,10 @@ func auditRootExecCommandPath(command string) (string, bool) {
 }
 
 // auditRootExecResolve는 호스트 경로의 symlink를 sources.root 안에서 푼다. filepath.EvalSymlinks는 절대 경로 symlink를 root 밖으로 따라간다.
-func auditRootExecResolve(sources auditSources, path string) (string, error) {
+// dirs는 지나온 디렉터리를 지나온 순서로 한 번씩 담는다.
+func auditRootExecResolve(sources auditSources, path string) (string, []string, error) {
 	resolved := "/"
+	var dirs []string
 	rest := strings.Split(strings.TrimPrefix(filepath.Clean(path), "/"), "/")
 	links := 0
 	for len(rest) > 0 {
@@ -417,10 +486,13 @@ func auditRootExecResolve(sources auditSources, path string) (string, error) {
 			resolved = filepath.Dir(resolved)
 			continue
 		}
+		if !slices.Contains(dirs, resolved) {
+			dirs = append(dirs, resolved)
+		}
 		next := filepath.Join(resolved, name)
 		info, err := os.Lstat(sources.file(next))
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			resolved = next
@@ -428,18 +500,18 @@ func auditRootExecResolve(sources auditSources, path string) (string, error) {
 		}
 		links++
 		if links > auditRootExecLinkLimit {
-			return "", &fs.PathError{Op: "readlink", Path: path, Err: syscall.ELOOP}
+			return "", nil, &fs.PathError{Op: "readlink", Path: path, Err: syscall.ELOOP}
 		}
 		target, err := os.Readlink(sources.file(next))
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if filepath.IsAbs(target) {
 			resolved = "/"
 		}
 		rest = append(strings.Split(target, "/"), rest...)
 	}
-	return resolved, nil
+	return resolved, dirs, nil
 }
 
 func (rootExec *auditRootExec) add(sources auditSources, seen map[string]bool, job, command string) {
@@ -448,7 +520,7 @@ func (rootExec *auditRootExec) add(sources auditSources, seen map[string]bool, j
 		rootExec.Unjudged = append(rootExec.Unjudged, job)
 		return
 	}
-	resolved, err := auditRootExecResolve(sources, path)
+	resolved, dirs, err := auditRootExecResolve(sources, path)
 	var info fs.FileInfo
 	if err == nil {
 		info, err = os.Stat(sources.file(resolved))
@@ -466,15 +538,20 @@ func (rootExec *auditRootExec) add(sources auditSources, seen map[string]bool, j
 		return
 	}
 	seen[resolved] = true
-	target := auditRootExecTarget{Job: job, Path: resolved, Mode: info.Mode(), Dir: filepath.Dir(resolved)}
+	target := auditRootExecTarget{Job: job, Path: resolved, Mode: info.Mode()}
 	if sources.owner != nil {
 		target.UID, target.UIDKnown = sources.owner(info)
 	}
-	if dir, err := os.Stat(sources.file(target.Dir)); err == nil {
-		target.DirMode = dir.Mode()
-		if sources.owner != nil {
-			target.DirUID, target.DirUIDKnown = sources.owner(dir)
+	for _, path := range dirs {
+		stat, err := os.Stat(sources.file(path))
+		if err != nil {
+			continue
 		}
+		dir := auditRootExecDir{Path: path, Mode: stat.Mode()}
+		if sources.owner != nil {
+			dir.UID, dir.UIDKnown = sources.owner(stat)
+		}
+		target.Dirs = append(target.Dirs, dir)
 	}
 	rootExec.Targets = append(rootExec.Targets, target)
 }
@@ -495,6 +572,8 @@ func (rootExec *auditRootExec) read(sources auditSources, path string) (string, 
 func auditRootExecUnit(text string) (commands [][2]string, root bool) {
 	user := ""
 	section := ""
+	// keys는 commands와 같은 자리의 명령이 나온 설정 이름이다.
+	var keys []string
 	for number, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || line[0] == '#' || line[0] == ';' {
@@ -515,9 +594,19 @@ func auditRootExecUnit(text string) (commands [][2]string, root bool) {
 		switch {
 		case key == "User":
 			user = value
-		// 빈 ExecStart=는 앞의 명령을 지우는 줄이다. 실행하는 명령이 아니다.
-		case slices.Contains(auditRootExecKeys, key) && value != "":
+		// 빈 ExecStart=는 그 설정에 앞서 적은 명령을 모두 지운다. systemd는 그 뒤의 명령만 실행한다.
+		case slices.Contains(auditRootExecKeys, key) && value == "":
+			kept := commands[:0]
+			for index, command := range commands {
+				if keys[index] != key {
+					kept = append(kept, command)
+					keys[len(kept)-1] = keys[index]
+				}
+			}
+			commands, keys = kept, keys[:len(kept)]
+		case slices.Contains(auditRootExecKeys, key):
 			commands = append(commands, [2]string{strconv.Itoa(number + 1), strings.TrimLeft(value, "-@+!:")})
+			keys = append(keys, key)
 		}
 	}
 	return commands, user == "" || user == "root" || user == "0"
@@ -569,6 +658,12 @@ func collectAuditRootExec(sources auditSources, facts *auditFacts) {
 				continue
 			}
 			path := filepath.Join(dir, entry.Name())
+			// run-parts는 실행 권한이 있는 파일만 실행한다. 권한이 없는 메모나 설정 파일은 root 작업이 아니다.
+			if resolved, _, err := auditRootExecResolve(sources, path); err == nil {
+				if info, err := os.Stat(sources.file(resolved)); err == nil && info.Mode().Perm()&0o111 == 0 {
+					continue
+				}
+			}
 			rootExec.add(sources, seen, path, path)
 		}
 	}
@@ -586,7 +681,7 @@ func collectAuditRootExec(sources auditSources, facts *auditFacts) {
 		}
 		path := filepath.Join(auditRootExecUnitDir, entry.Name())
 		// mask한 unit은 /dev/null을 가리킨다. 대상이 일반 파일인 symlink만 읽는다.
-		resolved, err := auditRootExecResolve(sources, path)
+		resolved, _, err := auditRootExecResolve(sources, path)
 		if err != nil {
 			continue
 		}
@@ -616,17 +711,19 @@ func auditRootExecProblems(target auditRootExecTarget) (fails, warns []string) {
 	if target.UIDKnown && target.UID != 0 {
 		fails = append(fails, T("audit.file.root_exec_file_owner", target.UID))
 	}
-	if target.DirMode.Perm()&0o002 != 0 {
-		fails = append(fails, T("audit.file.root_exec_dir_world", target.Dir))
-	}
-	if target.DirUIDKnown && target.DirUID != 0 {
-		fails = append(fails, T("audit.file.root_exec_dir_owner", target.Dir, target.DirUID))
-	}
 	if target.Mode.Perm()&0o020 != 0 {
 		warns = append(warns, T("audit.file.root_exec_file_group"))
 	}
-	if target.DirMode.Perm()&0o020 != 0 {
-		warns = append(warns, T("audit.file.root_exec_dir_group", target.Dir))
+	for _, dir := range target.Dirs {
+		if dir.Mode.Perm()&0o002 != 0 {
+			fails = append(fails, T("audit.file.root_exec_dir_world", dir.Path))
+		}
+		if dir.UIDKnown && dir.UID != 0 {
+			fails = append(fails, T("audit.file.root_exec_dir_owner", dir.Path, dir.UID))
+		}
+		if dir.Mode.Perm()&0o020 != 0 {
+			warns = append(warns, T("audit.file.root_exec_dir_group", dir.Path))
+		}
 	}
 	return fails, warns
 }
@@ -663,7 +760,12 @@ func auditFileRootExec(facts auditFacts) Result {
 		if next == "" {
 			next = "ls -ld " + quoteLocalShellWord(target.Path)
 		}
-		details := []string{target.Job, auditRootExecMode(target.Mode, target.UID, target.UIDKnown), target.Dir + "  " + auditRootExecMode(target.DirMode, target.DirUID, target.DirUIDKnown)}
+		details := []string{target.Job, auditRootExecMode(target.Mode, target.UID, target.UIDKnown)}
+		for _, dir := range target.Dirs {
+			if dir.Mode.Perm()&0o022 != 0 || (dir.UIDKnown && dir.UID != 0) {
+				details = append(details, dir.Path+"  "+auditRootExecMode(dir.Mode, dir.UID, dir.UIDKnown))
+			}
+		}
 		items = append(items, auditItem(target.Path, details, append(fails, warns...)))
 	}
 	var result Result

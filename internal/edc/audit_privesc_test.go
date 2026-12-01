@@ -248,6 +248,9 @@ func TestAuditSudoEscapeSyntaxForms(t *testing.T) {
 		{"empty arguments", "alice ALL=(ALL) NOPASSWD: /usr/bin/python3 \"\"\n", "", nil, 0},
 		{"negated command", "alice ALL=(ALL) NOPASSWD: /usr/bin/id, !/usr/bin/vim\n", "", nil, 0},
 		{"command not in list", "alice ALL=(ALL) NOPASSWD: /usr/bin/id\n", "", nil, 0},
+		{"question mark wildcard", "alice ALL=(root) NOPASSWD: /usr/bin/vim ?\n", "", []string{"alice /usr/bin/vim ?"}, 0},
+		{"character class wildcard", "alice ALL=(root) NOPASSWD: /usr/bin/less /var/log/[a-z]og\n", "", []string{"alice /usr/bin/less /var/log/[a-z]og"}, 0},
+		{"alias with a trailing comment", "Cmnd_Alias EDITORS = /usr/bin/vim # editor\nalice ALL = NOPASSWD: EDITORS\n", "", []string{"alice /usr/bin/vim"}, 0},
 		{"trailing comment", "alice ALL=(#0) NOPASSWD: /usr/bin/vim # editor\n", "", []string{"alice /usr/bin/vim"}, 0},
 		{"list names in a comment", "alice ALL=(ALL) NOPASSWD: /usr/bin/id # vim, less, EDIT\n", "", nil, 0},
 		{"tab before arguments", "alice ALL=(ALL) NOPASSWD: /usr/bin/less\t/var/log/*\n", "", []string{"alice /usr/bin/less /var/log/*"}, 0},
@@ -601,5 +604,137 @@ func TestAuditRootExecWritableOnlyUnreadSkips(t *testing.T) {
 	result := auditFileRootExec(auditFacts{RootExec: auditRootExec{Found: true, Unread: []string{"/var/spool/cron/crontabs/root"}, UnreadErr: fs.ErrPermission}})
 	if result.Status != StatusSkip || len(result.Warnings) != 1 || result.Warnings[0] != T("audit.file.root_exec_unread", 1, "/var/spool/cron/crontabs/root") {
 		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestAuditKernelLSMAppArmorProfiles(t *testing.T) {
+	const list = "capability,yama,apparmor\n"
+	for _, test := range []struct {
+		name     string
+		profiles string
+		readable bool
+		want     Status
+		warnings int
+	}{
+		{"an enforce profile", "/usr/sbin/cupsd (enforce)\nfirefox (complain)\n", true, StatusPass, 0},
+		{"complain profiles only", "firefox (complain)\nsnap.x (unconfined)\n", true, StatusWarn, 0},
+		{"no profile", "\n", true, StatusWarn, 0},
+		{"profile list unreadable", "", false, StatusPass, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			files := map[string]string{auditLSMPath: list, auditAppArmorPath: "Y\n"}
+			if test.readable {
+				files[auditAppArmorProfilesPath] = test.profiles
+			}
+			result := auditKernelLSMFor(t, files)
+			if result.Status != test.want || len(result.Warnings) != test.warnings {
+				t.Fatalf("result = %+v", result)
+			}
+			if test.want == StatusWarn && (!strings.Contains(result.Summary, T("audit.kernel.lsm_apparmor_no_enforce")) || result.Next != "aa-status") {
+				t.Fatalf("result = %+v", result)
+			}
+		})
+	}
+}
+
+func TestAuditFileSUIDFollowsSymlinkEntries(t *testing.T) {
+	root := auditFileSUIDRoot(t)
+	writeAuditFile(t, root, "/opt/maint", "x", 0o755|os.ModeSetuid)
+	writeAuditFile(t, root, "/opt/plain", "x", 0o755)
+	if err := os.MkdirAll(filepath.Join(root, "usr/local/bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"maint": "/opt/maint", "again": "../../../opt/maint", "plain": "/opt/plain", "gone": "/opt/missing"} {
+		if err := os.Symlink(target, filepath.Join(root, "usr/local/bin", link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	facts, result := auditFileSUIDFor(t, root, nil, auditSUIDDirLimit)
+	if len(facts.SUID.Files) != 1 || facts.SUID.Files[0].Path != "/opt/maint" || !strings.HasPrefix(facts.SUID.Files[0].Link, "/usr/local/bin/") {
+		t.Fatalf("files = %+v", facts.SUID.Files)
+	}
+	if result.Status != StatusWarn || !strings.Contains(result.Evidence[0].Value, " -> /opt/maint") {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestAuditFileSUIDUnreadablePathDirectoryWarns(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	root := auditFileSUIDRoot(t)
+	writeAuditFile(t, root, "/usr/bin/passwd", "x", 0o755|os.ModeSetuid)
+	writeAuditFile(t, root, "/usr/local/sbin/x", "x", 0o755)
+	closed := filepath.Join(root, "usr/local")
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+	facts, result := auditFileSUIDFor(t, root, nil, auditSUIDDirLimit)
+	if len(facts.SUID.Unread) == 0 || result.Status != StatusPass || len(result.Warnings) != 1 {
+		t.Fatalf("unread = %q, result = %+v", facts.SUID.Unread, result)
+	}
+}
+
+func TestAuditRootExecWritableChecksEveryDirectoryOnThePath(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		setup  func(t *testing.T, root string)
+		target string
+		note   string
+	}{
+		{"writable grandparent", func(t *testing.T, root string) {
+			writeAuditFile(t, root, "/opt/job/run", "x", 0o755)
+			if err := os.Chmod(filepath.Join(root, "opt"), 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}, "/opt/job/run", T("audit.file.root_exec_dir_world", "/opt")},
+		{"writable directory that holds the symlink", func(t *testing.T, root string) {
+			writeAuditFile(t, root, "/opt/secure/job", "x", 0o755)
+			if err := os.MkdirAll(filepath.Join(root, "srv/links"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("/opt/secure/job", filepath.Join(root, "srv/links/job")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(root, "srv/links"), 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}, "/srv/links/job", T("audit.file.root_exec_dir_world", "/srv/links")},
+		{"grandparent owned by another user", func(t *testing.T, root string) {
+			writeAuditFile(t, root, "/user-home/app/run", "x", 0o755)
+		}, "/user-home/app/run", T("audit.file.root_exec_dir_owner", "/user-home", 1000)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			test.setup(t, root)
+			writeAuditFile(t, root, "/etc/crontab", "* * * * * root "+test.target+"\n", 0o644)
+			_, result := auditRootExecFor(t, root)
+			if result.Status != StatusFail || !strings.Contains(result.Evidence[0].Value, test.note) {
+				t.Fatalf("result = %+v", result)
+			}
+		})
+	}
+}
+
+func TestAuditRootExecWritableEmptyExecStartResets(t *testing.T) {
+	unit := "[Service]\nExecStartPre=/opt/pre\nExecStart=/opt/old\nExecStart=\nExecStart=/usr/bin/safe\n"
+	commands, root := auditRootExecUnit(unit)
+	var paths []string
+	for _, command := range commands {
+		paths = append(paths, command[1])
+	}
+	if !root || !slices.Equal(paths, []string{"/opt/pre", "/usr/bin/safe"}) {
+		t.Fatalf("commands = %q, root = %t", paths, root)
+	}
+}
+
+func TestAuditRootExecWritableCronDirectorySkipsNonExecutable(t *testing.T) {
+	root := t.TempDir()
+	writeAuditFile(t, root, "/etc/cron.daily/logrotate", "#!/bin/sh\n", 0o755)
+	writeAuditFile(t, root, "/etc/cron.daily/notes.txt", "memo", 0o666)
+	facts, result := auditRootExecFor(t, root)
+	if paths := auditRootExecPaths(facts); !slices.Equal(paths, []string{"/etc/cron.daily/logrotate"}) || result.Status != StatusPass {
+		t.Fatalf("paths = %q, result = %+v", paths, result)
 	}
 }

@@ -123,10 +123,10 @@ audit:
     root_exec_none: "cron 파일과 /etc/systemd/system 디렉터리 없음"
     root_exec_file_world: "다른 사용자가 파일에 쓸 수 있음"
     root_exec_file_owner: "파일 소유자가 root가 아닌 uid %d"
-    root_exec_dir_world: "다른 사용자가 부모 디렉터리 %s에 쓸 수 있음"
-    root_exec_dir_owner: "부모 디렉터리 %s의 소유자가 root가 아닌 uid %d"
+    root_exec_dir_world: "경로의 디렉터리 %s에 다른 사용자가 쓸 수 있음"
+    root_exec_dir_owner: "경로의 디렉터리 %s의 소유자가 root가 아닌 uid %d"
     root_exec_file_group: "group이 파일에 쓸 수 있음"
-    root_exec_dir_group: "group이 부모 디렉터리 %s에 쓸 수 있음"
+    root_exec_dir_group: "경로의 디렉터리 %s에 group이 쓸 수 있음"
     root_exec_unjudged: "root 작업 명령 %d개는 절대 경로가 아니거나 경로에 변수가 있거나 실행할 파일이 없어 판정하지 않았습니다: %s"
     root_exec_unread: "작업 파일, 디렉터리, 대상 %d개를 읽지 못해 확인하지 않았습니다: %s"
   login:
@@ -235,6 +235,8 @@ audit:
     lsm_none: "LSM 목록에 apparmor와 selinux 없음"
     lsm_apparmor_off: "apparmor 꺼짐 (enabled %s)"
     lsm_apparmor_unread: "apparmor 상태 읽지 못함 (%s)"
+    lsm_apparmor_no_enforce: "apparmor에 enforce 모드인 프로필 없음"
+    lsm_apparmor_profiles_unread: "apparmor 프로필 목록을 읽지 못해(%s) 모듈 상태만으로 판정했습니다"
     lsm_selinux_unread: "selinux 상태 읽지 못함 (%s)"
     lsm_selinux_off: "selinux permissive 모드 (enforce 0)"
   ctr:

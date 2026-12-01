@@ -1149,7 +1149,8 @@ func readSudoersFile(root, path string, depth int, sudoers *auditSudoers) error 
 		keyword, definitions := sudoCutField(line)
 		switch keyword {
 		case "Cmnd_Alias", "Cmd_Alias":
-			readSudoCmndAliases(definitions, sudoers.aliases)
+			// 정의 뒤의 '#' 주석을 떼지 않으면 주석이 마지막 명령의 인자로 읽힌다.
+			readSudoCmndAliases(strings.Join(sudoSplitSpecs(definitions), ","), sudoers.aliases)
 		case "User_Alias", "Host_Alias", "Runas_Alias":
 		default:
 			users, specs, found := strings.Cut(line, "=")

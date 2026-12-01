@@ -123,10 +123,10 @@ audit:
     root_exec_none: "no cron file and no /etc/systemd/system directory"
     root_exec_file_world: "other users can write the file"
     root_exec_file_owner: "the file is owned by uid %d, not root"
-    root_exec_dir_world: "other users can write the parent directory %s"
-    root_exec_dir_owner: "the parent directory %s is owned by uid %d, not root"
+    root_exec_dir_world: "other users can write the directory %s on the path"
+    root_exec_dir_owner: "the directory %s on the path is owned by uid %d, not root"
     root_exec_file_group: "a group can write the file"
-    root_exec_dir_group: "a group can write the parent directory %s"
+    root_exec_dir_group: "a group can write the directory %s on the path"
     root_exec_unjudged: "%d root job commands have no absolute path, have a variable in the path, or run a missing file, so edc did not judge them: %s"
     root_exec_unread: "could not read %d job files, directories, or targets, so they are not checked: %s"
   login:
@@ -235,6 +235,8 @@ audit:
     lsm_none: "neither apparmor nor selinux in the LSM list"
     lsm_apparmor_off: "apparmor is disabled (enabled %s)"
     lsm_apparmor_unread: "apparmor state unreadable (%s)"
+    lsm_apparmor_no_enforce: "apparmor has no profile in enforce mode"
+    lsm_apparmor_profiles_unread: "apparmor profiles not read (%s), so edc judged the module state only"
     lsm_selinux_unread: "cannot read selinux state (%s)"
     lsm_selinux_off: "selinux is permissive (enforce 0)"
   ctr:

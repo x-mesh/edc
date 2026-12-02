@@ -435,11 +435,13 @@ type topSample struct {
 	MemoryPressureSupported bool    `json:"memory_pressure_supported"`
 	SwapOut                 float64 `json:"swap_out_bytes_per_s"`
 	// Thermal은 macOS의 열 압박 단계(nominal, moderate, heavy, trapping, sleeping)다. 아래 셋은 Linux의 CPU package 스로틀
-	// 시간 비율과 가장 높은 온도(Linux는 thermal zone, macOS는 columns에 temp를 골랐을 때 SoC 다이 센서), 그리고 가장 바쁜
-	// GPU의 사용률이다. 읽지 못한 host에서는 빠진다.
+	// 시간 비율과 가장 높은 thermal zone 온도, 그리고 가장 바쁜
+	// GPU의 사용률이다. CPUTempC와 GPUTempC는 macOS에서 temp를 골랐을 때 SMC CPU 키와 GPU 키의 평균이다. 기록 DB에는 넣지 않는다. 읽지 못한 host에서는 빠진다.
 	Thermal        string   `json:"thermal,omitempty"`
 	CPUThrottlePct *float64 `json:"cpu_throttle_pct,omitempty"`
 	TempC          *float64 `json:"temp_c,omitempty"`
+	CPUTempC       *float64 `json:"cpu_temp_c,omitempty"`
+	GPUTempC       *float64 `json:"gpu_temp_c,omitempty"`
 	GPUBusyPct     *float64 `json:"gpu_busy_pct,omitempty"`
 	// SwapUsed와 SwapTotal은 지금 쓰는 swap과 swap 전체 크기다. 읽지 못하면 빠진다.
 	SwapUsed  *uint64 `json:"swap_used_bytes,omitempty"`
@@ -654,6 +656,7 @@ func newTopSample(details hostDetails, at time.Time, rate resourceRate) topSampl
 		return &rounded
 	}
 	sample.CPUThrottlePct, sample.TempC, sample.GPUBusyPct = optional(rate.ThrottlePercent, rate.ThrottleValid), optional(rate.TempC, rate.TempValid), optional(rate.GPUBusy, rate.GPUValid)
+	sample.CPUTempC, sample.GPUTempC = optional(rate.CPUTempC, rate.CPUTempValid), optional(rate.GPUTempC, rate.GPUTempValid)
 	if rate.SwapUsageValid {
 		used, total := rate.SwapUsed, rate.SwapTotal
 		sample.SwapUsed, sample.SwapTotal = &used, &total

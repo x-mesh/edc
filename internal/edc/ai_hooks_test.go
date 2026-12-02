@@ -246,3 +246,42 @@ func TestAISessionsModelAlertsOnlyOnNewRequests(t *testing.T) {
 		t.Fatalf("the first session must be selected: %q", model.selected)
 	}
 }
+
+// Claude Code는 UserPromptSubmit hook이 2로 끝나면 사용자의 입력을 막는다. 설정 파일에 오타가 있어도 hook과
+// statusline은 설정을 읽지 않고 실행해야 한다.
+func TestAgentCommandsRunWithAnInvalidConfig(t *testing.T) {
+	configHome, stateHome := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	if err := os.MkdirAll(filepath.Dir(configPath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath(), []byte("[defaults.top]\ncolumns = 'cpu,sd'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run([]string{"version"}, "dev"); code != 2 {
+		t.Fatalf("other commands still reject the config, got %d", code)
+	}
+	input := filepath.Join(t.TempDir(), "input.json")
+	if err := os.WriteFile(input, []byte(`{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"hi"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := os.Open(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	saved := os.Stdin
+	os.Stdin = stdin
+	defer func() { os.Stdin = saved }()
+	if code := Run([]string{"ai", "hook", "claude"}, "dev"); code != 0 {
+		t.Fatalf("hook exit %d, want 0", code)
+	}
+	events, err := readAIHookEvents(filepath.Join(stateHome, "edc", aiEventsName))
+	if err != nil || len(events) != 1 || events[0].Event != "UserPromptSubmit" {
+		t.Fatalf("hook events %v, %v", events, err)
+	}
+	if code := Run([]string{"ai", "statusline", "--", "true"}, "dev"); code != 0 {
+		t.Fatalf("statusline exit %d, want 0", code)
+	}
+}

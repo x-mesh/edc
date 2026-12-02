@@ -36,6 +36,12 @@ func Run(args []string, version string) int {
 		activeLang = resolveLanguage(os.Getenv(languageEnv), readConfigLanguageAt(configPath()))
 		return runSetup(args[1:])
 	}
+	// Claude Code와 Codex가 부르는 hook과 statusline은 설정을 쓰지 않으므로 설정 파일을 읽기 전에 실행한다.
+	// 설정 오류로 2를 내면 Claude Code가 UserPromptSubmit에서 사용자의 입력을 막는다.
+	if len(args) > 1 && args[0] == "ai" && (args[1] == "hook" || args[1] == "statusline") {
+		activeLang = resolveLanguage(os.Getenv(languageEnv), readConfigLanguageAt(configPath()))
+		return runAI(args[1:], version)
+	}
 	config, err := loadConfigAt(configPath())
 	if err != nil {
 		activeLang = resolveLanguage(os.Getenv(languageEnv), readConfigLanguageAt(configPath()))

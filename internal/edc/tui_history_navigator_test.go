@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,7 +97,20 @@ func TestHistoryNavigatorRunListOverviewAndInlineDetail(t *testing.T) {
 	}
 }
 
-func TestHistoryNavigatorMenuPushesScreensAndReturns(t *testing.T) {
+func historyNavigatorKey(t *testing.T, navigator historyNavigator, keys ...tea.KeyPressMsg) historyNavigator {
+	t.Helper()
+	for _, key := range keys {
+		next, _ := navigator.Update(key)
+		navigator = next.(historyNavigator)
+	}
+	return navigator
+}
+
+func TestHistoryNavigatorTabsSwitchScreensAndReturn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("NO_COLOR", "1")
+
 	path := filepath.Join(t.TempDir(), "history.db")
 	recorder := topHistoryFixture(t, path)
 	if err := recorder.Record(historyFixtureSample(1, 20, topProcess{PID: 1})); err != nil {
@@ -115,71 +129,158 @@ func TestHistoryNavigatorMenuPushesScreensAndReturns(t *testing.T) {
 		t.Fatal(err)
 	}
 	navigator := newHistoryNavigator(db, path, newHistoryListBrowser(path, data))
-	next, _ := navigator.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	next, _ := navigator.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	navigator = next.(historyNavigator)
-	menu, ok := navigator.current().(historyMenuBrowser)
-	if !ok {
-		t.Fatalf("menu=%T", navigator.current())
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: '2', Text: "2"})
+	if _, ok := navigator.current().(logHistoryBrowser); !ok || navigator.active != 1 {
+		t.Fatalf("2 opened %T on tab %d", navigator.current(), navigator.active)
 	}
-	menu.selected = 1
-	navigator.stack[len(navigator.stack)-1] = menu
-	next, _ = navigator.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	navigator = next.(historyNavigator)
+	view := strings.Split(navigator.View().Content, "\n")
+	if len(view) != 30 || !strings.Contains(view[0], "[2 "+T("history.tabs.log")+"]") {
+		t.Fatalf("tab bar=%q lines=%d", view[0], len(view))
+	}
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if _, ok := navigator.current().(historyReviewBrowser); !ok || navigator.active != 0 {
+		t.Fatalf("Esc on the log tab went to %T on tab %d", navigator.current(), navigator.active)
+	}
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: '5', Text: "5"})
 	if _, ok := navigator.current().(historyOverviewBrowser); !ok {
-		t.Fatalf("overview=%T", navigator.current())
+		t.Fatalf("5 opened %T", navigator.current())
 	}
-	next, _ = navigator.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-	navigator = next.(historyNavigator)
-	if _, ok := navigator.current().(historyMenuBrowser); !ok {
-		t.Fatal("Esc did not return to menu")
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if navigator.active != 0 {
+		t.Fatal("Esc on the overview tab did not return to the run list")
 	}
-	menu = navigator.current().(historyMenuBrowser)
-	menu.selected = 4
-	navigator.stack[len(navigator.stack)-1] = menu
-	next, _ = navigator.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	navigator = next.(historyNavigator)
-	if _, ok := navigator.current().(logHistoryBrowser); !ok {
-		t.Fatalf("log=%T", navigator.current())
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: tea.KeyTab}, tea.KeyPressMsg{Code: tea.KeyTab})
+	if _, ok := navigator.current().(historyTrendBrowser); !ok || navigator.active != 2 {
+		t.Fatalf("Tab Tab opened %T on tab %d", navigator.current(), navigator.active)
 	}
-	next, _ = navigator.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-	navigator = next.(historyNavigator)
-	if _, ok := navigator.current().(historyMenuBrowser); !ok {
-		t.Fatal("Esc did not return from log")
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: '4', Text: "4"})
+	if growth, ok := navigator.current().(historyReviewBrowser); !ok || growth.growthOptions == nil || !growth.hosted {
+		t.Fatalf("4 opened %T", navigator.current())
 	}
-	menu = navigator.current().(historyMenuBrowser)
-	menu.selected = 5
-	navigator.stack[len(navigator.stack)-1] = menu
-	next, _ = navigator.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	navigator = next.(historyNavigator)
-	if notice := navigator.current().(historyMenuBrowser).notice; notice != T("history.menu.export_snapshot_only") {
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	if navigator.active != 2 {
+		t.Fatalf("Shift+Tab went to tab %d", navigator.active)
+	}
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: '1', Text: "1"}, tea.KeyPressMsg{Code: 'e', Text: "e"})
+	if notice := navigator.current().(historyReviewBrowser).notice; notice != T("history.list_browser.export_snapshot_only") {
 		t.Fatalf("export notice=%q", notice)
 	}
-	snapshotDBPath := filepath.Join(t.TempDir(), "snapshot.db")
-	snapshotDB, err := openHistoryDB(snapshotDBPath, true)
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if prune, ok := navigator.current().(historyReviewBrowser); !ok || !prune.prune || len(navigator.stack) != 2 {
+		t.Fatalf("x opened %T", navigator.current())
+	}
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: '3', Text: "3"})
+	if navigator.active != 0 {
+		t.Fatal("a digit switched tabs from a pushed screen")
+	}
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if len(navigator.stack) != 1 || navigator.current().(historyReviewBrowser).prune {
+		t.Fatal("Esc did not return from prune")
+	}
+	snapshot := newHistoryListBrowser("snapshot.db", historyReviewData{entries: []historyReviewEntry{{id: "snap-run", command: historySnapshotCommand, cells: make([]string, 6)}}})
+	next, _, err = snapshot.navigate("e", nil, "snapshot.db")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := snapshotDB.Exec("INSERT INTO runs(id,command,hostname,started_ns,status,payload) VALUES ('snapshot','snapshot','host',0,'finished','{}')"); err != nil {
-		t.Fatal(err)
-	}
-	snapshotMenu := newHistoryMenuBrowser(snapshotDB, snapshotDBPath, "snapshot")
-	snapshotMenu.selected = 5
-	next, _, err = snapshotMenu.navigate("enter", snapshotDB, snapshotDBPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshotDB.Close()
-	menu = next.(historyMenuBrowser)
-	if !strings.Contains(menu.notice, "snapshot") {
-		t.Fatalf("snapshot export=%q", menu.notice)
+	if notice := next.(historyReviewBrowser).notice; notice != fmt.Sprintf(T("history.list_browser.export_notice"), "snap-run", "snapshot.db") {
+		t.Fatalf("snapshot export=%q", notice)
 	}
 }
 
-func TestHistoryListStandaloneIgnoresMenuKey(t *testing.T) {
+func TestHistoryNavigatorTabsWorkWithoutRuns(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "history.db")
+	db, err := openHistoryDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	navigator := newHistoryNavigator(db, path, newHistoryListBrowser(path, historyReviewData{}))
+	next, _ := navigator.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	navigator = next.(historyNavigator)
+	for tab := range historyTabKeys {
+		if navigator.active != tab || navigator.notice != "" {
+			t.Fatalf("tab %d active=%d notice=%q", tab, navigator.active, navigator.notice)
+		}
+		if lines := strings.Split(navigator.View().Content, "\n"); len(lines) > 24 || !strings.Contains(lines[0], "["+fmt.Sprint(tab+1)+" ") {
+			t.Fatalf("tab %d rendered %d lines", tab, len(lines))
+		}
+		if tab == 2 {
+			if _, ok := navigator.current().(historyTabMessage); !ok {
+				t.Fatalf("empty trend tab=%T", navigator.current())
+			}
+		}
+		navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: tea.KeyTab})
+	}
+	if navigator.active != 0 {
+		t.Fatalf("Tab did not wrap: %d", navigator.active)
+	}
+}
+
+func TestHistoryNavigatorKeepsKeysForLogDeletionPrompt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	navigator := newHistoryNavigator(nil, "history.db", newHistoryListBrowser("history.db", historyReviewData{}))
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: '2', Text: "2"})
+	browser := navigator.current().(logHistoryBrowser)
+	browser.confirm = &logHistoryDeletion{}
+	navigator.stack[0] = browser
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: '1', Text: "1"})
+	if navigator.active != 1 {
+		t.Fatal("a digit switched tabs while the log deletion waited for y")
+	}
+	if navigator.current().(logHistoryBrowser).confirm != nil {
+		t.Fatal("the digit did not answer the deletion prompt")
+	}
+}
+
+// 로그 탭의 상세와 확장 화면은 첫 화면이 아니다. Tab과 숫자는 탭을 바꾸지 않는다.
+func TestHistoryNavigatorKeepsTabKeysInLogDetail(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, state := range []string{"detail", "expanded"} {
+		navigator := newHistoryNavigator(nil, "history.db", newHistoryListBrowser("history.db", historyReviewData{}))
+		navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: '2', Text: "2"})
+		browser := navigator.current().(logHistoryBrowser)
+		browser.detail, browser.expanded = state == "detail", state == "expanded"
+		navigator.stack[0] = browser
+		for _, key := range []tea.KeyPressMsg{{Code: '1', Text: "1"}, {Code: tea.KeyTab}} {
+			navigator = historyNavigatorKey(t, navigator, key)
+			if navigator.active != 1 {
+				t.Fatalf("%s: %q switched to tab %d", state, key.String(), navigator.active)
+			}
+		}
+	}
+}
+
+// 정리는 database 전체가 대상이라 실행 목록이 비어도 x로 연다.
+func TestHistoryNavigatorOpensPruneFromEmptyRunList(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "history.db")
+	db, err := openHistoryDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	navigator := newHistoryNavigator(db, path, newHistoryListBrowser(path, historyReviewData{}))
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if prune, ok := navigator.current().(historyReviewBrowser); !ok || !prune.prune || len(navigator.stack) != 2 {
+		t.Fatalf("x on an empty run list opened %T, stack %d", navigator.current(), len(navigator.stack))
+	}
+}
+
+func TestHistoryListStandaloneIgnoresNavigatorKeys(t *testing.T) {
 	model := newHistoryListBrowser("history.db", historyReviewData{entries: []historyReviewEntry{{id: "run", command: "top", cells: make([]string, 6)}}})
-	next, _ := model.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
-	if _, ok := next.(historyReviewBrowser); !ok {
-		t.Fatalf("m opened %T", next)
+	for _, key := range []tea.KeyPressMsg{{Code: 'x', Text: "x"}, {Code: 'e', Text: "e"}, {Code: tea.KeyTab}} {
+		next, _ := model.Update(key)
+		if browser, ok := next.(historyReviewBrowser); !ok || browser.prune || browser.notice != "" {
+			t.Fatalf("%s opened %T", key.String(), next)
+		}
 	}
 }
 

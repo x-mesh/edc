@@ -92,6 +92,7 @@ func TestTraceSubHelpShowsOnlyItsOwnPart(t *testing.T) {
 }
 
 func TestTraceSubHelpEntryPoints(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	run := func(args ...string) (int, string, string) {
 		t.Helper()
 		out, err := os.CreateTemp(t.TempDir(), "stdout")

@@ -88,7 +88,7 @@ type resourceSnapshot struct {
 	Thermal       topThermal
 	ThrottleMS    uint64
 	ThrottleValid bool
-	// TempC는 Linux thermal zone 중 가장 높은 온도다. GPUBusy는 GPU가 일한 시간 비율이다. macOS는 IOAccelerator가, Linux는
+	// TempC는 Linux에서 thermal zone 중 가장 높은 온도이고, macOS에서 top columns에 temp를 골랐을 때 SoC 다이 센서 중 가장 높은 온도다. GPUBusy는 GPU가 일한 시간 비율이다. macOS는 IOAccelerator가, Linux는
 	// amdgpu의 gpu_busy_percent가 준다. 여러 GPU면 가장 바쁜 값이다.
 	TempC     float64
 	TempValid bool

@@ -571,7 +571,7 @@ func validateConfig(config edcConfig) error {
 	}
 	if d.Top.Columns != nil && *d.Top.Columns != "" {
 		if _, err := parseTopColumns(*d.Top.Columns); err != nil {
-			return invalidConfig("defaults.top.columns", "must be all, or net, cpu, mem, disk, psi, ai with an optional +, comma-separated, each once")
+			return invalidConfig("defaults.top.columns", "must be all, or net, cpu, mem, disk, psi, ai, temp with an optional +, comma-separated, each once")
 		}
 	}
 	if d.Top.ProcessSort != nil && *d.Top.ProcessSort != "" {

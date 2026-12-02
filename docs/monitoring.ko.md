@@ -141,6 +141,8 @@ macOS에서는 `psi` 박스를 생략하고 안내를 보입니다. macOS의 mem
 
 목록에 `ai`를 넣으면 `claude` 그룹과 `codex` 그룹에 두 도구의 요청이 보입니다. 행마다 직전 행 뒤부터 그 행 시각까지 들어온 요청을 세므로, 같은 줄의 다른 열과 견줄 수 있습니다. 그룹마다 `req`는 요청 수이고, `tok`은 새 입력과 출력을 더한 token으로 `edc ai`의 `total`과 같은 값입니다. prompt cache에서 읽은 token은 넣지 않고, 0은 `·`로 보입니다. Claude Code는 응답이 끝난 뒤 기록을 쓰고 edc는 2초마다 읽으므로, 가장 최근 행은 2~3초 뒤에 값이 채워집니다. `all`에는 `ai`가 들지 않고, 목록에 `ai`가 있을 때만 Claude와 Codex 대화 기록을 읽습니다.
 
+목록에 `temp`를 넣으면 `temp` 그룹에 열 하나가 보입니다. `max`는 가장 높은 온도이고 `48°C`처럼 보입니다. Linux에서는 thermal zone 중 가장 높은 온도이고, macOS에서는 SoC 다이 센서 중 가장 높은 온도입니다. `all`에는 `temp`가 들지 않습니다. macOS에서는 센서를 읽으면 표본마다 20ms쯤 더 걸리므로 목록에 `temp`가 있을 때만 읽고, 그때 cpu 패널 머리줄에도 같은 값이 보입니다. 센서는 IOKit HID 이벤트 시스템으로 읽으므로 `sudo`가 필요 없습니다. `PMU tdie` 센서만 쓰며 M4 Max에서 확인했습니다. Intel Mac이나 가상 머신처럼 이 센서가 없는 Mac에서는 열에 `—`가 보입니다.
+
 ```toml
 [defaults.top]
 split = "net,disk"
@@ -234,7 +236,7 @@ Linux에서는 `n` 화면에 conntrack 사용률(`ct%`), listen overflow/s(`list
 edc top --count 5 --json -
 ```
 
-각 줄에는 `time`, `hostname`, `cores`, 초당 byte 단위 network·disk rate, 퍼센트 단위 CPU 값, `load1`, `memory_pct`, 초당 byte 단위 `swap_out_bytes_per_s`가 들어갑니다. macOS와 Linux 모두 network errors·drops와 disk IOPS·await를 내보냅니다. Linux에서는 disk busy, PSI `some avg10`, memory·I/O PSI `full avg10`도 추가되며, `*_health_supported`, `disk_busy_supported`, `psi_supported`가 지원 여부를 표시합니다. `memory_pressure_supported`는 host가 memory 압박 단계를 알려 줬는지를 표시하고, 그때 macOS는 `memory_pressure`(`normal`, `warn`, `critical`)를 추가합니다. macOS는 열 압박 단계 `thermal`(`nominal`, `moderate`, `heavy`, `trapping`, `sleeping`)을, Linux는 CPU package가 열 때문에 속도를 낮춘 시간 비율 `cpu_throttle_pct`와 가장 높은 thermal zone 온도 `temp_c`를 추가합니다. `gpu_busy_pct`는 가장 바쁜 GPU의 사용률이며 macOS는 IOAccelerator에서, Linux는 amdgpu의 `gpu_busy_percent`에서 읽습니다. host가 주지 않는 값은 생략합니다. cpu 패널도 같은 값을 보이며, `thermal`이 `heavy` 이상이면 경고합니다. `--json`은 표와 헤더를 없앱니다.
+각 줄에는 `time`, `hostname`, `cores`, 초당 byte 단위 network·disk rate, 퍼센트 단위 CPU 값, `load1`, `memory_pct`, 초당 byte 단위 `swap_out_bytes_per_s`가 들어갑니다. macOS와 Linux 모두 network errors·drops와 disk IOPS·await를 내보냅니다. Linux에서는 disk busy, PSI `some avg10`, memory·I/O PSI `full avg10`도 추가되며, `*_health_supported`, `disk_busy_supported`, `psi_supported`가 지원 여부를 표시합니다. `memory_pressure_supported`는 host가 memory 압박 단계를 알려 줬는지를 표시하고, 그때 macOS는 `memory_pressure`(`normal`, `warn`, `critical`)를 추가합니다. macOS는 열 압박 단계 `thermal`(`nominal`, `moderate`, `heavy`, `trapping`, `sleeping`)을, Linux는 CPU package가 열 때문에 속도를 낮춘 시간 비율 `cpu_throttle_pct`와 가장 높은 thermal zone 온도 `temp_c`를 추가합니다. macOS에서도 `defaults.top.columns`에 `temp`가 있으면 SoC 다이 센서 중 가장 높은 온도를 `temp_c`로 추가합니다. `gpu_busy_pct`는 가장 바쁜 GPU의 사용률이며 macOS는 IOAccelerator에서, Linux는 amdgpu의 `gpu_busy_percent`에서 읽습니다. host가 주지 않는 값은 생략합니다. cpu 패널도 같은 값을 보이며, `thermal`이 `heavy` 이상이면 경고합니다. `--json`은 표와 헤더를 없앱니다.
 
 ## Top process 필터
 

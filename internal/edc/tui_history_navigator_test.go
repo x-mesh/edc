@@ -648,3 +648,75 @@ func TestHistoryOverviewNavigatorLogWarningAndStandalone(t *testing.T) {
 		t.Fatalf("standalone l=%T handled=%v", next, handled)
 	}
 }
+
+func TestHistoryNavigatorPruneDeletesAndStays(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	path := filepath.Join(t.TempDir(), "history.db")
+	writer, err := openHistoryDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-100 * 24 * time.Hour).UnixNano()
+	for _, id := range []string{"old-a", "old-b"} {
+		if _, err := writer.Exec("INSERT INTO runs(id,command,hostname,started_ns,ended_ns,status,payload) VALUES (?,'top','host',?,?,'finished','{}')", id, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer.Close()
+	db, err := openHistoryDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	data, err := historyListReviewData(db, historyOptions{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	navigator := newHistoryNavigator(db, path, newHistoryListBrowser(path, data))
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	prune := navigator.current().(historyReviewBrowser)
+	if prune.loadPrune == nil || len(prune.selectedIDs()) != 2 {
+		t.Fatalf("prune loader=%v checked=%v", prune.loadPrune != nil, prune.selectedIDs())
+	}
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: ' ', Text: " "}, tea.KeyPressMsg{Code: 'd', Text: "d"})
+	next, command := navigator.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	navigator = next.(historyNavigator)
+	if command == nil {
+		t.Fatal("y returned no deletion")
+	}
+	msg := command()
+	if _, ok := msg.(tea.QuitMsg); ok {
+		t.Fatal("y quit instead of deleting")
+	}
+	next, command = navigator.Update(msg)
+	navigator = next.(historyNavigator)
+	var remaining []string
+	rows, err := db.Query("SELECT id FROM runs ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		rows.Scan(&id)
+		remaining = append(remaining, id)
+	}
+	rows.Close()
+	if strings.Join(remaining, ",") != "old-b" {
+		t.Fatalf("remaining runs=%v", remaining)
+	}
+	if notice := navigator.current().(historyReviewBrowser).notice; notice != T("history.prune.done", 1, 0) {
+		t.Fatalf("notice=%q", notice)
+	}
+	if command == nil {
+		t.Fatal("deletion did not reload the candidates")
+	}
+	next, _ = navigator.Update(command())
+	navigator = next.(historyNavigator)
+	if entries := navigator.current().(historyReviewBrowser).data.entries; len(entries) != 1 || entries[0].id != "old-b" {
+		t.Fatalf("reloaded entries=%v", entries)
+	}
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if entries := navigator.current().(historyReviewBrowser).data.entries; len(navigator.stack) != 1 || len(entries) != 0 && entries[0].id == "old-a" {
+		t.Fatalf("run list after Esc=%v", entries)
+	}
+}

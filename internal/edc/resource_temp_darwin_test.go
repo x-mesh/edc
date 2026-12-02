@@ -11,20 +11,20 @@ func TestDarwinTemperatureReadsOnlyWhenOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.TempValid {
-		t.Fatalf("temperature read while off: %v", snapshot.TempC)
+	if snapshot.TempValid || snapshot.CPUTempValid || snapshot.GPUTempValid {
+		t.Fatalf("temperature read while off: %v %v %v", snapshot.TempC, snapshot.CPUTempC, snapshot.GPUTempC)
 	}
 	topMacOSTemperature.Store(true)
-	celsius, ok := readDarwinDieTemperature()
-	if !ok {
-		// Intel Mac과 macOS VM에는 다이 센서가 없다.
-		t.Skip("no SoC die sensor on this host")
+	cpu, cpuOK, gpu, gpuOK := readDarwinCPUGPUTemperature()
+	if !cpuOK {
+		// darwinSMCKeys의 키가 없는 Mac(이전 칩, Intel Mac, VM)은 값이 없다.
+		t.Skip("no SMC CPU temperature key on this host")
 	}
-	if celsius <= 0 || celsius > darwinTempMax {
-		t.Fatalf("die temperature %v", celsius)
+	if !darwinTempPlausible(cpu) || (gpuOK && !darwinTempPlausible(gpu)) {
+		t.Fatalf("cpu %v gpu %v %v", cpu, gpu, gpuOK)
 	}
 	snapshot, err = collectResourceSnapshot()
-	if err != nil || !snapshot.TempValid || !(snapshot.TempC > 0 && snapshot.TempC <= darwinTempMax) {
-		t.Fatalf("snapshot temp %v valid %v (%v)", snapshot.TempC, snapshot.TempValid, err)
+	if err != nil || !snapshot.CPUTempValid || !darwinTempPlausible(snapshot.CPUTempC) {
+		t.Fatalf("snapshot cpu temp %v valid %v (%v)", snapshot.CPUTempC, snapshot.CPUTempValid, err)
 	}
 }

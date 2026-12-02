@@ -281,11 +281,14 @@ var topColumnGroupNames = []struct{ name, group string }{
 	{"net", "network"}, {"cpu", "cpu"}, {"mem", "mem"}, {"disk", "disk"}, {"psi", "psi"}, {"ai", topAIColumnGroup}, {"temp", topTempColumnGroup},
 }
 
-// topTempColumnGroup은 가장 높은 온도 한 칸이다. Linux는 thermal zone, macOS는 SoC 다이 센서 값이다.
+// topTempColumnGroup은 온도 칸이다. Linux는 가장 높은 thermal zone 한 칸이고, CPU 온도인지 알 수 없어 max라고 쓴다.
+// macOS는 SMC 키 평균인 cpu와 gpu 두 칸이다.
 const topTempColumnGroup = "temp"
 
 var topTempColumns = []topAllColumn{
-	{group: topTempColumnGroup, title: "max", width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.TempValid, "%.0f°C", rate.TempC) }},
+	{group: topTempColumnGroup, title: "max", host: topColumnLinuxOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.TempValid, "%.0f°C", rate.TempC) }},
+	{group: topTempColumnGroup, title: "cpu", host: topColumnDarwinOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.CPUTempValid, "%.0f°C", rate.CPUTempC) }},
+	{group: topTempColumnGroup, title: "gpu", host: topColumnDarwinOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.GPUTempValid, "%.0f°C", rate.GPUTempC) }},
 }
 
 // topColumnsReadTemperature는 고른 그룹에 temp가 있는지다. macOS는 이때만 온도 센서를 읽는다.
@@ -557,6 +560,12 @@ func topHeatText(rate resourceRate) string {
 	}
 	if rate.GPUValid {
 		parts = append(parts, fmt.Sprintf("gpu %.0f%%", rate.GPUBusy))
+	}
+	if rate.CPUTempValid {
+		parts = append(parts, fmt.Sprintf("cpu %.0f°C", rate.CPUTempC))
+	}
+	if rate.GPUTempValid {
+		parts = append(parts, fmt.Sprintf("gpu %.0f°C", rate.GPUTempC))
 	}
 	return strings.Join(parts, " ")
 }

@@ -1937,7 +1937,15 @@ func (model topModel) hostLayout() ([]topAllColumn, int) {
 }
 
 func (model topModel) computeHostLayout() ([]topAllColumn, int) {
-	columns, signalWidth := topAllLayoutOf(model.displayWidth(), topAllGroupColumns(model.columnGroups))
+	all := topAllGroupColumns(model.columnGroups)
+	// all 보기는 Linux에서 host 표시를 거르지 않는다. temp 그룹은 OS마다 칸이 달라서 폭을 나누기 전에 다른 OS의 칸을 뺀다.
+	// 그룹을 고르지 않으면 topAllGroupColumns가 전역 목록을 그대로 주지만, 그때는 temp 그룹이 없어 지울 것도 없다.
+	if topColumnsReadTemperature(model.columnGroups) {
+		all = slices.DeleteFunc(slices.Clone(all), func(column topAllColumn) bool {
+			return column.group == topTempColumnGroup && !column.host.shown(model.details.System)
+		})
+	}
+	columns, signalWidth := topAllLayoutOf(model.displayWidth(), all)
 	if model.details.System != "darwin" {
 		return columns, signalWidth
 	}
@@ -1948,6 +1956,15 @@ func (model topModel) computeHostLayout() ([]topAllColumn, int) {
 		}
 	}
 	spare := max(0, model.displayWidth()-topAllLineWidth(kept)-signalWidth)
+	// 기본 배치에서는 다른 열을 다 고른 뒤 남은 폭에 온도 칸이 들어갈 때만 붙인다. 온도 칸이 다른 열의 자리를 빼앗지 않는다.
+	if len(model.columnGroups) == 0 {
+		temps := slices.DeleteFunc(slices.Clone(topTempColumns), func(column topAllColumn) bool { return !column.host.shown(model.details.System) })
+		if need := topAllLineWidth(append(slices.Clone(kept), temps...)) - topAllLineWidth(kept); need <= spare {
+			kept, spare = append(kept, temps...), spare-need
+		}
+	}
+	// 표본은 보이는 온도 칸이 있을 때만 SMC를 읽는다. 폭이 줄어 칸이 빠지면 다음 표본부터 읽지 않는다.
+	topMacOSTemperature.Store(slices.ContainsFunc(kept, func(column topAllColumn) bool { return column.group == topTempColumnGroup }))
 	for index := range kept {
 		extra := spare*(index+1)/len(kept) - spare*index/len(kept)
 		kept[index].width += extra

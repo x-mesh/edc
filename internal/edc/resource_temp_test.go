@@ -5,31 +5,66 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
 
-func TestDarwinDieTemperatureUsesOnlyDieSensors(t *testing.T) {
-	tests := []struct {
-		name     string
-		readings []darwinTempReading
-		want     float64
-		ok       bool
-	}{
-		{"none", nil, 0, false},
-		// M4 Max에서 본 값이다. tcal이 가장 높지만 보정 센서라 쓰지 않는다.
-		{"die max", []darwinTempReading{{"PMU tcal", 51.9}, {"PMU tdie4", 48.7}, {"PMU tdie9", 47.9}, {"NAND CH0 temp", 39}, {"PMU tdev3", 42.4}}, 48.7, true},
-		{"no die sensor", []darwinTempReading{{"PMU tcal", 51.9}, {"NAND CH0 temp", 39}, {"", 40}}, 0, false},
-		{"implausible values", []darwinTempReading{{"PMU tdie1", 0}, {"PMU tdie2", -3}, {"PMU tdie3", 1e6}, {"PMU tdie4", 44.5}}, 44.5, true},
-		// NaN은 모든 비교가 거짓이라 범위 검사를 빠져나가기 쉽다.
-		{"nan first", []darwinTempReading{{"PMU tdie1", math.NaN()}, {"PMU tdie2", 41}}, 41, true},
-		{"only nan", []darwinTempReading{{"PMU tdie1", math.NaN()}}, 0, false},
+func TestDarwinCPUGPUTemperatureFromSMC(t *testing.T) {
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	// M4 Max에서 본 값이다. P 코어 키는 온도, 모두 40.0, -4·4·2.5 같은 작은 값을 돌아가며 낸다.
+	real := []darwinSMCReading{{"Tp01", 58}, {"Tp05", 60}, {"Te05", 52}, {"Te0S", 50}, {"Tg0K", 48}, {"Tg1U", 50}, {"TaFL", 37}}
+	placeholder := []darwinSMCReading{{"Tp01", 40}, {"Tp05", 40}, {"Te05", 52}, {"Te0S", 50}, {"Tg0K", 48}, {"Tg1U", 50}}
+	offsets := []darwinSMCReading{{"Tp01", 4}, {"Tp05", 2.5}, {"Te05", 52}, {"Te0S", 50}, {"Tg0K", 48}, {"Tg1U", 50}}
+	var temps darwinCoreTemps
+	if cpu, cpuOK, gpu, gpuOK := temps.cpuGPU(real, at); !cpuOK || cpu != 55 || !gpuOK || gpu != 49 {
+		t.Fatalf("real: cpu %v %v gpu %v %v", cpu, cpuOK, gpu, gpuOK)
 	}
-	for _, test := range tests {
-		got, ok := darwinDieTemperature(test.readings)
-		if got != test.want || ok != test.ok {
-			t.Fatalf("%s: %v %v, want %v %v", test.name, got, ok, test.want, test.ok)
+	// 온도가 아닌 P 코어 값은 버리고 마지막 P 코어 값을 쓴다.
+	for _, readings := range [][]darwinSMCReading{placeholder, offsets} {
+		if cpu, ok, _, _ := temps.cpuGPU(readings, at.Add(5*time.Second)); !ok || cpu != 55 {
+			t.Fatalf("held: %v %v from %v", cpu, ok, readings)
 		}
+	}
+	// 오래된 P 코어 값은 버린다. E 코어만 평균하면 값이 계단처럼 뛰므로 CPU 값을 내지 않는다. GPU는 그대로다.
+	if cpu, ok, gpu, gpuOK := temps.cpuGPU(placeholder, at.Add(darwinPCoreHold+time.Second)); ok || !gpuOK || gpu != 49 {
+		t.Fatalf("expired: cpu %v %v gpu %v %v", cpu, ok, gpu, gpuOK)
+	}
+	// 처음 읽은 P 코어 값이 온도가 아니어도 같다.
+	var fresh darwinCoreTemps
+	if _, ok, _, _ := fresh.cpuGPU(offsets, at); ok {
+		t.Fatal("no P-core temperature yet must give no CPU value")
+	}
+	// 읽지 못한 키는 NaN으로 온다. P 코어 키 하나라도 못 읽으면 그 묶음을 버리고 마지막 값을 쓴다.
+	var partial darwinCoreTemps
+	partial.cpuGPU(real, at)
+	failed := []darwinSMCReading{{"Tp01", 70}, {"Tp05", math.NaN()}, {"Te05", 52}, {"Te0S", 50}}
+	if cpu, ok, _, _ := partial.cpuGPU(failed, at.Add(time.Second)); !ok || cpu != 55 {
+		t.Fatalf("a partly failed P-core batch must keep the last batch: %v %v", cpu, ok)
+	}
+	// P 코어를 모두 못 읽어도 P 코어 키가 있는 Mac이다. 보존값이 지나면 E 코어만으로 내지 않는다.
+	allFailed := []darwinSMCReading{{"Tp01", math.NaN()}, {"Tp05", math.NaN()}, {"Te05", 52}, {"Te0S", 50}}
+	if _, ok, _, _ := partial.cpuGPU(allFailed, at.Add(darwinPCoreHold+2*time.Second)); ok {
+		t.Fatal("failed P-core reads must not fall back to the E-cores")
+	}
+	// 읽기 함수가 실패한 키도 NaN으로 넘긴다.
+	keys := []darwinSMCKey{{"Tp01", 1}, {"Tp05", 2}, {"Te05", 3}}
+	readings := darwinSMCReadings(keys, func(code uint32) (float64, bool) { return 60, code != 2 })
+	if len(readings) != 3 || !math.IsNaN(readings[1].celsius) || readings[0].celsius != 60 {
+		t.Fatalf("failed reads must stay as NaN: %v", readings)
+	}
+	// P 코어 키가 없는 Mac은 E 코어로 낸다.
+	if cpu, ok, _, _ := fresh.cpuGPU([]darwinSMCReading{{"Te05", 52}, {"Te0S", 50}}, at); !ok || cpu != 51 {
+		t.Fatalf("e-cores only: %v %v", cpu, ok)
+	}
+	// 키가 하나도 없으면 값이 없다. NaN과 범위 밖 값도 온도가 아니다.
+	var empty darwinCoreTemps
+	broken := []darwinSMCReading{{"Tp01", math.NaN()}, {"Tp05", 60}, {"Te05", math.NaN()}, {"Tg0K", 1e6}, {"Tg1U", 0}}
+	if _, cpuOK, _, gpuOK := empty.cpuGPU(broken, at); cpuOK || gpuOK {
+		t.Fatalf("broken readings gave cpu %v gpu %v", cpuOK, gpuOK)
+	}
+	if _, cpuOK, _, gpuOK := empty.cpuGPU(nil, at); cpuOK || gpuOK {
+		t.Fatal("no readings must give no value")
 	}
 }
 
@@ -63,15 +98,50 @@ func TestTopAllViewShowsTheTemperatureColumnOnlyWhenChosen(t *testing.T) {
 		model.details.System, model.view = system, topViewAll
 		for index := range model.rows {
 			model.rows[index].rate.TempC, model.rows[index].rate.TempValid = 47.6, true
+			model.rows[index].rate.CPUTempC, model.rows[index].rate.CPUTempValid = 60.4, true
+			model.rows[index].rate.GPUTempC, model.rows[index].rate.GPUTempValid = 52.2, true
 		}
 		return ansi.Strip(model.View().Content)
 	}
+	// macOS는 SMC 평균인 cpu와 gpu 두 칸이고, Linux는 thermal zone 최댓값인 max 한 칸이다.
+	darwin := render("darwin", "cpu,temp")
+	if strings.Contains(darwin, " max") || strings.Contains(darwin, " 48°C") || !strings.Contains(darwin, " 60°C") || !strings.Contains(darwin, " 52°C") {
+		t.Fatalf("darwin needs only cpu and gpu temperature columns:\n%s", darwin)
+	}
+	linux := render("linux", "cpu,temp")
+	if !strings.Contains(linux, " max") || !strings.Contains(linux, " 48°C") || strings.Contains(linux, " 60°C") || strings.Contains(linux, " 52°C") {
+		t.Fatalf("linux needs one max column and no cpu or gpu column:\n%s", linux)
+	}
 	for _, system := range []string{"darwin", "linux"} {
-		if text := render(system, "cpu,temp"); !strings.Contains(text, " 48°C") {
-			t.Fatalf("%s with temp needs a temperature column:\n%s", system, text)
+		if text := render(system, "cpu,mem"); strings.Contains(text, " 48°C") || strings.Contains(text, " 60°C") || strings.Contains(text, " 52°C") {
+			t.Fatalf("%s with a list without temp must not show a temperature column:\n%s", system, text)
 		}
-		if text := render(system, "all"); strings.Contains(text, " 48°C") {
-			t.Fatalf("%s without temp must not show a temperature column:\n%s", system, text)
+	}
+	if text := render("linux", "all"); strings.Contains(text, " 48°C") {
+		t.Fatalf("linux all must not add the temperature column:\n%s", text)
+	}
+}
+
+// macOS의 기본 배치는 다른 열을 다 고른 뒤 남은 폭에 cpu와 gpu 칸이 들어갈 때만 붙이고, 그때만 SMC를 읽는다.
+func TestTopAllViewAddsTheMacTemperatureWhenWide(t *testing.T) {
+	t.Cleanup(func() { topMacOSTemperature.Store(false) })
+	render := func(width int) string {
+		model := topSetupFixture(width, 40, topConfig{}).preview
+		model.details.System, model.view = "darwin", topViewAll
+		for index := range model.rows {
+			model.rows[index].rate.CPUTempC, model.rows[index].rate.CPUTempValid = 60.4, true
+			model.rows[index].rate.GPUTempC, model.rows[index].rate.GPUTempValid = 52.2, true
 		}
+		return ansi.Strip(model.View().Content)
+	}
+	if text := render(100); strings.Contains(text, " 60°C") || topMacOSTemperature.Load() {
+		t.Fatalf("a narrow dashboard must not show or read the temperature (read %v):\n%s", topMacOSTemperature.Load(), text)
+	}
+	if text := render(200); !strings.Contains(text, " 60°C") || !strings.Contains(text, " 52°C") || !topMacOSTemperature.Load() {
+		t.Fatalf("a wide dashboard needs the cpu and gpu columns (read %v):\n%s", topMacOSTemperature.Load(), text)
+	}
+	// 붙인 온도 칸은 다른 열을 밀어내지 않는다. 넓은 화면에서도 기본 열은 그대로 있다.
+	if text := render(200); !strings.Contains(text, "hot core") {
+		t.Fatalf("the temperature columns must not drop other columns:\n%s", text)
 	}
 }

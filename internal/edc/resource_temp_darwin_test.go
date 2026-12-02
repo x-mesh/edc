@@ -24,7 +24,7 @@ func TestDarwinTemperatureReadsOnlyWhenOn(t *testing.T) {
 		t.Fatalf("die temperature %v", celsius)
 	}
 	snapshot, err = collectResourceSnapshot()
-	if err != nil || !snapshot.TempValid {
+	if err != nil || !snapshot.TempValid || !(snapshot.TempC > 0 && snapshot.TempC <= darwinTempMax) {
 		t.Fatalf("snapshot temp %v valid %v (%v)", snapshot.TempC, snapshot.TempValid, err)
 	}
 }

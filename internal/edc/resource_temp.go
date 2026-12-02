@@ -26,7 +26,8 @@ func darwinDieSensor(name string) bool { return strings.HasPrefix(name, "PMU tdi
 func darwinDieTemperature(readings []darwinTempReading) (float64, bool) {
 	best, found := 0.0, false
 	for _, reading := range readings {
-		if !darwinDieSensor(reading.name) || reading.celsius <= 0 || reading.celsius > darwinTempMax {
+		// 범위 안을 묻는 꼴로 쓴다. NaN은 모든 비교가 거짓이라 범위 밖을 묻는 조건은 통과한다.
+		if !darwinDieSensor(reading.name) || !(reading.celsius > 0 && reading.celsius <= darwinTempMax) {
 			continue
 		}
 		if !found || reading.celsius > best {

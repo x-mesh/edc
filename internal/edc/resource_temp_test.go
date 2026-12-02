@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,9 @@ func TestDarwinDieTemperatureUsesOnlyDieSensors(t *testing.T) {
 		{"die max", []darwinTempReading{{"PMU tcal", 51.9}, {"PMU tdie4", 48.7}, {"PMU tdie9", 47.9}, {"NAND CH0 temp", 39}, {"PMU tdev3", 42.4}}, 48.7, true},
 		{"no die sensor", []darwinTempReading{{"PMU tcal", 51.9}, {"NAND CH0 temp", 39}, {"", 40}}, 0, false},
 		{"implausible values", []darwinTempReading{{"PMU tdie1", 0}, {"PMU tdie2", -3}, {"PMU tdie3", 1e6}, {"PMU tdie4", 44.5}}, 44.5, true},
+		// NaN은 모든 비교가 거짓이라 범위 검사를 빠져나가기 쉽다.
+		{"nan first", []darwinTempReading{{"PMU tdie1", math.NaN()}, {"PMU tdie2", 41}}, 41, true},
+		{"only nan", []darwinTempReading{{"PMU tdie1", math.NaN()}}, 0, false},
 	}
 	for _, test := range tests {
 		got, ok := darwinDieTemperature(test.readings)

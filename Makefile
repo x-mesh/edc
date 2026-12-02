@@ -18,6 +18,9 @@ install:
 test:
 	go test ./...
 
+# VET_GOOS는 make check가 go vet을 한 번 더 돌릴 OS다.
+VET_GOOS ?= linux darwin
+
 check:
 # 포맷은 test보다 먼저 본다. 몇 분 걸리는 test를 다 돌린 뒤에 포맷 때문에 실패하지 않게 한다.
 # 파일을 직접 넘기고 gofmt의 종료 코드도 본다. 문법 오류로 gofmt가 실패하면 목록이 비어도 여기서 멈춘다.
@@ -27,8 +30,9 @@ check:
 	go test ./...
 	go vet ./...
 # release 빌드는 test 파일을 컴파일하지 않는다. 공용 test가 다른 OS의 분기 파일을 참조하면 그 OS의 job에서만 깨진다.
-	GOOS=linux go vet ./...
-	GOOS=darwin go vet ./...
+# 그래서 로컬에서는 두 OS를 모두 vet한다. CI는 OS마다 job이 있어 자기 OS만 보면 되므로 VET_GOOS를 비운다.
+# Linux runner의 GOOS=darwin vet은 darwin 빌드 캐시가 없어 80초 넘게 걸린다.
+	@for goos in $(VET_GOOS); do echo "GOOS=$$goos go vet ./..."; GOOS=$$goos go vet ./... || exit 1; done
 
 collector-build:
 	@test "$(COLLECTOR_ARCH)" = amd64 -o "$(COLLECTOR_ARCH)" = arm64 || { echo "COLLECTOR_ARCH must be amd64 or arm64" >&2; exit 2; }

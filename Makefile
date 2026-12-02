@@ -18,8 +18,10 @@ install:
 test:
 	go test ./...
 
-# VET_GOOS는 make check가 go vet을 한 번 더 돌릴 OS다.
+# VET_GOOS는 make check가 go vet을 한 번 더 돌릴 OS다. TEST는 make check가 시험을 돌리는 명령이다.
+# CI는 TEST에 scripts/ci-test-shards.sh를 넣어 internal/edc 시험을 여러 process로 나눠 돌린다.
 VET_GOOS ?= linux darwin
+TEST ?= go test ./...
 
 check:
 # 포맷은 test보다 먼저 본다. 몇 분 걸리는 test를 다 돌린 뒤에 포맷 때문에 실패하지 않게 한다.
@@ -27,7 +29,7 @@ check:
 # -exec ... {} +는 경로를 셸 낱말로 나누지 않고 넘기며, gofmt가 실패하면 find도 실패를 돌려준다. .go 심볼릭 링크도 넘긴다.
 	@unformatted="$$(find cmd internal -name '*.go' ! -type d -exec gofmt -l {} +)" || { echo "gofmt failed"; exit 1; }; \
 	if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
-	go test ./...
+	$(TEST)
 	go vet ./...
 # release 빌드는 test 파일을 컴파일하지 않는다. 공용 test가 다른 OS의 분기 파일을 참조하면 그 OS의 job에서만 깨진다.
 # 그래서 로컬에서는 두 OS를 모두 vet한다. CI는 OS마다 job이 있어 자기 OS만 보면 되므로 VET_GOOS를 비운다.

@@ -98,6 +98,7 @@ edc does not read tool configuration files such as `bunfig.toml`, `.npmrc`, and 
 | `swiftpm` (macOS) | `~/Library/Caches/org.swift.swiftpm` |
 | `temp-xcode-builds` (macOS) | The Xcode build folders in `/tmp` |
 | `cargo-registry`, `cargo-git` | `$CARGO_HOME/registry`, `$CARGO_HOME/git`, then `~/.cargo/registry`, `~/.cargo/git` |
+| `cargo-target` | `$CARGO_TARGET_DIR`, then `$CARGO_BUILD_TARGET_DIR`. It has no default path. If neither variable is set, the status is `absent`. |
 | `zig` | `$ZIG_GLOBAL_CACHE_DIR`, `$XDG_CACHE_HOME/zig`, then `~/.cache/zig` |
 | `bun` | `$BUN_INSTALL_CACHE_DIR`, `$BUN_INSTALL/install/cache`, `$XDG_CACHE_HOME/.bun/install/cache`, then `~/.bun/install/cache` |
 | `playwright` | `$PLAYWRIGHT_BROWSERS_PATH`, then `~/Library/Caches/ms-playwright` (macOS) or `$XDG_CACHE_HOME/ms-playwright`, `~/.cache/ms-playwright` (Linux) |
@@ -238,6 +239,8 @@ A build folder needs a marker file in the same parent folder.
 | `build` | `build.gradle` or `build.gradle.kts` |
 
 A folder with one of these names and no marker file can hold source. edc does not measure it. The root counts it in `unmarked`.
+
+If `CARGO_TARGET_DIR` or `CARGO_BUILD_TARGET_DIR` is set, Cargo builds into that folder and not into `target`. The `cargo-target` candidate measures that folder.
 
 edc then asks git about each build folder. A folder outside a git repository is recreatable when it has a marker file. The `git` field is `none`.
 

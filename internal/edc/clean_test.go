@@ -88,7 +88,7 @@ func TestCleanCatalogSplitsByPlatform(t *testing.T) {
 		return list
 	}
 	common := []string{"go-build", "go-mod", "npm", "pnpm", "uv", "homebrew"}
-	shared := []string{"cargo-registry", "cargo-git", "zig", "bun", "pip", "playwright", "puppeteer", "node-gyp"}
+	shared := []string{"cargo-registry", "cargo-git", "cargo-target", "zig", "bun", "pip", "playwright", "puppeteer", "node-gyp"}
 	linux := append(append(append([]string{}, common...), shared...), "huggingface", "rustup-toolchains", "journald", "apt-archives")
 	if got := ids("linux"); !reflect.DeepEqual(got, linux) {
 		t.Fatalf("linux = %v", got)
@@ -127,7 +127,7 @@ func TestCleanCatalogSplitsByPlatform(t *testing.T) {
 					t.Fatalf("linux %s default path = %q", spec.id, spec.fixed)
 				}
 			}
-			if spec.fixed == "" && spec.tool == "" {
+			if spec.fixed == "" && spec.tool == "" && len(spec.envs) == 0 {
 				t.Fatalf("%s has no location", spec.id)
 			}
 		}
@@ -136,7 +136,7 @@ func TestCleanCatalogSplitsByPlatform(t *testing.T) {
 		"go-build": "go clean -cache", "go-mod": "go clean -modcache", "npm": "npm cache clean --force",
 		"pnpm": "pnpm store prune", "uv": "uv cache clean", "homebrew": "brew cleanup -s",
 		"xcode-derived-data": "", "swiftpm": "swift package purge-cache", "temp-xcode-builds": "",
-		"cargo-registry": "", "cargo-git": "", "zig": "", "bun": "bun pm cache rm", "pip": "pip3 cache purge",
+		"cargo-registry": "", "cargo-git": "", "cargo-target": "", "zig": "", "bun": "bun pm cache rm", "pip": "pip3 cache purge",
 		"playwright": "", "puppeteer": "", "node-gyp": "", "electron": "", "coresimulator-caches": "",
 		"huggingface": "hf cache delete", "rustup-toolchains": "rustup toolchain uninstall <toolchain>", "ollama": "ollama rm <model>",
 		"xcode-device-support": "", "app-updates": "", "app-logs": "", "app-caches": "", "dot-cache": "",
@@ -240,6 +240,9 @@ func TestCleanLocatesFromEnvironmentInOrder(t *testing.T) {
 		{"linux", "rustup-toolchains", map[string]string{"RUSTUP_HOME": other}, filepath.Join(other, "toolchains"), "env:RUSTUP_HOME"},
 		{"darwin", "ollama", nil, filepath.Join(home, ".ollama/models"), "default_path"},
 		{"darwin", "ollama", map[string]string{"OLLAMA_MODELS": other}, other, "env:OLLAMA_MODELS"},
+		{"linux", "cargo-target", map[string]string{"CARGO_TARGET_DIR": other}, other, "env:CARGO_TARGET_DIR"},
+		{"darwin", "cargo-target", map[string]string{"CARGO_BUILD_TARGET_DIR": other}, other, "env:CARGO_BUILD_TARGET_DIR"},
+		{"linux", "cargo-target", map[string]string{"CARGO_TARGET_DIR": other + "/t", "CARGO_BUILD_TARGET_DIR": other}, other + "/t", "env:CARGO_TARGET_DIR"},
 	}
 	for _, test := range tests {
 		t.Run(test.goos+"/"+test.id+"/"+test.by, func(t *testing.T) {
@@ -263,6 +266,9 @@ func TestCleanLocatesFromEnvironmentInOrder(t *testing.T) {
 		{"zig", map[string]string{"ZIG_GLOBAL_CACHE_DIR": ""}, "ZIG_GLOBAL_CACHE_DIR"},
 		{"bun", map[string]string{"BUN_INSTALL": "rel", "XDG_CACHE_HOME": other}, "BUN_INSTALL"},
 		{"huggingface", map[string]string{"HF_HUB_CACHE": "", "HF_HOME": other}, "HF_HUB_CACHE"},
+		// Cargo는 빈 CARGO_TARGET_DIR을 오류로 보고, 상대 경로는 실행한 폴더 기준이라 edc가 알 수 없다.
+		{"cargo-target", map[string]string{"CARGO_TARGET_DIR": "", "CARGO_BUILD_TARGET_DIR": other}, "CARGO_TARGET_DIR"},
+		{"cargo-target", map[string]string{"CARGO_BUILD_TARGET_DIR": "target"}, "CARGO_BUILD_TARGET_DIR"},
 	}
 	for _, test := range invalid {
 		t.Run("invalid "+test.id+" "+test.name, func(t *testing.T) {
@@ -279,6 +285,12 @@ func TestCleanLocatesFromEnvironmentInOrder(t *testing.T) {
 			}
 		})
 	}
+	t.Run("cargo-target without a variable is absent and measures nothing", func(t *testing.T) {
+		item, calls := locate(catalog("linux")["cargo-target"], nil)
+		if item.Status != cleanAbsent || item.LocatedBy != "env:CARGO_TARGET_DIR" || item.ReportedPath != "" || calls != 0 {
+			t.Fatalf("item = %+v, measure calls %d", item, calls)
+		}
+	})
 	t.Run("a variable that covers the home directory is rejected", func(t *testing.T) {
 		item, calls := locate(catalog("linux")["puppeteer"], map[string]string{"PUPPETEER_CACHE_DIR": home})
 		if item.Status != cleanRejected || item.Reasons[0] != cleanReasonCoversUserData || calls != 0 {

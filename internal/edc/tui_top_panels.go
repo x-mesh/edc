@@ -257,6 +257,8 @@ func (model topModel) withLayout(layout topLayout) topModel {
 	model.panels, model.panelsSet = layout.panels, layout.panelsSet
 	model.aiOn = slices.Contains(layout.panels, topPanelAI)
 	model.aiTokens = slices.ContainsFunc(layout.columns, func(group topColumnGroup) bool { return group.name == topAIColumnGroup })
+	// edc top setup의 미리보기가 temp를 켜고 끄면 다음 표본부터 따른다.
+	topMacOSTemperature.Store(topColumnsReadTemperature(layout.columns))
 	if model.processFilter.active() || layout.view == "" {
 		return model
 	}
@@ -274,9 +276,24 @@ type topColumnGroup struct {
 }
 
 // topColumnGroupNames는 --columns에 쓰는 이름과 all 보기의 group 이름이다. 이름은 --split 박스와 같다.
-// ai는 all에 들지 않는다. 고를 때만 Claude와 Codex 대화 기록을 읽는다.
+// ai와 temp는 all에 들지 않는다. ai는 고를 때만 Claude와 Codex 대화 기록을, temp는 macOS에서 고를 때만 온도 센서를 읽는다.
 var topColumnGroupNames = []struct{ name, group string }{
-	{"net", "network"}, {"cpu", "cpu"}, {"mem", "mem"}, {"disk", "disk"}, {"psi", "psi"}, {"ai", topAIColumnGroup},
+	{"net", "network"}, {"cpu", "cpu"}, {"mem", "mem"}, {"disk", "disk"}, {"psi", "psi"}, {"ai", topAIColumnGroup}, {"temp", topTempColumnGroup},
+}
+
+// topTempColumnGroup은 온도 칸이다. Linux는 가장 높은 thermal zone 한 칸이고, CPU 온도인지 알 수 없어 max라고 쓴다.
+// macOS는 SMC 키 평균인 cpu와 gpu 두 칸이다.
+const topTempColumnGroup = "temp"
+
+var topTempColumns = []topAllColumn{
+	{group: topTempColumnGroup, title: "max", host: topColumnLinuxOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.TempValid, "%.0f°C", rate.TempC) }},
+	{group: topTempColumnGroup, title: "cpu", host: topColumnDarwinOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.CPUTempValid, "%.0f°C", rate.CPUTempC) }},
+	{group: topTempColumnGroup, title: "gpu", host: topColumnDarwinOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.GPUTempValid, "%.0f°C", rate.GPUTempC) }},
+}
+
+// topColumnsReadTemperature는 고른 그룹에 temp가 있는지다. macOS는 이때만 온도 센서를 읽는다.
+func topColumnsReadTemperature(groups []topColumnGroup) bool {
+	return slices.ContainsFunc(groups, func(group topColumnGroup) bool { return group.name == topTempColumnGroup })
 }
 
 // topAIColumnGroup은 --columns의 ai가 가리키는 그룹이다. 표에서는 claude와 codex 두 그룹으로 나뉘어
@@ -304,11 +321,11 @@ func topAITokenCell(ok bool, value int64) string {
 	return aiCompact(value)
 }
 
-// topAllColumnGroups는 all이 뜻하는 다섯 그룹이다. ai는 들지 않는다.
+// topAllColumnGroups는 all이 뜻하는 다섯 그룹이다. ai와 temp는 들지 않는다.
 func topAllColumnGroups() []topColumnGroup {
 	var groups []topColumnGroup
 	for _, entry := range topColumnGroupNames {
-		if entry.group != topAIColumnGroup {
+		if entry.group != topAIColumnGroup && entry.group != topTempColumnGroup {
 			groups = append(groups, topColumnGroup{name: entry.group})
 		}
 	}
@@ -357,8 +374,11 @@ func topAllGroupColumns(groups []topColumnGroup) []topAllColumn {
 	var columns []topAllColumn
 	for _, group := range groups {
 		source, ai := topAllColumns, group.name == topAIColumnGroup
-		if ai {
+		switch {
+		case ai:
 			source = topAIColumns
+		case group.name == topTempColumnGroup:
+			source = topTempColumns
 		}
 		for _, column := range source {
 			if !ai && column.group != group.name {
@@ -540,6 +560,12 @@ func topHeatText(rate resourceRate) string {
 	}
 	if rate.GPUValid {
 		parts = append(parts, fmt.Sprintf("gpu %.0f%%", rate.GPUBusy))
+	}
+	if rate.CPUTempValid {
+		parts = append(parts, fmt.Sprintf("cpu %.0f°C", rate.CPUTempC))
+	}
+	if rate.GPUTempValid {
+		parts = append(parts, fmt.Sprintf("gpu %.0f°C", rate.GPUTempC))
 	}
 	return strings.Join(parts, " ")
 }

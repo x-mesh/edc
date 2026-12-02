@@ -18,17 +18,23 @@ install:
 test:
 	go test ./...
 
+# VET_GOOS는 make check가 go vet을 한 번 더 돌릴 OS다. TEST는 make check가 시험을 돌리는 명령이다.
+# CI는 TEST에 scripts/ci-test-shards.sh를 넣어 internal/edc 시험을 여러 process로 나눠 돌린다.
+VET_GOOS ?= linux darwin
+TEST ?= go test ./...
+
 check:
 # 포맷은 test보다 먼저 본다. 몇 분 걸리는 test를 다 돌린 뒤에 포맷 때문에 실패하지 않게 한다.
 # 파일을 직접 넘기고 gofmt의 종료 코드도 본다. 문법 오류로 gofmt가 실패하면 목록이 비어도 여기서 멈춘다.
 # -exec ... {} +는 경로를 셸 낱말로 나누지 않고 넘기며, gofmt가 실패하면 find도 실패를 돌려준다. .go 심볼릭 링크도 넘긴다.
 	@unformatted="$$(find cmd internal -name '*.go' ! -type d -exec gofmt -l {} +)" || { echo "gofmt failed"; exit 1; }; \
 	if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
-	go test ./...
+	$(TEST)
 	go vet ./...
 # release 빌드는 test 파일을 컴파일하지 않는다. 공용 test가 다른 OS의 분기 파일을 참조하면 그 OS의 job에서만 깨진다.
-	GOOS=linux go vet ./...
-	GOOS=darwin go vet ./...
+# 그래서 로컬에서는 두 OS를 모두 vet한다. CI는 OS마다 job이 있어 자기 OS만 보면 되므로 VET_GOOS를 비운다.
+# Linux runner의 GOOS=darwin vet은 darwin 빌드 캐시가 없어 80초 넘게 걸린다.
+	@for goos in $(VET_GOOS); do echo "GOOS=$$goos go vet ./..."; GOOS=$$goos go vet ./... || exit 1; done
 
 collector-build:
 	@test "$(COLLECTOR_ARCH)" = amd64 -o "$(COLLECTOR_ARCH)" = arm64 || { echo "COLLECTOR_ARCH must be amd64 or arm64" >&2; exit 2; }

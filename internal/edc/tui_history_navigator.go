@@ -202,7 +202,7 @@ func (model historyNavigator) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		model.notice = ""
 		if !captures && len(model.stack) == 1 {
-			if index, ok := model.tabKey(key.String()); ok {
+			if index, ok := model.tabKey(key.String()); ok && navigatorAtTop(model.current()) {
 				return model.switchTab(index)
 			}
 			if key.String() == "esc" && model.active != 0 && navigatorAtTop(model.current()) {

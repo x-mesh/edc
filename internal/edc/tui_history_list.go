@@ -116,10 +116,10 @@ func (model historyReviewBrowser) navigate(key string, db *sql.DB, path string) 
 }
 
 func historyListNavigate(model historyReviewBrowser, key string, db *sql.DB, path string) (tea.Model, bool, error) {
-	if model.expanded || len(model.data.entries) == 0 {
+	if model.expanded {
 		return nil, false, nil
 	}
-	entry := model.data.entries[model.selected]
+	// 정리는 선택한 실행이 아니라 database 전체가 대상이다. 필터로 목록이 비어도 연다.
 	if key == "x" {
 		options := historyPruneOptions{olderThan: 90 * 24 * time.Hour}
 		plan, err := planHistoryPrune(db, options, time.Now())
@@ -128,6 +128,10 @@ func historyListNavigate(model historyReviewBrowser, key string, db *sql.DB, pat
 		}
 		return newHistoryPruneBrowser(path, options, plan, time.Now()), true, nil
 	}
+	if len(model.data.entries) == 0 {
+		return nil, false, nil
+	}
+	entry := model.data.entries[model.selected]
 	if key == "e" {
 		model.notice, model.noticeSticky = T("history.list_browser.export_snapshot_only"), true
 		if entry.command == historySnapshotCommand {

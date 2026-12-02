@@ -238,6 +238,42 @@ func TestHistoryNavigatorKeepsKeysForLogDeletionPrompt(t *testing.T) {
 	}
 }
 
+// 로그 탭의 상세와 확장 화면은 첫 화면이 아니다. Tab과 숫자는 탭을 바꾸지 않는다.
+func TestHistoryNavigatorKeepsTabKeysInLogDetail(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, state := range []string{"detail", "expanded"} {
+		navigator := newHistoryNavigator(nil, "history.db", newHistoryListBrowser("history.db", historyReviewData{}))
+		navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: '2', Text: "2"})
+		browser := navigator.current().(logHistoryBrowser)
+		browser.detail, browser.expanded = state == "detail", state == "expanded"
+		navigator.stack[0] = browser
+		for _, key := range []tea.KeyPressMsg{{Code: '1', Text: "1"}, {Code: tea.KeyTab}} {
+			navigator = historyNavigatorKey(t, navigator, key)
+			if navigator.active != 1 {
+				t.Fatalf("%s: %q switched to tab %d", state, key.String(), navigator.active)
+			}
+		}
+	}
+}
+
+// 정리는 database 전체가 대상이라 실행 목록이 비어도 x로 연다.
+func TestHistoryNavigatorOpensPruneFromEmptyRunList(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "history.db")
+	db, err := openHistoryDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	navigator := newHistoryNavigator(db, path, newHistoryListBrowser(path, historyReviewData{}))
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if prune, ok := navigator.current().(historyReviewBrowser); !ok || !prune.prune || len(navigator.stack) != 2 {
+		t.Fatalf("x on an empty run list opened %T, stack %d", navigator.current(), len(navigator.stack))
+	}
+}
+
 func TestHistoryListStandaloneIgnoresNavigatorKeys(t *testing.T) {
 	model := newHistoryListBrowser("history.db", historyReviewData{entries: []historyReviewEntry{{id: "run", command: "top", cells: make([]string, 6)}}})
 	for _, key := range []tea.KeyPressMsg{{Code: 'x', Text: "x"}, {Code: 'e', Text: "e"}, {Code: tea.KeyTab}} {

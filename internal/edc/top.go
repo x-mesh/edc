@@ -155,6 +155,8 @@ func runTop(args []string, version string) (code int) {
 			return 2
 		}
 	}
+	// 첫 표본보다 먼저 정한다. 대시보드, 표, JSON이 모두 같은 표본 함수를 쓴다.
+	topMacOSTemperature.Store(topColumnsReadTemperature(layout.columns))
 	if config.ProcessSort != nil && *config.ProcessSort != "" {
 		if layout.processSort, err = parseTopProcessSort(*config.ProcessSort); err != nil {
 			fmt.Fprintln(os.Stderr, T("observe.top.process_sort_invalid"))
@@ -433,7 +435,8 @@ type topSample struct {
 	MemoryPressureSupported bool    `json:"memory_pressure_supported"`
 	SwapOut                 float64 `json:"swap_out_bytes_per_s"`
 	// Thermal은 macOS의 열 압박 단계(nominal, moderate, heavy, trapping, sleeping)다. 아래 셋은 Linux의 CPU package 스로틀
-	// 시간 비율과 가장 높은 thermal zone 온도, 그리고 가장 바쁜 GPU의 사용률이다. 읽지 못한 host에서는 빠진다.
+	// 시간 비율과 가장 높은 온도(Linux는 thermal zone, macOS는 columns에 temp를 골랐을 때 SoC 다이 센서), 그리고 가장 바쁜
+	// GPU의 사용률이다. 읽지 못한 host에서는 빠진다.
 	Thermal        string   `json:"thermal,omitempty"`
 	CPUThrottlePct *float64 `json:"cpu_throttle_pct,omitempty"`
 	TempC          *float64 `json:"temp_c,omitempty"`

@@ -305,8 +305,15 @@ func collectResourceSnapshot() (resourceSnapshot, error) {
 		thermalErr        error
 		gpu               float64
 		gpuOK             bool
+		temp              float64
+		tempOK            bool
 	)
 	group.Add(7)
+	// 온도는 켰을 때만 읽는다. 끈 host에서는 IOKit을 열지도 않는다.
+	if topMacOSTemperature.Load() {
+		group.Add(1)
+		go func() { defer group.Done(); temp, tempOK = readDarwinDieTemperature() }()
+	}
 	go func() { defer group.Done(); thermal, thermalErr = readDarwinThermal() }()
 	go func() { defer group.Done(); gpu, gpuOK = readDarwinGPUBusy() }()
 	go func() { defer group.Done(); network, networkOK = readDarwinNetwork() }()
@@ -336,6 +343,7 @@ func collectResourceSnapshot() (resourceSnapshot, error) {
 		snapshot.Thermal = topThermal(min(thermal, int(topThermalSleeping)-1) + 1)
 	}
 	snapshot.GPUBusy, snapshot.GPUValid = gpu, gpuOK
+	snapshot.TempC, snapshot.TempValid = temp, tempOK
 	return snapshot, nil
 }
 

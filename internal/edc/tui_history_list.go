@@ -120,8 +120,21 @@ func historyListNavigate(model historyReviewBrowser, key string, db *sql.DB, pat
 		return nil, false, nil
 	}
 	entry := model.data.entries[model.selected]
-	if key == "m" {
-		return newHistoryMenuBrowser(db, path, entry.id), true, nil
+	if key == "x" {
+		options := historyPruneOptions{olderThan: 90 * 24 * time.Hour}
+		plan, err := planHistoryPrune(db, options, time.Now())
+		if err != nil {
+			return nil, true, err
+		}
+		return newHistoryPruneBrowser(path, options, plan, time.Now()), true, nil
+	}
+	if key == "e" {
+		model.notice, model.noticeSticky = T("history.list_browser.export_snapshot_only"), true
+		if entry.command == historySnapshotCommand {
+			model.notice = fmt.Sprintf(T("history.list_browser.export_notice"), entry.id, path)
+		}
+		model.resize()
+		return model, false, nil
 	}
 	if key == "enter" {
 		child := newHistoryOverviewBrowser(db, path, historyOverviewOptions{run: entry.id})
@@ -133,13 +146,6 @@ func historyListNavigate(model historyReviewBrowser, key string, db *sql.DB, pat
 		model.view.GotoTop()
 		model.resize()
 		return model, false, nil
-	}
-	if key == "g" {
-		growth, err := collectHistoryGrowth(db, historyGrowthOptions{}, time.Now())
-		if err != nil {
-			return nil, true, err
-		}
-		return newHistoryGrowthNavigator(db, path, historyGrowthOptions{}, growth), true, nil
 	}
 	if key != "t" && key != "o" {
 		return nil, false, nil

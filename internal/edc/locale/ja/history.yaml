@@ -39,7 +39,7 @@ history:
       notes:
         - "端末では`edc history list`、`edc history top`、`edc history process`が対話画面を開きます。"
         - "`↑↓`で選択、`Enter`で詳細、`Home`で最新を追跡します。広い画面では列と詳細パネルを追加します。"
-        - "端末でサブコマンドなしの`edc history`は、実行一覧から始まるナビゲーターを開きます。`Enter`で概要、`i`で詳細、`t`でTop観測、`o`でProcess、`g`で増加量、`m`でメニュー(推移、整理、コマンドログ、エクスポート)を開き、`Esc`で一つ前の画面に戻ります。"
+        - "端末でサブコマンドなしの`edc history`は、実行一覧、コマンドログ、推移、増加量、過去24時間の概要の5つのタブを持つナビゲーターを開きます。`Tab`、`Shift+Tab`、`1`–`5`でタブを切り替えます。実行一覧では`Enter`で概要、`i`で詳細、`t`でTop観測、`o`でProcess、`x`で整理を開き、`e`でエクスポートコマンドを表示します。`Esc`で一つ前の画面に戻り、他のタブの最初の画面では実行一覧に戻ります。"
         - "どの画面でも`Enter`は選択した行の次の段階を開き、`i`は下部に表示された画面でその行自体を表示し、`Esc`で戻り、`q`で終了します。`/`はtop、process、増加量をprocessで絞り込みます。"
     analysis:
       title: "推移と増加量"
@@ -98,9 +98,11 @@ history:
     summary: "記録済みのtopとsnapshot実行"
     active_range: "範囲 %s"
     details: "選択した実行"
-    navigator_help: "Enter 概要   i 詳細   t Top観測   o Process   g 増加量   m メニュー"
-    snapshot_navigator_help: "Enter 概要   i 詳細   g 増加量   m メニュー"
+    navigator_help: "Enter 概要   i 詳細   t Top観測   o Process   x 整理   e 出力"
+    snapshot_navigator_help: "Enter 概要   i 詳細   x 整理   e 出力"
     snapshot_navigation: "Topとprocessの観測はtop実行でのみ表示できます。"
+    export_notice: "実行: edc history export --run %s %s"
+    export_snapshot_only: "export は snapshot 実行を受け取ります。"
     empty: "一致する実行記録はありません。"
     run: "実行 ID  %s"
     command: "コマンド  %s"
@@ -121,17 +123,15 @@ history:
       samples: "観測値"
       status: "状態"
       host: "ホスト"
-  menu:
-    title: "履歴メニュー"
+  tabs:
+    runs: "実行"
+    log: "コマンドログ"
     trend: "推移"
-    overview: "概要: 過去24時間"
     growth: "増加量"
-    prune: "整理"
-    log: "コマンドログ履歴"
-    export: "選択実行を出力"
-    help: "↑↓ 選択   Enter 開く   Esc 戻る   q 終了"
-    export_notice: "実行: edc history export --run %s %s"
-    export_snapshot_only: "export は snapshot 実行を受け取ります。"
+    overview: "概要 24時間"
+    help: "Tab 次の画面"
+    trend_empty: "推移データはまだありません。edc top -w または edc snapshot で記録してください。"
+    message_help: "Tab 次の画面   Esc 実行一覧   q 終了"
   recording:
     summary:
       saved: "自動記録を保存しました · run %s"

@@ -49,6 +49,8 @@ func newLogHistoryBrowser(groups []logHistoryGroup, options logHistoryOptions, n
 
 func (model logHistoryBrowser) contentWidth() int { return max(1, model.width) }
 
+func (model logHistoryBrowser) capturesInput() bool { return model.confirm != nil }
+
 func (model logHistoryBrowser) Init() tea.Cmd {
 	if model.load == nil {
 		return nil

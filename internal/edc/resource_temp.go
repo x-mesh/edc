@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"math"
 	"sync/atomic"
 	"time"
 )
@@ -9,6 +10,25 @@ import (
 // 기본 배치에 온도 칸이 보일 때만 켠다. 키를 읽으면 표본마다 2ms 남짓 더 걸린다. edc top setup의 미리보기가 값을 바꾸면 다음 표본부터 따른다.
 // 표본은 tea.Cmd goroutine에서 읽으므로 atomic이다. Linux는 이 값과 관계없이 thermal zone 온도를 읽는다.
 var topMacOSTemperature atomic.Bool
+
+type darwinSMCKey struct {
+	name string
+	code uint32
+}
+
+// darwinSMCReadings는 키마다 값을 읽는다. 읽지 못한 키는 빼지 않고 NaN으로 둔다. 빼면 P 코어 묶음이 남은 키만으로
+// 받아들여지고, P 코어를 모두 못 읽으면 P 코어 키가 없는 Mac처럼 E 코어만으로 값을 낸다.
+func darwinSMCReadings(keys []darwinSMCKey, read func(uint32) (float64, bool)) []darwinSMCReading {
+	readings := make([]darwinSMCReading, 0, len(keys))
+	for _, key := range keys {
+		celsius, ok := read(key.code)
+		if !ok {
+			celsius = math.NaN()
+		}
+		readings = append(readings, darwinSMCReading{name: key.name, celsius: celsius})
+	}
+	return readings
+}
 
 // darwinSMCReading은 SMC 온도 키 하나의 이름과 값(섭씨)이다.
 type darwinSMCReading struct {

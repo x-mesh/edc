@@ -35,6 +35,24 @@ func TestDarwinCPUGPUTemperatureFromSMC(t *testing.T) {
 	if _, ok, _, _ := fresh.cpuGPU(offsets, at); ok {
 		t.Fatal("no P-core temperature yet must give no CPU value")
 	}
+	// 읽지 못한 키는 NaN으로 온다. P 코어 키 하나라도 못 읽으면 그 묶음을 버리고 마지막 값을 쓴다.
+	var partial darwinCoreTemps
+	partial.cpuGPU(real, at)
+	failed := []darwinSMCReading{{"Tp01", 70}, {"Tp05", math.NaN()}, {"Te05", 52}, {"Te0S", 50}}
+	if cpu, ok, _, _ := partial.cpuGPU(failed, at.Add(time.Second)); !ok || cpu != 55 {
+		t.Fatalf("a partly failed P-core batch must keep the last batch: %v %v", cpu, ok)
+	}
+	// P 코어를 모두 못 읽어도 P 코어 키가 있는 Mac이다. 보존값이 지나면 E 코어만으로 내지 않는다.
+	allFailed := []darwinSMCReading{{"Tp01", math.NaN()}, {"Tp05", math.NaN()}, {"Te05", 52}, {"Te0S", 50}}
+	if _, ok, _, _ := partial.cpuGPU(allFailed, at.Add(darwinPCoreHold+2*time.Second)); ok {
+		t.Fatal("failed P-core reads must not fall back to the E-cores")
+	}
+	// 읽기 함수가 실패한 키도 NaN으로 넘긴다.
+	keys := []darwinSMCKey{{"Tp01", 1}, {"Tp05", 2}, {"Te05", 3}}
+	readings := darwinSMCReadings(keys, func(code uint32) (float64, bool) { return 60, code != 2 })
+	if len(readings) != 3 || !math.IsNaN(readings[1].celsius) || readings[0].celsius != 60 {
+		t.Fatalf("failed reads must stay as NaN: %v", readings)
+	}
 	// P 코어 키가 없는 Mac은 E 코어로 낸다.
 	if cpu, ok, _, _ := fresh.cpuGPU([]darwinSMCReading{{"Te05", 52}, {"Te0S", 50}}, at); !ok || cpu != 51 {
 		t.Fatalf("e-cores only: %v %v", cpu, ok)

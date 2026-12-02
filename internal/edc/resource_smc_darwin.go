@@ -24,11 +24,6 @@ type darwinSMC struct {
 	call  func(uint32, uint32, unsafe.Pointer, uintptr, unsafe.Pointer, *uintptr) int32
 }
 
-type darwinSMCKey struct {
-	name string
-	code uint32
-}
-
 // darwinSMCData는 AppleSMC의 SMCKeyData_t(80바이트)다. 아래 상수가 필드 위치다.
 type darwinSMCData [80]byte
 
@@ -58,13 +53,7 @@ func readDarwinCPUGPUTemperature() (cpu float64, cpuOK bool, gpu float64, gpuOK 
 	if !smc.ready {
 		return 0, false, 0, false
 	}
-	readings := make([]darwinSMCReading, 0, len(smc.keys))
-	for _, key := range smc.keys {
-		if celsius, ok := smc.readFloat(key.code); ok {
-			readings = append(readings, darwinSMCReading{name: key.name, celsius: celsius})
-		}
-	}
-	return smc.temps.cpuGPU(readings, time.Now())
+	return smc.temps.cpuGPU(darwinSMCReadings(smc.keys, smc.readFloat), time.Now())
 }
 
 func (smc *darwinSMC) request(in *darwinSMCData) (darwinSMCData, bool) {

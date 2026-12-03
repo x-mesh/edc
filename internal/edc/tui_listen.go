@@ -97,6 +97,9 @@ func runListenBrowser(options commonOptions, families listenFamilies, full bool)
 			if err := attachListenContainers(ctx, sockets); err != nil {
 				result.Warnings = append(result.Warnings, infoSingleLine(err.Error()))
 			}
+			if err := attachListenServe(ctx, sockets); err != nil {
+				result.Warnings = append(result.Warnings, infoSingleLine("tailscale serve: "+err.Error()))
+			}
 		}
 		return result
 	}
@@ -255,6 +258,12 @@ func (model listenBrowser) matchesFilter(row listenRow) bool {
 			container = redactIPAddresses(container)
 		}
 		fields = append(fields, container)
+	}
+	if serve := listenServeLabel(first); serve != "" {
+		if model.redact {
+			serve = redactIPAddresses(serve)
+		}
+		fields = append(fields, serve)
 	}
 	text := strings.ToLower(strings.Join(fields, " "))
 	for _, term := range terms {
@@ -625,6 +634,7 @@ func (model listenBrowser) View() tea.View {
 				if first.Container != nil {
 					container = topPrintableText(" → " + listenContainerLabel(*first.Container))
 				}
+				container += topPrintableText(listenServeLabel(first))
 				if model.redact {
 					process, label, container = redactIPAddresses(process), redactIPAddresses(label), redactIPAddresses(container)
 				}
@@ -743,6 +753,7 @@ func inspectListenSocket(ctx context.Context, row listenRow, color bool) []strin
 	if first.Container != nil {
 		lines = append(lines, T("listenbrowse.container", listenContainerLabel(*first.Container)))
 	}
+	lines = append(lines, listenServeDetails(first)...)
 	for i := range lines {
 		lines[i] = viewSanitize(lines[i])
 	}

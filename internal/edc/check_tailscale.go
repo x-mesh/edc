@@ -55,7 +55,8 @@ func readCheckTailscale(ctx context.Context, goos string) *checkTailscale {
 		status.Err = err
 		return status
 	}
-	data, err := requestTailscaleStatus(ctx, endpoint)
+	// StatusWithoutPeers와 같은 요청이다. 공식 클라이언트가 이 호출만 stable API로 둔다.
+	data, err := requestTailscaleLocalAPI(ctx, endpoint, "/localapi/v0/status?peers=false")
 	if err == nil {
 		err = parseTailscaleStatus(data, status)
 	}
@@ -94,15 +95,14 @@ func findTailscaleEndpoint(goos, root string) (tailscaleEndpoint, bool, error) {
 	return endpoint, true, nil
 }
 
-func requestTailscaleStatus(ctx context.Context, endpoint tailscaleEndpoint) ([]byte, error) {
+func requestTailscaleLocalAPI(ctx context.Context, endpoint tailscaleEndpoint, path string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTailscaleTimeout)
 	defer cancel()
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, endpoint.network, endpoint.address)
 	}}
 	defer transport.CloseIdleConnections()
-	// StatusWithoutPeers와 같은 요청이다. 공식 클라이언트가 이 호출만 stable API로 둔다.
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+tailscaleLocalAPIHost+"/localapi/v0/status?peers=false", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+tailscaleLocalAPIHost+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func requestTailscaleStatus(ctx context.Context, endpoint tailscaleEndpoint) ([]
 		return nil, fmt.Errorf("LocalAPI %s: %s", response.Status, infoSingleLine(string(data[:min(len(data), 200)])))
 	}
 	if len(data) > checkTailscaleBodyLimit {
-		return nil, errors.New("LocalAPI status is larger than 4 MiB")
+		return nil, fmt.Errorf("LocalAPI %s is larger than 4 MiB", path)
 	}
 	return data, nil
 }

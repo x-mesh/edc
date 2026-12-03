@@ -463,3 +463,35 @@ func TestListenBrowserPicksThePIDInTheDetails(t *testing.T) {
 		t.Fatalf("after esc: active %q, t opened %v", model.activePID(row), launched)
 	}
 }
+
+func TestListenBrowserNarrowsTheAddressForALongProcess(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	sockets := []listenSocket{
+		{Proto: "tcp", Address: "100.83.200.248", Port: 443, Process: "tailscaled", PID: "10"},
+		{Proto: "tcp", Address: "fd7a:115c:a1e0::6e3a:2062", Port: 443, Process: "tailscaled", PID: "10"},
+		{Proto: "tcp", Address: "127.0.0.1", Port: 5555, Process: "docker-proxy", PID: "20", Container: &listenContainer{Name: "paper-mesh-flower-1", Command: "celery flower --port=5555"}},
+	}
+	view := func(width int) string {
+		model := newListenBrowser(context.Background(), time.Second, false, false)
+		model.color = true
+		model.load = func(context.Context) Result {
+			return Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": sockets}}
+		}
+		next, _ := model.Update(model.Init()())
+		next, _ = next.(listenBrowser).Update(tea.WindowSizeMsg{Width: width, Height: 20})
+		return ansi.Strip(next.(listenBrowser).View().Content)
+	}
+	// 120칸에서 주소 칸이 절반을 쓰면 container 문구가 잘린다. 주소 칸이 프로세스 칸에 필요한 만큼 줄어야 한다.
+	if narrow := view(120); !strings.Contains(narrow, "docker-proxy → paper-mesh-flower-1: celery flower --port=5555") || !strings.Contains(narrow, "  100.83.200.248, fd7a:115c:a1e0…  ") {
+		t.Fatalf("120 columns:\n%s", narrow)
+	}
+	// 더 좁으면 주소 칸은 남는 폭의 3분의 1에서 멈춘다. 110칸에서는 82칸의 3분의 1인 27칸이다.
+	narrow := view(110)
+	if !strings.Contains(narrow, "  100.83.200.248, fd7a:115c:…  ") {
+		t.Fatalf("110 columns:\n%s", narrow)
+	}
+	// 둘 다 들어가는 폭에서는 주소를 자르지 않는다.
+	if wide := view(160); !strings.Contains(wide, "100.83.200.248, fd7a:115c:a1e0::6e3a:2062") || !strings.Contains(wide, "celery flower --port=5555") {
+		t.Fatalf("wide view cut a cell:\n%s", wide)
+	}
+}

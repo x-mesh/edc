@@ -30,6 +30,7 @@ listenbrowse:
   queue: "Receive/send queue: %s"
   socket: "Socket: %s · PID %s · receive/send queue %s"
   container: "Container: %s"
+  tailscale_serve: "Tailscale serve: %s"
   no_owner: "Process owner unavailable; process details cannot be read."
   process_failed: "Process details unavailable: %s"
   no_browse: "print one snapshot and exit, overriding the browse default"

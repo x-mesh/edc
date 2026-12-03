@@ -337,3 +337,14 @@ func TestFindPickerSenderStopsTheWalkAtTheLimit(t *testing.T) {
 		t.Fatal("a closed screen stops the walk")
 	}
 }
+
+func TestFindModelPaintsTheAgeApartFromTheSize(t *testing.T) {
+	model := testFindModel(false)
+	model.config.color = true
+	model, _ = findUpdate(t, model, tea.WindowSizeMsg{Width: 60, Height: 8})
+	model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{findTestEntry("a.go", findKindFile, 3*time.Hour)}})
+	view := model.View().Content
+	if !strings.Contains(view, richPaint("  3h", richCyan, false)) {
+		t.Fatalf("the age is not cyan: %q", view)
+	}
+}

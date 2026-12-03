@@ -97,6 +97,9 @@ func runListenBrowser(options commonOptions, families listenFamilies, full bool)
 			if err := attachListenContainers(ctx, sockets); err != nil {
 				result.Warnings = append(result.Warnings, infoSingleLine(err.Error()))
 			}
+			if err := attachListenServe(ctx, sockets); err != nil {
+				result.Warnings = append(result.Warnings, infoSingleLine("tailscale serve: "+err.Error()))
+			}
 		}
 		return result
 	}
@@ -255,6 +258,12 @@ func (model listenBrowser) matchesFilter(row listenRow) bool {
 			container = redactIPAddresses(container)
 		}
 		fields = append(fields, container)
+	}
+	if serve := listenServeLabel(first); serve != "" {
+		if model.redact {
+			serve = redactIPAddresses(serve)
+		}
+		fields = append(fields, serve)
 	}
 	text := strings.ToLower(strings.Join(fields, " "))
 	for _, term := range terms {
@@ -580,11 +589,31 @@ func (model listenBrowser) View() tea.View {
 			}
 		} else {
 			// 고정 칸(PORT/PROTO 10, PID 10, 간격과 선택 표시 8)을 뺀 폭에서 주소 칸은 보이는 주소만큼, 많아야 절반을 쓴다.
-			// 나머지는 프로세스 칸이다. 더 긴 주소는 잘리고 목록 아래쪽에 모두 나온다.
+			// 프로세스 칸이 모자라면 주소 칸은 3분의 1까지 줄어든다. 더 긴 주소는 잘리고 목록 아래쪽에 모두 나온다.
 			visible := model.items[model.offset:min(len(model.items), model.offset+max(1, model.height-5))]
-			addressWidth := liveWidth("ADDRESS")
+			home, _ := os.UserHomeDir()
+			// 글자는 가린 뒤에 칠하고 자른다. 잘린 IPv6 주소는 가리는 패턴에 맞지 않을 수 있고, 칠한 뒤에는 색 코드가
+			// 주소에 붙는다. svcBrowserCell은 색 코드를 폭에 세지 않고 자른다.
+			processCell := func(item listenRow) (process, label, container string) {
+				first := item.first()
+				process = topPrintableText(listenCell(first.Process))
+				if text := listenProcessLabel(model.activeSocket(item), home); text != "" {
+					label = " · " + text
+				}
+				if first.Container != nil {
+					container = topPrintableText(" → " + listenContainerLabel(*first.Container))
+				}
+				container += topPrintableText(listenServeLabel(first))
+				if model.redact {
+					process, label, container = redactIPAddresses(process), redactIPAddresses(label), redactIPAddresses(container)
+				}
+				return process, label, container
+			}
+			addressWidth, processNeed := liveWidth("ADDRESS"), liveWidth("PROCESS")
 			for _, item := range visible {
 				addressWidth = max(addressWidth, liveWidth(topPrintableText(model.rowAddresses(item))))
+				process, label, container := processCell(item)
+				processNeed = max(processNeed, liveWidth(process+label+container))
 			}
 			// 색이 없으면 주소의 색이 말하던 범위를 SCOPE 칸에 글자로 적는다. 칸이 생긴 만큼 주소와 프로세스 칸이 줄어든다.
 			scopeWidth, free := 0, model.width-28
@@ -595,7 +624,11 @@ func (model listenBrowser) View() tea.View {
 				}
 				free -= scopeWidth + 2
 			}
-			addressWidth = max(min(9, free/2), min(addressWidth, free/2))
+			addressLimit := free / 2
+			if addressWidth+processNeed > free {
+				addressLimit = min(addressLimit, max(free/3, free-processNeed))
+			}
+			addressWidth = max(min(9, free/2), min(addressWidth, addressLimit))
 			processWidth := max(1, free-addressWidth)
 			row := func(port, address, scope, process, pid string) string {
 				cells := svcBrowserCell(port, 10) + "  " + address + "  "
@@ -605,7 +638,6 @@ func (model listenBrowser) View() tea.View {
 				return cells + svcBrowserCell(process, processWidth) + "  " + svcBrowserCell(pid, 10)
 			}
 			lines = append(lines, liveMuted("  "+row("PORT/PROTO", svcBrowserCell("ADDRESS", addressWidth), "SCOPE", "PROCESS", "PID"), model.color))
-			home, _ := os.UserHomeDir()
 			end := min(len(model.items), model.offset+max(1, model.height-5))
 			for i := model.offset; i < end; i++ {
 				item := model.items[i]
@@ -614,20 +646,7 @@ func (model listenBrowser) View() tea.View {
 				if first.Port == 0 {
 					port = first.Proto
 				}
-				// 글자는 가린 뒤에 칠하고 자른다. 잘린 IPv6 주소는 가리는 패턴에 맞지 않을 수 있고, 칠한 뒤에는 색 코드가
-				// 주소에 붙는다. svcBrowserCell은 색 코드를 폭에 세지 않고 자른다.
-				process := topPrintableText(listenCell(first.Process))
-				label := ""
-				if text := listenProcessLabel(model.activeSocket(item), home); text != "" {
-					label = " · " + text
-				}
-				container := ""
-				if first.Container != nil {
-					container = topPrintableText(" → " + listenContainerLabel(*first.Container))
-				}
-				if model.redact {
-					process, label, container = redactIPAddresses(process), redactIPAddresses(label), redactIPAddresses(container)
-				}
+				process, label, container := processCell(item)
 				process += model.paint(label, richGray, false) + model.paint(container, richCyan, false)
 				address := model.paint(topPrintableText(model.rowAddresses(item)), listenScopeColor(item.scope()), false)
 				lines = append(lines, svcBrowserRow(row(model.paint(port, "", true), svcBrowserCell(address, addressWidth), listenBrowserScope(item.scope()), process, model.paint(model.pidCell(item), richGray, false)), i == model.cursor, model.color, model.width))
@@ -743,6 +762,7 @@ func inspectListenSocket(ctx context.Context, row listenRow, color bool) []strin
 	if first.Container != nil {
 		lines = append(lines, T("listenbrowse.container", listenContainerLabel(*first.Container)))
 	}
+	lines = append(lines, listenServeDetails(first)...)
 	for i := range lines {
 		lines[i] = viewSanitize(lines[i])
 	}

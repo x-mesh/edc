@@ -531,6 +531,10 @@ func runListen(args []string, version string) int {
 		if err := attachListenContainers(ctx, sockets); err != nil {
 			result.Metrics["container_error"] = err.Error()
 		}
+		// serve 설정을 읽지 못해도 소켓 목록은 그대로다. 이유는 container와 같이 JSON에만 남긴다.
+		if err := attachListenServe(ctx, sockets); err != nil {
+			result.Metrics["tailscale_serve_error"] = err.Error()
+		}
 	}
 	if options.jsonPath != "" {
 		return emit(options, buildReport(version, started, nil, []Result{result}, options.redact))

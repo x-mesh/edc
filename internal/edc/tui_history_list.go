@@ -126,7 +126,10 @@ func historyListNavigate(model historyReviewBrowser, key string, db *sql.DB, pat
 		if err != nil {
 			return nil, true, err
 		}
-		return newHistoryPruneBrowser(path, options, plan, time.Now()), true, nil
+		child := newHistoryPruneBrowser(path, options, plan, time.Now())
+		child.loadPrune = historyPruneLoader(db)
+		child.deletePrune = historyPruneDeleter(path)
+		return child, true, nil
 	}
 	if len(model.data.entries) == 0 {
 		return nil, false, nil

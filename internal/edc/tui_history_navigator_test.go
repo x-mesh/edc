@@ -648,3 +648,118 @@ func TestHistoryOverviewNavigatorLogWarningAndStandalone(t *testing.T) {
 		t.Fatalf("standalone l=%T handled=%v", next, handled)
 	}
 }
+
+func TestHistoryNavigatorPruneDeletesAndStays(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	path := filepath.Join(t.TempDir(), "history.db")
+	writer, err := openHistoryDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-100 * 24 * time.Hour).UnixNano()
+	for _, id := range []string{"old-a", "old-b"} {
+		if _, err := writer.Exec("INSERT INTO runs(id,command,hostname,started_ns,ended_ns,status,payload) VALUES (?,'top','host',?,?,'finished','{}')", id, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer.Close()
+	db, err := openHistoryDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	data, err := historyListReviewData(db, historyOptions{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	navigator := newHistoryNavigator(db, path, newHistoryListBrowser(path, data))
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	prune := navigator.current().(historyReviewBrowser)
+	if prune.loadPrune == nil || len(prune.selectedIDs()) != 2 {
+		t.Fatalf("prune loader=%v checked=%v", prune.loadPrune != nil, prune.selectedIDs())
+	}
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: ' ', Text: " "}, tea.KeyPressMsg{Code: 'd', Text: "d"})
+	next, command := navigator.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	navigator = next.(historyNavigator)
+	if command == nil {
+		t.Fatal("y returned no deletion")
+	}
+	msg := command()
+	if _, ok := msg.(tea.QuitMsg); ok {
+		t.Fatal("y quit instead of deleting")
+	}
+	next, command = navigator.Update(msg)
+	navigator = next.(historyNavigator)
+	var remaining []string
+	rows, err := db.Query("SELECT id FROM runs ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		rows.Scan(&id)
+		remaining = append(remaining, id)
+	}
+	rows.Close()
+	if strings.Join(remaining, ",") != "old-b" {
+		t.Fatalf("remaining runs=%v", remaining)
+	}
+	if notice := navigator.current().(historyReviewBrowser).notice; notice != T("history.prune.done", 1, 0) {
+		t.Fatalf("notice=%q", notice)
+	}
+	if command == nil {
+		t.Fatal("deletion did not reload the candidates")
+	}
+	next, _ = navigator.Update(command())
+	navigator = next.(historyNavigator)
+	if entries := navigator.current().(historyReviewBrowser).data.entries; len(entries) != 1 || entries[0].id != "old-b" {
+		t.Fatalf("reloaded entries=%v", entries)
+	}
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if entries := navigator.current().(historyReviewBrowser).data.entries; len(navigator.stack) != 1 || len(entries) != 0 && entries[0].id == "old-a" {
+		t.Fatalf("run list after Esc=%v", entries)
+	}
+}
+
+// 삭제가 실패하면 오류를 보이고 prune 화면에 남으며, 다시 읽은 뒤에도 사용자가 고른 후보가 그대로다.
+func TestHistoryNavigatorPruneFailureKeepsSelection(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	path := filepath.Join(t.TempDir(), "history.db")
+	writer, err := openHistoryDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-100 * 24 * time.Hour).UnixNano()
+	for _, id := range []string{"old-a", "old-b"} {
+		if _, err := writer.Exec("INSERT INTO runs(id,command,hostname,started_ns,ended_ns,status,payload) VALUES (?,'top','host',?,?,'finished','{}')", id, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer.Close()
+	db, err := openHistoryDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	navigator := newHistoryNavigator(db, path, newHistoryListBrowser(path, historyReviewData{}))
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: 'x', Text: "x"}, tea.KeyPressMsg{Code: ' ', Text: " "})
+	prune := navigator.current().(historyReviewBrowser)
+	want := strings.Join(prune.selectedIDs(), ",")
+	if len(prune.selectedIDs()) != 1 {
+		t.Fatalf("selected=%v", prune.selectedIDs())
+	}
+	next, command := navigator.Update(historyPruneDeletedMsg{owner: prune.owner, err: fmt.Errorf("database is locked")})
+	navigator = next.(historyNavigator)
+	if command == nil {
+		t.Fatal("a failed deletion did not reload the candidates")
+	}
+	next, _ = navigator.Update(command())
+	navigator = next.(historyNavigator)
+	prune, ok := navigator.current().(historyReviewBrowser)
+	if !ok || !prune.prune || len(navigator.stack) != 2 || prune.notice != "database is locked" {
+		t.Fatalf("after failure: %T notice=%q stack=%d", navigator.current(), prune.notice, len(navigator.stack))
+	}
+	if got := strings.Join(prune.selectedIDs(), ","); got != want {
+		t.Fatalf("selection after failure=%q, want %q", got, want)
+	}
+}

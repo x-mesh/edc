@@ -726,7 +726,8 @@ func (model findModel) row(index int, selected bool, width int) string {
 		if kind == findKindFile {
 			size = formatSizeShort(uint64(max(0, int(model.sizes[index]))))
 		}
-		meta = fmt.Sprintf("%9s %4s", size, age)
+		// 크기와 시간이 같은 회색이면 시간이 잘 보이지 않는다. 시간은 청록으로 칠한다.
+		meta = model.paint(fmt.Sprintf("%9s", size), richGray, false) + " " + model.paint(fmt.Sprintf("%4s", age), richCyan, false)
 	}
 	marker := "  "
 	if selected {
@@ -735,7 +736,7 @@ func (model findModel) row(index int, selected bool, width int) string {
 	room := width - 2 - ansi.StringWidth(meta) - 1
 	shown := model.highlight(path, room-len(suffix)) + suffix
 	gap := max(1, room-ansi.StringWidth(shown)+1)
-	return marker + shown + strings.Repeat(" ", gap) + model.paint(meta, richGray, false)
+	return marker + shown + strings.Repeat(" ", gap) + meta
 }
 
 // highlight는 경로를 width칸에 맞추고 맞은 글자를 칠한다. 줄일 때는 앞을 자르고 …를 붙인다.

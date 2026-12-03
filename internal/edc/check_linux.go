@@ -110,6 +110,9 @@ func readCheckDisks() ([]checkDisk, error) {
 }
 
 func readCheckNetwork(ctx context.Context) checkNetwork {
+	// tailscaled 요청은 drop 카운터를 두 번 읽는 1초 동안 함께 돈다.
+	tailscale := make(chan *checkTailscale, 1)
+	go func() { tailscale <- readCheckTailscale(ctx, "linux") }()
 	first, sampledAt := collectNetworkHealth(), time.Now()
 	network := checkNetwork{DNS: readInfoDNS("/")}
 	// collectDefaultRoute는 파일을 읽지 못해도 빈 값을 준다. route가 없다는 판정과 섞이지 않게 먼저 읽어 본다.
@@ -146,6 +149,7 @@ func readCheckNetwork(ctx context.Context) checkNetwork {
 			network.Orphans, network.OrphansOK = float64(*orphans)/float64(limit)*100, true
 		}
 	}
+	network.Tailscale = <-tailscale
 	return network
 }
 

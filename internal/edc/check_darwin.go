@@ -97,7 +97,7 @@ func readDarwinCheckDisks() ([]checkDisk, error) {
 }
 
 func readDarwinCheckNetwork(ctx context.Context) checkNetwork {
-	network := checkNetwork{DNS: readInfoDNS("/")}
+	network := checkNetwork{DNS: readInfoDNS("/"), Tailscale: readCheckTailscale(ctx, "darwin")}
 	stdout, stderr, err := runDarwinCheckTool(ctx, "/sbin/route", "-n", "get", "default")
 	network.Route, network.RouteErr = parseCheckRouteGet(stdout, stderr, err)
 	if network.Route == "" && network.RouteErr == nil {

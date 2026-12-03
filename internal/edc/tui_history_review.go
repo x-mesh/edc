@@ -370,8 +370,10 @@ func (model historyReviewBrowser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		model.notice, model.noticeSticky = value.notice, true
 		if value.err != nil {
 			model.notice = value.err.Error()
+		} else {
+			// 실패하면 사용자가 고른 후보를 그대로 둔다. 다시 d를 누를 때 같은 선택으로 지운다.
+			model.checked = map[string]bool{}
 		}
-		model.checked = map[string]bool{}
 		model.resize()
 		if model.canReload() {
 			return model, model.reload()

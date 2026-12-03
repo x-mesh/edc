@@ -720,3 +720,46 @@ func TestHistoryNavigatorPruneDeletesAndStays(t *testing.T) {
 		t.Fatalf("run list after Esc=%v", entries)
 	}
 }
+
+// 삭제가 실패하면 오류를 보이고 prune 화면에 남으며, 다시 읽은 뒤에도 사용자가 고른 후보가 그대로다.
+func TestHistoryNavigatorPruneFailureKeepsSelection(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	path := filepath.Join(t.TempDir(), "history.db")
+	writer, err := openHistoryDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-100 * 24 * time.Hour).UnixNano()
+	for _, id := range []string{"old-a", "old-b"} {
+		if _, err := writer.Exec("INSERT INTO runs(id,command,hostname,started_ns,ended_ns,status,payload) VALUES (?,'top','host',?,?,'finished','{}')", id, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer.Close()
+	db, err := openHistoryDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	navigator := newHistoryNavigator(db, path, newHistoryListBrowser(path, historyReviewData{}))
+	navigator = historyNavigatorKey(t, navigator, tea.KeyPressMsg{Code: 'x', Text: "x"}, tea.KeyPressMsg{Code: ' ', Text: " "})
+	prune := navigator.current().(historyReviewBrowser)
+	want := strings.Join(prune.selectedIDs(), ",")
+	if len(prune.selectedIDs()) != 1 {
+		t.Fatalf("selected=%v", prune.selectedIDs())
+	}
+	next, command := navigator.Update(historyPruneDeletedMsg{owner: prune.owner, err: fmt.Errorf("database is locked")})
+	navigator = next.(historyNavigator)
+	if command == nil {
+		t.Fatal("a failed deletion did not reload the candidates")
+	}
+	next, _ = navigator.Update(command())
+	navigator = next.(historyNavigator)
+	prune, ok := navigator.current().(historyReviewBrowser)
+	if !ok || !prune.prune || len(navigator.stack) != 2 || prune.notice != "database is locked" {
+		t.Fatalf("after failure: %T notice=%q stack=%d", navigator.current(), prune.notice, len(navigator.stack))
+	}
+	if got := strings.Join(prune.selectedIDs(), ","); got != want {
+		t.Fatalf("selection after failure=%q, want %q", got, want)
+	}
+}

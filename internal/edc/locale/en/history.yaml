@@ -39,7 +39,7 @@ history:
       notes:
         - "`edc history list`, `edc history top`, and `edc history process` open interactive browsers in a terminal."
         - "`↑↓` selects, `Enter` opens details, `Home` follows latest; wide screens add columns and a detail panel."
-        - "`edc history` with no subcommand in a terminal opens a navigator on the run list. `Enter` opens the overview, `i` the details, `t` top samples, `o` processes, `g` growth, and `m` a menu with trend, prune, the command log and export. `Esc` goes back one screen."
+        - "`edc history` with no subcommand in a terminal opens a navigator with five tabs: runs, command logs, trend, growth, and a 24-hour overview. `Tab`, `Shift+Tab`, or `1`–`5` switches tabs. In the run list, `Enter` opens the overview, `i` the details, `t` top samples, `o` processes, `x` prune, and `e` the export command. `Esc` goes back one screen; on the first screen of another tab it returns to the run list."
         - "In every screen, `Enter` opens the next level of the selected row, `i` shows the row itself where the footer lists it, `Esc` goes back, and `q` quits. `/` filters top, process and growth by process."
     analysis:
       title: "Trends and growth"
@@ -98,9 +98,11 @@ history:
     summary: "Recorded top and snapshot runs"
     active_range: "range %s"
     details: "Selected run"
-    navigator_help: "Enter Overview   i Details   t Top samples   o Processes   g Growth   m Menu"
-    snapshot_navigator_help: "Enter Overview   i Details   g Growth   m Menu"
+    navigator_help: "Enter Overview   i Details   t Top samples   o Processes   x Prune   e Export"
+    snapshot_navigator_help: "Enter Overview   i Details   x Prune   e Export"
     snapshot_navigation: "Top and process samples are available only for top runs."
+    export_notice: "Run: edc history export --run %s %s"
+    export_snapshot_only: "Export takes a snapshot run."
     empty: "No recorded runs match this query."
     run: "run  %s"
     command: "command  %s"
@@ -121,17 +123,15 @@ history:
       samples: "Samples"
       status: "Status"
       host: "Host"
-  menu:
-    title: "History menu"
+  tabs:
+    runs: "Runs"
+    log: "Command logs"
     trend: "Trend"
-    overview: "Overview: last 24 hours"
     growth: "Growth"
-    prune: "Prune"
-    log: "Command log history"
-    export: "Export selected run"
-    help: "↑↓ Select   Enter Open   Esc Back   q Quit"
-    export_notice: "Run: edc history export --run %s %s"
-    export_snapshot_only: "Export takes a snapshot run."
+    overview: "Overview 24h"
+    help: "Tab Next view"
+    trend_empty: "No trend data yet. Record with edc top -w or edc snapshot."
+    message_help: "Tab Next view   Esc Runs   q Quit"
   recording:
     summary:
       saved: "Automatic recording saved · run %s"

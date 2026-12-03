@@ -244,7 +244,7 @@ The run list shows the peak memory. In a terminal of 84 columns or more, it also
 
 The browser reads the logs again every 2 seconds. Press r to refresh now and p to pause or resume. An attempt that holds its log lock shows RUNNING with its elapsed time. RUNNING is not a failure.
 
-`edc history log` opens the same browser and takes the same options, so the run history is also next to the `top -w` history.
+`edc history log` opens the same browser and takes the same options. In `edc history`, the same browser is the second tab. Press `2` or `Tab` to open it.
 
 Press d to delete. In the command list, d deletes all runs of the selected command. In the run list, it deletes the selected run. edc shows the number of runs, files, and bytes, and deletes only after you press y. edc deletes a whole log file with its `.edc.N` archives and its lock file. It never rewrites a file to remove one run. So a run stays if its file also holds a run that you did not select, for example a file that you shared with `--output`. A running attempt also stays. edc reads each file again just before it deletes it, and keeps a file that changed after the browser read it. An empty command folder under the default log directory is removed.
 

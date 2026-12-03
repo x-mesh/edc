@@ -41,6 +41,12 @@ type historyReviewLoadedMsg struct {
 	err   error
 }
 
+type historyPruneDeletedMsg struct {
+	owner  uint64
+	notice string
+	err    error
+}
+
 type historyReviewTickMsg struct {
 	owner uint64
 	seq   int
@@ -66,6 +72,7 @@ type historyReviewBrowser struct {
 	load                              func() (historyReviewData, error)
 	navigateFn                        func(historyReviewBrowser, string, *sql.DB, string) (tea.Model, bool, error)
 	loadPrune                         func(historyPruneOptions) (historyReviewData, error)
+	deletePrune                       func(historyPrunePlan, historyPruneOptions) (string, error)
 	pruneOptions                      historyPruneOptions
 	agePicker                         *historyPruneAgePicker
 	growthOptions                     *historyGrowthOptions
@@ -356,6 +363,21 @@ func (model historyReviewBrowser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !model.prune && !model.paused && model.canReload() {
 			return model, model.tick()
 		}
+	case historyPruneDeletedMsg:
+		if value.owner != model.owner {
+			return model, nil
+		}
+		model.notice, model.noticeSticky = value.notice, true
+		if value.err != nil {
+			model.notice = value.err.Error()
+		} else {
+			// 실패하면 사용자가 고른 후보를 그대로 둔다. 다시 d를 누를 때 같은 선택으로 지운다.
+			model.checked = map[string]bool{}
+		}
+		model.resize()
+		if model.canReload() {
+			return model, model.reload()
+		}
 	case tea.PasteMsg:
 		if model.agePicker != nil && model.agePicker.input {
 			model.agePicker.text = pruneAgeInputText(model.agePicker.text + value.Content)
@@ -397,6 +419,16 @@ func (model historyReviewBrowser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if model.confirm {
 			if value.String() == "y" && !model.dryRun {
+				if model.deletePrune != nil {
+					model.confirm = false
+					model.seq++
+					model.resize()
+					plan, options, owner, deletePrune := selectedHistoryPrunePlan(model.data.plan, model.selectedIDs()), model.data.pruneOptions, model.owner, model.deletePrune
+					return model, func() tea.Msg {
+						notice, err := deletePrune(plan, options)
+						return historyPruneDeletedMsg{owner: owner, notice: notice, err: err}
+					}
+				}
 				model.confirmed = true
 				return model, tea.Quit
 			}

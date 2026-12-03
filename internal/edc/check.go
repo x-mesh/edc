@@ -124,6 +124,8 @@ type checkNetwork struct {
 	// CountersGrown은 두 번 읽는 사이에 늘어난 drop 카운터다. CountersSkipped는 두 번째로 읽기 전에 deadline이 온 것이다.
 	CountersGrown   []string
 	CountersSkipped bool
+	// Tailscale은 tailscaled의 상태다. nil이면 이 호스트에 Tailscale이 없다.
+	Tailscale *checkTailscale
 }
 
 // checkBackup은 마지막 Time Machine 백업이다. Configured가 false면 백업 대상이 없다.
@@ -958,6 +960,13 @@ func checkNetworkResult(facts checkFacts, policy checkPolicy) Result {
 		issues.add(StatusWarn, T("check.network.counters", checkCounterInterval.String(), checkNames(network.CountersGrown)))
 		suggest(checkCounterNext(network.CountersGrown[0]))
 	}
+	now := facts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if checkTailscaleIssues(network.Tailscale, now, &issues) {
+		suggest("tailscale status")
+	}
 	suggest("edc info -v")
 	route := network.Route
 	if network.RouteErr != nil {
@@ -967,6 +976,9 @@ func checkNetworkResult(facts checkFacts, policy checkPolicy) Result {
 	// 카운터를 비교하지 못했는데 통과로만 적으면 늘지 않았다고 읽힌다.
 	if network.CountersSkipped {
 		result.Summary += T("check.network.counters_skipped")
+	}
+	if result.Status == StatusPass {
+		result.Summary += checkTailscaleSummary(network.Tailscale)
 	}
 	return result
 }

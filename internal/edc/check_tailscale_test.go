@@ -154,7 +154,7 @@ func TestRequestTailscaleStatusSendsTheLocalAPIRequest(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"BackendState": "Running"})
 	})
 	endpoint.token = "secret"
-	data, err := requestTailscaleStatus(context.Background(), endpoint)
+	data, err := requestTailscaleLocalAPI(context.Background(), endpoint, "/localapi/v0/status?peers=false")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestRequestTailscaleStatusFails(t *testing.T) {
 	forbidden := serveTailscaleTest(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid localapi request", http.StatusForbidden)
 	})
-	if _, err := requestTailscaleStatus(context.Background(), forbidden); err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "invalid localapi request") {
+	if _, err := requestTailscaleLocalAPI(context.Background(), forbidden, "/localapi/v0/status?peers=false"); err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "invalid localapi request") {
 		t.Fatalf("forbidden = %v", err)
 	}
 	release := make(chan struct{})
@@ -183,13 +183,13 @@ func TestRequestTailscaleStatusFails(t *testing.T) {
 	})
 	defer close(release)
 	start := time.Now()
-	if _, err := requestTailscaleStatus(context.Background(), slow); err == nil {
+	if _, err := requestTailscaleLocalAPI(context.Background(), slow, "/localapi/v0/status?peers=false"); err == nil {
 		t.Fatal("slow request succeeded")
 	}
 	if elapsed := time.Since(start); elapsed > checkTailscaleTimeout+500*time.Millisecond {
 		t.Fatalf("slow request took %s", elapsed)
 	}
-	_, err := requestTailscaleStatus(context.Background(), tailscaleEndpoint{network: "unix", address: filepath.Join(t.TempDir(), "none")})
+	_, err := requestTailscaleLocalAPI(context.Background(), tailscaleEndpoint{network: "unix", address: filepath.Join(t.TempDir(), "none")}, "/localapi/v0/status?peers=false")
 	if err == nil || strings.Contains(err.Error(), "localapi") {
 		t.Fatalf("missing socket = %v", err)
 	}

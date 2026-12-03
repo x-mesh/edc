@@ -38,6 +38,9 @@ type listenSocket struct {
 	Cwd  string   `json:"cwd,omitempty"`
 	// Container는 이 포트를 publish한 container다. 소켓의 주인은 OrbStack Helper나 docker-proxy처럼 대신 연 process다.
 	Container *listenContainer `json:"container,omitempty"`
+	// Serve는 tailscaled가 이 tailnet 쪽 소켓으로 받아 넘기는 곳이고, ServedBy는 이 소켓으로 넘겨 오는 tailnet 쪽 포트다.
+	Serve    []listenServe `json:"tailscale_serve,omitempty"`
+	ServedBy []listenServe `json:"tailscale_served_by,omitempty"`
 
 	// inode는 Linux에서 소켓을 /proc/*/fd의 주인과 잇는 열쇠다. 출력하지 않는다.
 	inode uint32
@@ -93,6 +96,8 @@ type listenRowKey struct {
 	Address, PID string
 	Container    listenContainer
 	Published    bool
+	// Serve는 serve 꼬리표다. 같은 포트라도 넘기는 곳이 다르면 따로 적는다.
+	Serve string
 }
 
 func listenRowKeyOf(socket listenSocket) listenRowKey {
@@ -103,6 +108,7 @@ func listenRowKeyOf(socket listenSocket) listenRowKey {
 	if socket.Container != nil {
 		key.Container, key.Published = *socket.Container, true
 	}
+	key.Serve = listenServeLabel(socket)
 	return key
 }
 
@@ -306,6 +312,9 @@ func formatListenTableWith(sockets []listenSocket, detail bool, style textStyle,
 		}
 		if container := socket.Container; container != nil {
 			process += style.paint(" → "+topPrintableText(listenContainerLabel(*container)), richCyan)
+		}
+		if serve := listenServeLabel(socket); serve != "" {
+			process += style.paint(topPrintableText(serve), richCyan)
 		}
 		port := strconv.Itoa(socket.Port)
 		if socket.Port == 0 {

@@ -30,6 +30,7 @@ listenbrowse:
   queue: "受信/送信キュー: %s"
   socket: "ソケット: %s · PID %s · 受信/送信キュー %s"
   container: "コンテナ: %s"
+  tailscale_serve: "Tailscale serve: %s"
   no_owner: "所有プロセスが不明なため詳細を取得できません。"
   process_failed: "プロセス詳細を取得できません: %s"
   no_browse: "既定の一覧設定を上書きし、一度表示して終了"

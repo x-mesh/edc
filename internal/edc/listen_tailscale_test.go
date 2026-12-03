@@ -84,6 +84,29 @@ func TestMatchListenServe(t *testing.T) {
 	}
 }
 
+func TestMatchListenServeFunnelPerHost(t *testing.T) {
+	serves, err := parseTailscaleServe([]byte(`{
+ "TCP": {"443": {"HTTPS": true}},
+ "Web": {
+  "public.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8080"}}},
+  "private.ts.net:443": {"Handlers": {"/": {"Proxy": "http://LOCALHOST:9090"}}}
+ },
+ "AllowFunnel": {"public.ts.net:443": true, "private.ts.net:443": false}
+}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockets := []listenSocket{
+		{Proto: "tcp", Address: "127.0.0.1", Port: 8080, Process: "public"},
+		{Proto: "tcp", Address: "127.0.0.1", Port: 9090, Process: "private"},
+	}
+	matchListenServe(sockets, serves)
+	got := sockets[0].Process + listenServeLabel(sockets[0]) + "|" + sockets[1].Process + listenServeLabel(sockets[1])
+	if want := "public ← funnel :443|private ← tailnet :443"; got != want {
+		t.Fatalf("labels = %q, want %q", got, want)
+	}
+}
+
 func TestListenTableShowsServe(t *testing.T) {
 	sockets := []listenSocket{
 		{Proto: "tcp", Address: "100.83.200.248", Port: 443, Process: "tailscaled", PID: "1", Serve: []listenServe{{Port: 443, Kind: "https", Mount: "/", Target: "http://127.0.0.1:8080"}}},

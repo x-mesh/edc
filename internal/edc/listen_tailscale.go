@@ -87,9 +87,15 @@ func parseTailscaleServe(data []byte) ([]listenServe, error) {
 	}
 	var serves []listenServe
 	add := func(serve listenServe) {
-		// 한 포트에 SNI 이름이 여럿이면 같은 처리기가 되풀이된다.
-		if !slices.Contains(serves, serve) {
+		// 한 포트에 SNI 이름이 여럿이면 같은 처리기가 되풀이된다. 한 이름에서라도 Funnel이면 인터넷에서 닿는다.
+		index := slices.IndexFunc(serves, func(other listenServe) bool {
+			other.Funnel = serve.Funnel
+			return other == serve
+		})
+		if index < 0 {
 			serves = append(serves, serve)
+		} else {
+			serves[index].Funnel = serves[index].Funnel || serve.Funnel
 		}
 	}
 	for _, config := range configs {
@@ -99,14 +105,14 @@ func parseTailscaleServe(data []byte) ([]listenServe, error) {
 				continue
 			}
 			handler := config.TCP[key]
-			// AllowFunnel과 Web의 열쇠는 "SNI 이름:포트"다.
+			// AllowFunnel과 Web의 열쇠는 "SNI 이름:포트"다. TCP 전달은 이름을 가리지 않으므로 그 포트의 어느 이름이든 Funnel이면 Funnel이다.
 			suffix := ":" + key
-			funnel := false
-			for hostPort, allowed := range config.AllowFunnel {
-				funnel = funnel || allowed && strings.HasSuffix(hostPort, suffix)
-			}
 			switch {
 			case handler.TCPForward != "":
+				funnel := false
+				for hostPort, allowed := range config.AllowFunnel {
+					funnel = funnel || allowed && strings.HasSuffix(hostPort, suffix)
+				}
 				kind := "tcp"
 				if handler.TerminateTLS != "" {
 					kind = "tls"
@@ -124,7 +130,7 @@ func parseTailscaleServe(data []byte) ([]listenServe, error) {
 					handlers := config.Web[hostPort].Handlers
 					for _, mount := range slices.Sorted(maps.Keys(handlers)) {
 						handler := handlers[mount]
-						add(listenServe{Port: port, Kind: kind, Mount: mount, Target: cmp.Or(handler.Proxy, handler.Path, "text"), Funnel: funnel, forwards: handler.Proxy != ""})
+						add(listenServe{Port: port, Kind: kind, Mount: mount, Target: cmp.Or(handler.Proxy, handler.Path, "text"), Funnel: config.AllowFunnel[hostPort], forwards: handler.Proxy != ""})
 					}
 				}
 			}
@@ -201,7 +207,7 @@ func listenServeTargets(socket listenSocket, serve listenServe) bool {
 	if !ok {
 		return false
 	}
-	if host == "localhost" {
+	if strings.EqualFold(host, "localhost") {
 		return address.IsLoopback()
 	}
 	want, ok := listenSocketAddr(host)

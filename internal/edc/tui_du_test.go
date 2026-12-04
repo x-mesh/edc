@@ -3,6 +3,7 @@ package edc
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -393,30 +394,63 @@ func TestDuBrowserOpensAShellWhereTheSelectedRowIs(t *testing.T) {
 		model = duBrowserPress(t, model, "down")
 	}
 	model = duBrowserPress(t, model, "g")
-	if _, command := model.Update(tea.KeyPressMsg{Code: 'c', Text: "c"}); command == nil {
-		t.Fatal("c opened no shell")
+	next, command := model.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
+	if command == nil {
+		t.Fatal("c did not close the screen")
 	}
-	next, _ := model.Update(duShellDoneMsg{err: fmt.Errorf("exec: no such file")})
-	if view := next.(duBrowser).View().Content; !strings.Contains(view, "cannot open a shell: exec: no such file") {
-		t.Fatalf("no notice:\n%s", view)
-	}
-	if view := duBrowserPress(t, next.(duBrowser), "down").View().Content; strings.Contains(view, "cannot open a shell") {
-		t.Fatalf("the notice stayed after a key:\n%s", view)
+	if _, quit := command().(tea.QuitMsg); !quit || next.(duBrowser).shell == nil || next.(duBrowser).shell.Dir != "/data/lib" {
+		t.Fatal("c did not close the screen with the shell of the row")
 	}
 }
 
-// 응답하지 않는 디렉터리를 버린 탐색은 다시 읽을 walker가 없다. 셸이 끝난 뒤 다시 읽지 못한 것을 알린다.
-func TestDuBrowserSaysItCannotReadAgainAfterAShell(t *testing.T) {
-	model := duBrowserOn(duScan{root: duBrowserTree()}, 80, 14)
-	if model.refresh != nil {
-		t.Fatal("a scan without a walker has a refresher")
+// execShell은 edc 프로세스를 셸로 바꾼다. 셸의 PID가 edc의 PID와 같아야 exit가 edc를 실행한 셸로 돌아간다.
+func TestExecShellReplacesTheProcess(t *testing.T) {
+	if dir := os.Getenv("EDC_TEST_EXEC_SHELL_DIR"); dir != "" {
+		os.Exit(execShell(shellCommandAt(dir, filepath.Join(dir, "f"))))
 	}
-	next, command := model.Update(duShellDoneMsg{})
-	if command != nil {
-		t.Fatal("a rescan without a walker")
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	out := filepath.Join(base, "out")
+	shell := filepath.Join(base, "shell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho \"$$ $(pwd -P) $EDC_PATH\" > \"$OUT\"\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if view := next.(duBrowser).View().Content; !strings.Contains(view, T("du.browse.shell_no_rescan")) {
-		t.Fatalf("no notice:\n%s", view)
+	command := exec.Command(os.Args[0], "-test.run=^TestExecShellReplacesTheProcess$")
+	command.Env = append(os.Environ(), "EDC_TEST_EXEC_SHELL_DIR="+base, "SHELL="+shell, "OUT="+out)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%d %s %s\n", command.Process.Pid, base, filepath.Join(base, "f")); string(data) != want {
+		t.Fatalf("shell wrote %q, want %q", data, want)
+	}
+	missing := exec.Command(os.Args[0], "-test.run=^TestExecShellReplacesTheProcess$")
+	missing.Env = append(os.Environ(), "EDC_TEST_EXEC_SHELL_DIR="+base, "SHELL="+filepath.Join(base, "none"))
+	if output, err := missing.CombinedOutput(); missing.ProcessState.ExitCode() != 1 || !strings.Contains(string(output), "cannot open a shell") {
+		t.Fatalf("a missing shell: %v %s", err, output)
+	}
+}
+
+// SHELL이 없으면 /etc/passwd의 로그인 셸을 연다. 로그인할 수 없는 셸이거나 항목이 없으면 /bin/sh다.
+func TestLoginShellReadsThePasswdEntry(t *testing.T) {
+	passwd := filepath.Join(t.TempDir(), "passwd")
+	lines := "root:x:0:0:root:/root:/bin/bash\nsvc:x:998:998::/var/lib/svc:/usr/sbin/nologin\nnone:x:997:997::/:/bin/false\nempty:x:996:996::/:\n"
+	if err := os.WriteFile(passwd, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		path string
+		uid  int
+		want string
+	}{
+		{passwd, 0, "/bin/bash"}, {passwd, 998, "/bin/sh"}, {passwd, 997, "/bin/sh"}, {passwd, 996, "/bin/sh"},
+		{passwd, 1000, "/bin/sh"}, {filepath.Join(t.TempDir(), "missing"), 0, "/bin/sh"},
+	} {
+		if got := loginShell(test.path, test.uid); got != test.want {
+			t.Errorf("uid %d in %s: %q, want %q", test.uid, test.path, got, test.want)
+		}
 	}
 }
 

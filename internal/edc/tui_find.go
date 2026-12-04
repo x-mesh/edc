@@ -96,6 +96,8 @@ type findModel struct {
 
 	chosen    string
 	cancelled bool
+	// shell은 ctrl+t로 고른 것의 셸이다. 화면을 닫은 뒤 edc를 이 셸로 바꾼다.
+	shell *exec.Cmd
 	// accept는 계산 중에 Enter를 누른 것이다. 결과가 오면 맨 위를 고른다. 바로 고르면 친 글자가 반영되기 전의 줄을 고른다.
 	accept bool
 
@@ -157,6 +159,9 @@ func runFindPicker(options findOptions, env findEnv) (int, bool) {
 		return 2, true
 	}
 	model, ok := final.(findModel)
+	if ok && model.shell != nil {
+		return execShell(model.shell), true
+	}
 	if !ok || model.cancelled || model.chosen == "" {
 		return 130, true
 	}
@@ -357,7 +362,16 @@ func (model findModel) key(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+v":
 		return model.open(model.viewCommand, "view")
 	case "ctrl+t":
-		return model.open(model.shellCommand, "shell")
+		if !model.config.stdoutTerminal {
+			model.status = T("find.picker.open_pipe")
+			return model, nil
+		}
+		hit, ok := model.selected()
+		if !ok {
+			return model, nil
+		}
+		model.shell, _ = model.shellCommand(model.paths[hit], model.kinds[hit])
+		return model, tea.Quit
 	case "ctrl+f":
 		if !model.config.stdoutTerminal {
 			model.status = T("find.picker.open_pipe")

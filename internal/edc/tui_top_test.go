@@ -2208,6 +2208,10 @@ func TestTopAllViewOrdersTheGroupsAndCapsTheGapOnEachHost(t *testing.T) {
 		if !(at("cpu") >= 0 && at("cpu") < at("mem") && at("mem") < at("disk") && at("disk") < at("network")) {
 			t.Fatalf("%s group order: %q", system, header)
 		}
+		// psi는 Linux에만 있고 network 뒤에 온다.
+		if psi := at("psi"); (system == "linux") != (psi > at("network")) {
+			t.Fatalf("%s psi position: %q", system, header)
+		}
 		columns, signalWidth := model.hostLayout()
 		for _, column := range columns {
 			if column.indent > topAllMaxIndent {

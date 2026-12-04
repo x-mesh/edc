@@ -95,6 +95,22 @@ func TestDarwinCPUTemperatureMaxCoversEveryCoreKey(t *testing.T) {
 	}
 }
 
+// 최댓값용 키는 이 Mac에 있는 Tp0*, Tp1*, Te0*, Te1* 키 중 평균 목록에 없는 키다. 평균용 P 코어 키가 없는 Mac도 E 코어로
+// CPU 값을 내므로 E 코어 키는 찾는다. P 코어 키는 cpuGPU가 평균용 P 코어 값이 온도일 때만 쓰므로 찾지 않는다.
+func TestDarwinSMCHotKeysFollowTheAverageKeys(t *testing.T) {
+	present := map[string]bool{"Tp00": true, "Tp01": true, "Tp1x": true, "Te05": true, "Te06": true, "Te1Z": true, "Te0!": true, "Tg0K": true}
+	found := func(name string) bool { return present[name] }
+	if got := darwinSMCHotKeys([]string{"Tp01", "Te05"}, found); !slices.Equal(got, []string{"Tp00", "Tp1x", "Te06", "Te1Z"}) {
+		t.Fatalf("with P-cores: %v", got)
+	}
+	if got := darwinSMCHotKeys([]string{"Te05"}, found); !slices.Equal(got, []string{"Te06", "Te1Z"}) {
+		t.Fatalf("E-cores only: %v", got)
+	}
+	if got := darwinSMCHotKeys([]string{"Tg0K"}, found); len(got) != 0 {
+		t.Fatalf("no CPU key: %v", got)
+	}
+}
+
 func TestTopTemperatureColumnIsOptIn(t *testing.T) {
 	t.Cleanup(func() { topMacOSTemperature.Store(false) })
 	if groups, err := parseTopColumns("cpu,temp"); err != nil || !topColumnsReadTemperature(groups) {

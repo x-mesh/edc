@@ -75,6 +75,35 @@ func darwinTempPlausible(celsius float64) bool {
 // M4 Max에는 Tp0*, Tp1*, Te0* 키가 65개 있고, Mac Performance Monitor도 이 키들의 최댓값을 CPU 온도로 보인다.
 var darwinSMCHotKeyPrefixes = []string{"Tp0", "Tp1", "Te0", "Te1"}
 
+// darwinSMCHotKeys는 평균 목록에 없는 최댓값용 키 가운데 found가 이 Mac에 있다고 답한 키다. listed는 이 Mac에 있는
+// 평균용 키다. E 코어 키는 평균용 CPU 키가 있으면 찾는다. P 코어 키가 없는 Mac도 E 코어로 CPU 값을 내기 때문이다. P 코어
+// 키는 평균용 P 코어 키가 있을 때만 찾는다. cpuGPU는 그 키들이 온도일 때만 P 코어 최댓값을 받으므로 다른 Mac에서는 쓸 곳이 없다.
+func darwinSMCHotKeys(listed []string, found func(name string) bool) []string {
+	var pCore, cpu bool
+	for _, name := range listed {
+		kind := darwinSMCKeys[name]
+		pCore = pCore || kind == darwinSMCPCore
+		cpu = cpu || kind == darwinSMCPCore || kind == darwinSMCECore
+	}
+	if !cpu {
+		return nil
+	}
+	const suffixes = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	var names []string
+	for _, prefix := range darwinSMCHotKeyPrefixes {
+		if strings.HasPrefix(prefix, "Tp") && !pCore {
+			continue
+		}
+		for _, suffix := range suffixes {
+			name := prefix + string(suffix)
+			if _, average := darwinSMCKeys[name]; !average && found(name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
 // darwinTemperature는 SMC에서 낸 CPU와 GPU 온도다. cpu와 gpu는 darwinSMCKeys의 평균이고, cpuMax는 CPU 코어 키
 // 전체(Tp*, Te*)에서 가장 높은 값이다. cpuMax는 cpuOK일 때만 뜻이 있다.
 type darwinTemperature struct {

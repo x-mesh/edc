@@ -5,6 +5,7 @@ package edc
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -220,6 +221,29 @@ func TestDuRefresherStartsOffForAPartialTreeAndARemoteFileSystem(t *testing.T) {
 	}
 	if refresher := newDuRefresher(context.Background(), duRefreshSetting{explicit: true, every: time.Minute}, remote, time.Now()); !refresher.on {
 		t.Fatal("an explicit --refresh on nfs stays off")
+	}
+}
+
+// 셸이 0이 아닌 상태로 끝나도 셸에서 바꾼 파일을 반영하도록 보던 디렉터리를 다시 읽는다.
+func TestDuBrowserRescansAfterAShellExitsNonZero(t *testing.T) {
+	root := duRefreshRoot(t)
+	duRefreshWrite(t, filepath.Join(root, "a", "f"), 64<<10)
+	scan := duRefreshScan(t, root, duBrowseFiles)
+	job := &duScanJob{finished: make(chan struct{}), scan: scan}
+	close(job.finished)
+	model := newDuBrowser(root, new(atomic.Int64), nil, job, time.Now(), time.Now, false)
+	model.refreshCtx, model.refreshSetting = context.Background(), duRefreshSetting{off: true}
+	next, _ := model.Update(duScanDoneMsg{})
+	exitErr := exec.Command("sh", "-c", "exit 3").Run()
+	if exitErr == nil {
+		t.Fatal("exit 3 did not fail")
+	}
+	next, command := next.(duBrowser).Update(duShellDoneMsg{err: exitErr})
+	if command == nil {
+		t.Fatal("no rescan after the shell exited with 3")
+	}
+	if view := next.(duBrowser).View().Content; strings.Contains(view, "cannot open a shell") {
+		t.Fatalf("a shell exit status shown as a start failure:\n%s", view)
 	}
 }
 

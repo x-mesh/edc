@@ -2,6 +2,7 @@ package edc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image/color"
 	"os"
@@ -160,7 +161,9 @@ func (model duBrowser) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case duRefreshDoneMsg:
 		return model.refreshed(value.result)
 	case duShellDoneMsg:
-		if value.err != nil {
+		// 셸은 마지막 명령의 종료 상태로 끝나므로 0이 아닌 종료는 셸이 열렸다가 끝난 것이다.
+		var exitErr *exec.ExitError
+		if value.err != nil && !errors.As(value.err, &exitErr) {
 			model.notice = T("du.browse.shell_failed", value.err.Error())
 			return model, nil
 		}

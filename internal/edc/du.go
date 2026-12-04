@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -230,7 +231,11 @@ func runDuWith(args []string, version string, sources duSources, ok bool, stdout
 	scanOptions.root, err = duResolveRoot(path)
 	var scan duScan
 	if err == nil && live {
-		scan, err = duBrowse(ctx, cancel, scanOptions, sources, started, *noBrowse, refresh)
+		var shell *exec.Cmd
+		scan, shell, err = duBrowse(ctx, cancel, scanOptions, sources, started, *noBrowse, refresh)
+		if shell != nil {
+			return execShell(shell)
+		}
 	} else if err == nil {
 		scan, err = duWalk(ctx, scanOptions, sources)
 	}

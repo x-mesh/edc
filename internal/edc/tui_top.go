@@ -1971,13 +1971,52 @@ func (model topModel) computeHostLayout() ([]topAllColumn, int) {
 	return kept, signalWidth + topSpreadSpare(kept, spare)
 }
 
+// compactRow는 topTableWidth보다 좁은 all 보기의 한 줄이다. cpu%, mem%, load 뒤에 폭이 남으면 고른 그룹 순서대로
+// disk의 read·write와 network의 rx·tx를 묶음으로 더한다. 묶음은 signal이 topSignalMinWidth를 지킬 때만 넣는다.
+// 그래도 남는 폭은 칸마다 topAllMaxIndent까지 나누고 나머지는 signal이 가져간다.
 func (model topModel) compactRow(row topDashboardRow, header bool) string {
-	columns := []topColumn{{title: "cpu%", width: 5}, {title: "mem%", width: 5}, {title: "load", width: 5}, {title: "signal", left: true}}
-	cells := []topCell{topValueCell("%.1f", row.rate.CPUUser+row.rate.CPUSystem, model.limits.cpu), topValueCell("%.1f", row.rate.MemoryPercent, model.limits.memory), topValueCell("%.1f", row.rate.Load1, model.limits.load), topPlainCell(topDashboardSignal(row.rate, row.processes, row.processTotal.Groups, row.processesValid, model.limits))}
-	if model.displayWidth() < 32 {
-		columns = append(columns[:2], columns[3])
-		cells = append(cells[:2], cells[3])
+	width := model.displayWidth()
+	columns := []topColumn{{title: "cpu%", width: 5}, {title: "mem%", width: 5}, {title: "load", width: 5}}
+	cells := []topCell{topValueCell("%.1f", row.rate.CPUUser+row.rate.CPUSystem, model.limits.cpu), topValueCell("%.1f", row.rate.MemoryPercent, model.limits.memory), topValueCell("%.1f", row.rate.Load1, model.limits.load)}
+	if width < 32 {
+		columns, cells = columns[:2], cells[:2]
 	}
+	// 시각 뒤 " │"까지 topSelectionColumn+2칸이고, 칸마다 폭과 다음 칸 앞의 "│" 1칸을 쓴다. 마지막 "│"는 signal 앞이다.
+	used := topSelectionColumn + 2
+	for _, column := range columns {
+		used += column.width + 1
+	}
+	if len(columns) == 3 {
+		for _, group := range topColumnGroupsOrAll(model.columnGroups) {
+			var extra []topColumn
+			var values []topCell
+			switch group.name {
+			case "disk":
+				extra = []topColumn{{title: "read", width: 5}, {title: "write", width: 5}}
+				values = []topCell{topPlainCell(formatRate(row.rate.DiskRead)), topPlainCell(formatRate(row.rate.DiskWrite))}
+			case "network":
+				extra = []topColumn{{title: "rx", width: 5}, {title: "tx", width: 5}}
+				values = []topCell{topPlainCell(formatRate(row.rate.NetIn)), topPlainCell(formatRate(row.rate.NetOut))}
+			default:
+				continue
+			}
+			need := 0
+			for _, column := range extra {
+				need += column.width + 1
+			}
+			if used+need+topSignalMinWidth > width {
+				break
+			}
+			columns, cells, used = append(columns, extra...), append(cells, values...), used+need
+		}
+	}
+	indents := make([]int, len(columns))
+	topSpreadIndents(indents, max(0, width-used-topSignalWideWidth))
+	for index := range columns {
+		columns[index].width += indents[index]
+	}
+	columns = append(columns, topColumn{title: "signal", left: true})
+	cells = append(cells, topPlainCell(topDashboardSignal(row.rate, row.processes, row.processTotal.Groups, row.processesValid, model.limits)))
 	at := row.at.Format("15:04:05")
 	if header {
 		at = "time"
@@ -2238,21 +2277,34 @@ func topAllLayoutOf(width int, all []topAllColumn) ([]topAllColumn, int) {
 	return chosen, max(topSignalMinWidth, width-topAllLineWidth(chosen))
 }
 
-// topSpreadSpare는 spare를 칸 앞 공백으로 1칸씩 나눈다. indent가 가장 작은 칸부터 채워 칸끼리 차이가 1을 넘지 않고,
-// 칸마다 topAllMaxIndent를 넘지 않는다. 나누지 못한 폭을 돌려준다.
+// topSpreadSpare는 spare를 칸 앞 공백으로 나누고 칸 폭을 그만큼 넓힌다. 나누지 못한 폭을 돌려준다.
 func topSpreadSpare(columns []topAllColumn, spare int) int {
+	indents := make([]int, len(columns))
+	for index, column := range columns {
+		indents[index] = column.indent
+	}
+	spare = topSpreadIndents(indents, spare)
+	for index := range columns {
+		columns[index].width += indents[index] - columns[index].indent
+		columns[index].indent = indents[index]
+	}
+	return spare
+}
+
+// topSpreadIndents는 spare를 1칸씩 나눈다. indent가 가장 작은 칸부터 채워 칸끼리 차이가 1을 넘지 않고,
+// 칸마다 topAllMaxIndent를 넘지 않는다. 나누지 못한 폭을 돌려준다.
+func topSpreadIndents(indents []int, spare int) int {
 	for spare > 0 {
 		least := topAllMaxIndent
-		for _, column := range columns {
-			least = min(least, column.indent)
+		for _, indent := range indents {
+			least = min(least, indent)
 		}
 		if least >= topAllMaxIndent {
 			break
 		}
-		for index := range columns {
-			if spare > 0 && columns[index].indent == least {
-				columns[index].width++
-				columns[index].indent++
+		for index := range indents {
+			if spare > 0 && indents[index] == least {
+				indents[index]++
 				spare--
 			}
 		}

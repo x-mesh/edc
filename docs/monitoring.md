@@ -712,11 +712,12 @@ Type to filter the list. The top line shows the number of matches and candidates
 | `ctrl+o` | Open the selection in `$VISUAL` or `$EDITOR`. If both are empty, `vi` opens it. |
 | `ctrl+v` | Open the selected file in `edc view`. |
 | `ctrl+f` | Type a pattern, and read the `edc grep` result for the selection in `edc view`. |
+| `ctrl+t` | Open `$SHELL` in the selected directory, or in the directory of the selected file. `EDC_PATH` holds the absolute path of the selection. |
 | `Tab` | Show or hide the preview of the selection. |
 
 The preview shows the mode, the size, and the age of the selection. For a regular file, it shows the lines in the first 64 KiB. A file with a NUL byte shows as binary. For a directory, it shows the first 200 names, and for a symlink, its target. The preview does not open a FIFO, a socket, or a device file, because a read can block or change the device. If the terminal is 120 columns or wider, the preview is on the right. Otherwise it is below the list.
 
-When the editor or `edc view` exits, the picker comes back. If stdout is not a terminal, `ctrl+o`, `ctrl+v`, and `ctrl+f` do nothing, because the output goes to the command that called `edc find`.
+When the editor, `edc view`, or the shell exits, the picker comes back. If stdout is not a terminal, `ctrl+o`, `ctrl+v`, `ctrl+f`, and `ctrl+t` do nothing, because the output goes to the command that called `edc find`.
 
 ### Matches
 

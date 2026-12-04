@@ -2,6 +2,8 @@ package edc
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -365,5 +367,83 @@ func TestDuBrowserTitleShowsTheWorkersOfTheScan(t *testing.T) {
 	model.workers = 1
 	if title := model.title(); !strings.HasSuffix(ansi.Strip(title), " · workers 1") {
 		t.Fatalf("title with one worker %q", ansi.Strip(title))
+	}
+}
+
+func TestDuBrowserOpensAShellWhereTheSelectedRowIs(t *testing.T) {
+	t.Setenv("SHELL", "/bin/test-shell")
+	root := duBrowserTree()
+	root.bytes, root.entries = 4+45, 4
+	scan := duScan{root: root, mounts: []duMount{{Path: "/data/vol", FSType: "ext4"}}}
+	model := duBrowserOn(scan, 80, 14)
+	// 이름이 빈 줄은 큰 파일로 남기지 않은 파일을 합친 줄이다.
+	wants := map[string]struct{ dir, path string }{
+		"lib": {"/data/lib", "/data/lib"}, "log": {"/data/log", "/data/log"}, "c": {"/data", "/data/c"},
+		"": {"/data", "/data"}, "vol": {"/data/vol", "/data/vol"},
+	}
+	for _, row := range model.rows() {
+		want, ok := wants[row.name()]
+		if !ok {
+			t.Fatalf("unexpected row %q", row.name())
+		}
+		command := model.shellCommand(model.rows())
+		if command.Path != "/bin/test-shell" || command.Dir != want.dir || command.Env[len(command.Env)-1] != "EDC_PATH="+want.path {
+			t.Fatalf("cursor %d: %s in %s with %s", model.cursor, command.Path, command.Dir, command.Env[len(command.Env)-1])
+		}
+		model = duBrowserPress(t, model, "down")
+	}
+	model = duBrowserPress(t, model, "g")
+	if _, command := model.Update(tea.KeyPressMsg{Code: 'c', Text: "c"}); command == nil {
+		t.Fatal("c opened no shell")
+	}
+	next, _ := model.Update(duShellDoneMsg{err: fmt.Errorf("exec: no such file")})
+	if view := next.(duBrowser).View().Content; !strings.Contains(view, "cannot open a shell: exec: no such file") {
+		t.Fatalf("no notice:\n%s", view)
+	}
+	if view := duBrowserPress(t, next.(duBrowser), "down").View().Content; strings.Contains(view, "cannot open a shell") {
+		t.Fatalf("the notice stayed after a key:\n%s", view)
+	}
+}
+
+// 응답하지 않는 디렉터리를 버린 탐색은 다시 읽을 walker가 없다. 셸이 끝난 뒤 다시 읽지 못한 것을 알린다.
+func TestDuBrowserSaysItCannotReadAgainAfterAShell(t *testing.T) {
+	model := duBrowserOn(duScan{root: duBrowserTree()}, 80, 14)
+	if model.refresh != nil {
+		t.Fatal("a scan without a walker has a refresher")
+	}
+	next, command := model.Update(duShellDoneMsg{})
+	if command != nil {
+		t.Fatal("a rescan without a walker")
+	}
+	if view := next.(duBrowser).View().Content; !strings.Contains(view, T("du.browse.shell_no_rescan")) {
+		t.Fatalf("no notice:\n%s", view)
+	}
+}
+
+func TestDuBrowserShellStartsInTheDirectory(t *testing.T) {
+	base := t.TempDir()
+	if err := os.Mkdir(filepath.Join(base, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(base, "out")
+	shell := filepath.Join(base, "shell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\npwd -P > \"$OUT\"\necho \"$EDC_PATH\" >> \"$OUT\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	t.Setenv("OUT", out)
+	root := duTestDir(base, 4, duTestDir("lib", 4, duTestFile("big", 60)))
+	model := duBrowserOn(duScan{root: root}, 80, 12)
+	model = duBrowserPress(t, model, "enter")
+	if err := model.shellCommand(model.rows()).Run(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, _ := filepath.EvalSymlinks(filepath.Join(base, "lib"))
+	if want := lib + "\n" + filepath.Join(base, "lib", "big") + "\n"; string(data) != want {
+		t.Fatalf("shell wrote %q, want %q", data, want)
 	}
 }

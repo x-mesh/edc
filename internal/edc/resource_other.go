@@ -298,21 +298,20 @@ func collectResourceSnapshot() (resourceSnapshot, error) {
 		memory  darwinMemory
 		load    float64
 		// networkOK와 diskOK가 false면 counter가 0이므로 다음 rate의 기준으로 쓰면 안 된다.
-		networkOK, diskOK    bool
-		pressure             topMemoryPressure
-		pressureErr          error
-		thermal              int
-		thermalErr           error
-		gpu                  float64
-		gpuOK                bool
-		cpuTemp, gpuTemp     float64
-		cpuTempOK, gpuTempOK bool
+		networkOK, diskOK bool
+		pressure          topMemoryPressure
+		pressureErr       error
+		thermal           int
+		thermalErr        error
+		gpu               float64
+		gpuOK             bool
+		temps             darwinTemperature
 	)
 	group.Add(7)
 	// 온도는 켰을 때만 읽는다. 끈 host에서는 IOKit을 열지도 않는다.
 	if topMacOSTemperature.Load() {
 		group.Add(1)
-		go func() { defer group.Done(); cpuTemp, cpuTempOK, gpuTemp, gpuTempOK = readDarwinCPUGPUTemperature() }()
+		go func() { defer group.Done(); temps = readDarwinCPUGPUTemperature() }()
 	}
 	go func() { defer group.Done(); thermal, thermalErr = readDarwinThermal() }()
 	go func() { defer group.Done(); gpu, gpuOK = readDarwinGPUBusy() }()
@@ -343,8 +342,9 @@ func collectResourceSnapshot() (resourceSnapshot, error) {
 		snapshot.Thermal = topThermal(min(thermal, int(topThermalSleeping)-1) + 1)
 	}
 	snapshot.GPUBusy, snapshot.GPUValid = gpu, gpuOK
-	snapshot.CPUTempC, snapshot.CPUTempValid = cpuTemp, cpuTempOK
-	snapshot.GPUTempC, snapshot.GPUTempValid = gpuTemp, gpuTempOK
+	snapshot.CPUTempC, snapshot.CPUTempValid = temps.cpu, temps.cpuOK
+	snapshot.CPUTempMaxC, snapshot.CPUTempMaxValid = temps.cpuMax, temps.cpuOK
+	snapshot.GPUTempC, snapshot.GPUTempValid = temps.gpu, temps.gpuOK
 	return snapshot, nil
 }
 

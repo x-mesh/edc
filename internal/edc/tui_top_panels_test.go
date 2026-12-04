@@ -435,7 +435,7 @@ func TestTopResourcePanelsShowSummaryPeakAndTopProcesses(t *testing.T) {
 	}
 	// macOS는 PSI를 수집하지 않는다.
 	model.details.System, model.rows[len(model.rows)-1].rate.PSIValid = "darwin", false
-	if lines := model.resourcePanelLines(topPanelPSI); len(lines) != 1 || !strings.Contains(lines[0], "Linux only") {
+	if lines := model.resourcePanelLines(topPanelPSI, 200); len(lines) != 1 || !strings.Contains(lines[0], "Linux only") {
 		t.Fatalf("macOS psi panel = %v", lines)
 	}
 }

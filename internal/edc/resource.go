@@ -92,13 +92,16 @@ type resourceSnapshot struct {
 	// amdgpu의 gpu_busy_percent가 준다. 여러 GPU면 가장 바쁜 값이다.
 	TempC     float64
 	TempValid bool
-	// CPUTempC와 GPUTempC는 macOS에서 temp를 골랐을 때 SMC CPU 코어 키와 GPU 키의 평균 온도다. Linux는 읽지 않는다.
-	CPUTempC     float64
-	CPUTempValid bool
-	GPUTempC     float64
-	GPUTempValid bool
-	GPUBusy      float64
-	GPUValid     bool
+	// CPUTempC와 GPUTempC는 macOS에서 temp를 골랐을 때 SMC CPU 코어 키와 GPU 키의 평균 온도다. CPUTempMaxC는 CPU 코어 키
+	// 전체에서 가장 높은 온도다. Linux는 읽지 않는다.
+	CPUTempC        float64
+	CPUTempValid    bool
+	CPUTempMaxC     float64
+	CPUTempMaxValid bool
+	GPUTempC        float64
+	GPUTempValid    bool
+	GPUBusy         float64
+	GPUValid        bool
 }
 
 // topThermal은 macOS의 kOSThermalNotificationPressureLevelName 값에 1을 더한 것이다. nominal이 0이라 zero value를
@@ -1093,6 +1096,8 @@ type resourceRate struct {
 	ThrottleValid, TempValid        bool
 	CPUTempC, GPUTempC              float64
 	CPUTempValid, GPUTempValid      bool
+	CPUTempMaxC                     float64
+	CPUTempMaxValid                 bool
 	GPUValid                        bool
 	CoreCPU                         []float64
 	PSICPU, PSIMemory, PSIIO        float64
@@ -1176,6 +1181,7 @@ func calculateRate(previous, current resourceSnapshot) resourceRate {
 	rate.Thermal = current.Thermal
 	rate.TempC, rate.TempValid = current.TempC, current.TempValid
 	rate.CPUTempC, rate.CPUTempValid = current.CPUTempC, current.CPUTempValid
+	rate.CPUTempMaxC, rate.CPUTempMaxValid = current.CPUTempMaxC, current.CPUTempMaxValid
 	rate.GPUTempC, rate.GPUTempValid = current.GPUTempC, current.GPUTempValid
 	rate.GPUBusy, rate.GPUValid = current.GPUBusy, current.GPUValid
 	rate.ThrottleValid = current.ThrottleValid && previous.ThrottleValid

@@ -51,6 +51,7 @@ du:
     unreadable_count: "読めない %d 個"
     help_refresh: "↑↓ 移動 · Enter 開く · ← 上へ · c シェル · r 再読み込み · a 自動更新 · q 終了"
     shell_failed: "シェルを開けません: %s"
+    shell_no_rescan: "再読み込みできません: シェルを開く前のサイズ"
     refresh_on: "更新 %s"
     refresh_off: "更新オフ"
     refresh_off_reason: "更新オフ (%s)"

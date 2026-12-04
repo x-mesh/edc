@@ -405,6 +405,21 @@ func TestDuBrowserOpensAShellWhereTheSelectedRowIs(t *testing.T) {
 	}
 }
 
+// 응답하지 않는 디렉터리를 버린 탐색은 다시 읽을 walker가 없다. 셸이 끝난 뒤 다시 읽지 못한 것을 알린다.
+func TestDuBrowserSaysItCannotReadAgainAfterAShell(t *testing.T) {
+	model := duBrowserOn(duScan{root: duBrowserTree()}, 80, 14)
+	if model.refresh != nil {
+		t.Fatal("a scan without a walker has a refresher")
+	}
+	next, command := model.Update(duShellDoneMsg{})
+	if command != nil {
+		t.Fatal("a rescan without a walker")
+	}
+	if view := next.(duBrowser).View().Content; !strings.Contains(view, T("du.browse.shell_no_rescan")) {
+		t.Fatalf("no notice:\n%s", view)
+	}
+}
+
 func TestDuBrowserShellStartsInTheDirectory(t *testing.T) {
 	base := t.TempDir()
 	if err := os.Mkdir(filepath.Join(base, "lib"), 0o755); err != nil {

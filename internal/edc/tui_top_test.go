@@ -2226,3 +2226,46 @@ func TestTopAllViewOrdersTheGroupsAndCapsTheGapOnEachHost(t *testing.T) {
 		}
 	}
 }
+
+// 80열보다 좁은 all 보기는 폭이 남으면 고른 그룹 순서대로 disk와 network 묶음을 더하고, 남는 폭은 칸마다 상한까지 나눈다.
+func TestTopCompactAllViewAddsDiskAndNetworkWhenTheyFit(t *testing.T) {
+	rate := resourceRate{CPUUser: 15, CPUSystem: 7.9, MemoryPercent: 67, Load1: 5.4, DiskRead: 383e6, NetIn: 1.55e6}
+	for _, test := range []struct {
+		columns string
+		width   int
+		titles  []string
+		widened bool
+	}{
+		{"all", 30, []string{"cpu%", "mem%", "signal"}, false},
+		{"all", 52, []string{"cpu%", "mem%", "load", "signal"}, true},
+		{"all", 66, []string{"cpu%", "mem%", "load", "read", "write", "rx", "tx", "signal"}, false},
+		{"net,cpu,mem,disk", 66, []string{"cpu%", "mem%", "load", "rx", "tx", "read", "write", "signal"}, false},
+		{"cpu,mem,disk", 79, []string{"cpu%", "mem%", "load", "read", "write", "signal"}, true},
+	} {
+		groups, err := parseTopColumns(test.columns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model := topFixtureModel(nil)
+		model.view, model.width, model.columnGroups = topViewAll, test.width, groups
+		header := model.tableHeader()[0]
+		if got := strings.Fields(strings.NewReplacer("│", " ").Replace(header))[1:]; !slices.Equal(got, test.titles) {
+			t.Fatalf("%s at %d: titles %v, want %v", test.columns, test.width, got, test.titles)
+		}
+		row := model.tableRow(topDashboardRow{at: time.Unix(1, 0), rate: rate})
+		for _, line := range []string{header, row} {
+			if got := ansi.StringWidth(line); got != test.width {
+				t.Fatalf("%s at %d: line is %d wide: %q", test.columns, test.width, got, line)
+			}
+		}
+		// 시각과 signal 사이의 칸은 모두 5칸이고, 남는 폭을 나눠도 topAllMaxIndent까지만 넓어진다.
+		cells := strings.Split(header, "│")
+		widest := 0
+		for _, cell := range cells[1 : len(cells)-1] {
+			widest = max(widest, ansi.StringWidth(cell))
+		}
+		if widest > 5+topAllMaxIndent || test.widened != (widest > 5) {
+			t.Fatalf("%s at %d: widest cell %d in %q", test.columns, test.width, widest, header)
+		}
+	}
+}

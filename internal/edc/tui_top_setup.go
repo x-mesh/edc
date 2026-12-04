@@ -312,7 +312,7 @@ func topSameColumns(before, after string) bool {
 	return beforeErr == nil && afterErr == nil && slices.Equal(topColumnGroupsOrAll(beforeGroups), topColumnGroupsOrAll(afterGroups))
 }
 
-// topColumnGroupsOrAll은 all(nil)을 다섯 그룹 목록으로 편다. all과 net,cpu,mem,disk,psi는 같은 배치다.
+// topColumnGroupsOrAll은 all(nil)을 다섯 그룹 목록으로 편다. all과 cpu,mem,disk,net,psi는 같은 배치다.
 func topColumnGroupsOrAll(groups []topColumnGroup) []topColumnGroup {
 	if groups != nil {
 		return groups

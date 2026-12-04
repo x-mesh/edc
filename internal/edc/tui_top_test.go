@@ -978,28 +978,31 @@ func TestTopNetworkRateCellKeepsSmallRatesVisible(t *testing.T) {
 	}
 }
 
-func TestTopAllViewGivesTheSpareWidthToTheColumns(t *testing.T) {
+func TestTopAllViewSpreadsTheSpareWidthUpToACapPerColumn(t *testing.T) {
 	row := topDashboardRow{at: time.Unix(1, 0), rate: resourceRate{CoreCPU: []float64{10, 95}, DiskHealthValid: true, DiskIOPS: 12, NetHealthValid: true}}
 	full := topAllColumnsUpTo(topAllMaxTier())
 	wide := topAllLineWidth(full) + topSignalWideWidth
-	for _, width := range []int{wide - 1, wide, wide + 1, wide + len(full)*3 + 5, wide + 200} {
+	capped := wide + len(full)*topAllMaxIndent
+	for _, width := range []int{wide - 1, wide, wide + 1, wide + len(full) + 3, capped, capped + 1, wide + 200} {
 		spare := max(0, width-wide)
+		given := min(spare, len(full)*topAllMaxIndent)
 		columns, signalWidth := topAllLayout(width)
 		added, hotCoreExtra := 0, -1
 		for index, column := range columns {
 			extra := column.width - full[index].width
-			if extra != column.indent || extra < spare/len(full) || extra > spare/len(full)+1 {
-				t.Fatalf("width %d %s got %d more (indent %d), want %d or %d", width, column.title, extra, column.indent, spare/len(full), spare/len(full)+1)
+			if extra != column.indent || extra < given/len(full) || extra > min(topAllMaxIndent, given/len(full)+1) {
+				t.Fatalf("width %d %s got %d more (indent %d), want %d or %d", width, column.title, extra, column.indent, given/len(full), given/len(full)+1)
 			}
 			added += extra
 			if column.title == "hot core" {
 				hotCoreExtra = extra
 			}
 		}
-		if added != spare {
-			t.Fatalf("width %d columns got %d more, want all %d spare", width, added, spare)
+		if added != given {
+			t.Fatalf("width %d columns got %d more, want %d of %d spare", width, added, given, spare)
 		}
-		if want := min(topSignalWideWidth, width-topAllLineWidth(full)); signalWidth != want {
+		// 칸마다 상한까지 주고 남은 폭은 signal이 가져가서 경고를 더 잇는다.
+		if want := min(topSignalWideWidth, width-topAllLineWidth(full)) + spare - given; signalWidth != want {
 			t.Fatalf("width %d signal is %d wide, want %d", width, signalWidth, want)
 		}
 		headers := topDashboardHeaders(topViewAll, width)
@@ -2191,5 +2194,31 @@ func TestTopSortKeyResetsTheCandidateSelection(t *testing.T) {
 	model = topAfter(t, model, topKey("o"), topKey("o"))
 	if len(scanIO) == 0 || !scanIO[len(scanIO)-1] {
 		t.Fatalf("choosing the I/O rank must turn on the full I/O scan at once: %v", scanIO)
+	}
+}
+
+// all 보기는 cpu, mem, disk, network 순서로 그룹을 그리고, 아주 넓은 terminal에서도 칸마다 topAllMaxIndent까지만 벌린다.
+// macOS는 Linux 전용 칸을 뺀 폭을 다시 나누므로 같은 상한을 따로 본다.
+func TestTopAllViewOrdersTheGroupsAndCapsTheGapOnEachHost(t *testing.T) {
+	for _, system := range []string{"linux", "darwin"} {
+		model := topFixtureModel(nil)
+		model.details.System, model.view, model.width = system, topViewAll, 320
+		header := model.tableHeader()[0]
+		at := func(group string) int { return strings.Index(header, " "+group+" ") }
+		if !(at("cpu") >= 0 && at("cpu") < at("mem") && at("mem") < at("disk") && at("disk") < at("network")) {
+			t.Fatalf("%s group order: %q", system, header)
+		}
+		columns, signalWidth := model.hostLayout()
+		for _, column := range columns {
+			if column.indent > topAllMaxIndent {
+				t.Fatalf("%s %s indent %d, want at most %d", system, column.title, column.indent, topAllMaxIndent)
+			}
+		}
+		if got := topAllLineWidth(columns) + signalWidth; got != model.displayWidth() {
+			t.Fatalf("%s line is %d wide, want %d", system, got, model.displayWidth())
+		}
+		if signalWidth <= topSignalWideWidth {
+			t.Fatalf("%s signal is %d wide, want the leftover width", system, signalWidth)
+		}
 	}
 }

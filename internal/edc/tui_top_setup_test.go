@@ -244,20 +244,20 @@ func TestTopSetupNeedsATerminal(t *testing.T) {
 
 func TestTopSetupColumnsChooseGroupsAndDetail(t *testing.T) {
 	model := topSetupKeys(t, topSetupFixture(120, 40, topConfig{}), "down", "+", "right", "right", "right", "space", "right", "space")
-	if got := model.settings.columnsValue(); got != "net+,cpu,mem" {
-		t.Fatalf("columns %q, want net+,cpu,mem", got)
+	if got := model.settings.columnsValue(); got != "cpu+,mem,disk" {
+		t.Fatalf("columns %q, want cpu+,mem,disk", got)
 	}
-	if !reflect.DeepEqual(model.preview.columnGroups, []topColumnGroup{{"network", true}, {"cpu", false}, {"mem", false}}) {
+	if !reflect.DeepEqual(model.preview.columnGroups, []topColumnGroup{{"cpu", true}, {"mem", false}, {"disk", false}}) {
 		t.Fatalf("preview groups %v", model.preview.columnGroups)
 	}
 	text := ansi.Strip(model.View().Content)
-	if !strings.Contains(text, "[x] net+") || strings.Contains(text, "--- disk") {
+	if !strings.Contains(text, "[x] cpu+") || strings.Contains(text, "--- network") {
 		t.Fatalf("columns row or preview header is wrong:\n%s", text)
 	}
 	// 마지막 그룹은 끌 수 없다.
 	only := topSetupKeys(t, model, "left", "left", "space", "left", "space", "left", "space")
-	if got := only.settings.columnsValue(); got != "net+" {
-		t.Fatalf("columns %q, want net+ to stay", got)
+	if got := only.settings.columnsValue(); got != "cpu+" {
+		t.Fatalf("columns %q, want cpu+ to stay", got)
 	}
 	split := topSetupKeys(t, topSetupFixture(120, 40, topConfig{View: stringPointer("split")}), "down")
 	if !strings.Contains(ansi.Strip(split.View().Content), "all view only · starts in boxes") {
@@ -298,7 +298,7 @@ func TestTopSetupAIColumnsAreOptIn(t *testing.T) {
 		t.Fatalf("ai columns must start off: %q", model.settings.columnsValue())
 	}
 	model = topSetupKeys(t, model, "down", "right", "right", "right", "right", "right", "space")
-	if got := model.settings.columnsValue(); got != "net,cpu,mem,disk,psi,ai" || !model.preview.aiTokens {
+	if got := model.settings.columnsValue(); got != "cpu,mem,disk,net,psi,ai" || !model.preview.aiTokens {
 		t.Fatalf("columns %q, tokens %v", got, model.preview.aiTokens)
 	}
 	if text := ansi.Strip(model.View().Content); !strings.Contains(text, "ai reads Claude, Codex logs") || !strings.Contains(text, " claude ") {

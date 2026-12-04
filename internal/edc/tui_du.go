@@ -167,7 +167,11 @@ func (model duBrowser) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			model.notice = T("du.browse.shell_failed", value.err.Error())
 			return model, nil
 		}
-		// 셸에서 파일을 지웠을 수 있으므로 보던 디렉터리를 다시 읽는다.
+		// 셸에서 파일을 지웠을 수 있으므로 보던 디렉터리를 다시 읽는다. 응답하지 않는 디렉터리를 버린 탐색은 남은
+		// goroutine이 walker를 쓰고 있어 다시 읽을 수 없으므로, 화면이 셸을 열기 전의 크기라는 것을 알린다.
+		if model.refresh == nil {
+			model.notice = T("du.browse.shell_no_rescan")
+		}
 		return model, model.rescanCurrent()
 	case tea.KeyPressMsg:
 		if model.noBrowse && value.String() != "ctrl+c" {

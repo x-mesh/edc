@@ -51,6 +51,7 @@ du:
     unreadable_count: "%d unreadable"
     help_refresh: "↑↓ move · Enter open · ← up · c shell · r rescan · a refresh · q quit"
     shell_failed: "cannot open a shell: %s"
+    shell_no_rescan: "cannot read again: sizes from before the shell"
     refresh_on: "refresh %s"
     refresh_off: "refresh off"
     refresh_off_reason: "refresh off (%s)"

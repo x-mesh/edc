@@ -51,7 +51,6 @@ du:
     unreadable_count: "읽지 못함 %d개"
     help_refresh: "↑↓ 이동 · Enter 열기 · ← 위로 · c 셸 · r 다시 읽기 · a 자동 갱신 · q 종료"
     shell_failed: "셸을 열 수 없음: %s"
-    shell_no_rescan: "다시 읽을 수 없음: 셸을 열기 전의 크기"
     refresh_on: "갱신 %s"
     refresh_off: "갱신 꺼짐"
     refresh_off_reason: "갱신 꺼짐 (%s)"

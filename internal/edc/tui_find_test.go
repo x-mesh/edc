@@ -356,12 +356,17 @@ func TestFindModelOpensAShellWhereTheSelectionIs(t *testing.T) {
 	dir, _ := model.shellCommand("src/edc", findKindDir)
 	file, _ := model.shellCommand("src/edc/main.go", findKindFile)
 	absolute, _ := filepath.Abs("src/edc/main.go")
-	if dir.Path != "/bin/test-shell" || dir.Dir != "src/edc" || file.Dir != "src/edc" || file.Env[len(file.Env)-1] != "EDC_PATH="+absolute {
-		t.Fatalf("dir %s in %s, file in %s with %s", dir.Path, dir.Dir, file.Dir, file.Env[len(file.Env)-1])
+	absoluteDir, _ := filepath.Abs("src/edc")
+	if dir.Path != "/bin/test-shell" || dir.Dir != "src/edc" || dir.Env[len(dir.Env)-1] != "EDC_PATH="+absoluteDir || file.Dir != "src/edc" || file.Env[len(file.Env)-1] != "EDC_PATH="+absolute {
+		t.Fatalf("dir %s in %s with %s, file in %s with %s", dir.Path, dir.Dir, dir.Env[len(dir.Env)-1], file.Dir, file.Env[len(file.Env)-1])
 	}
 	model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{findTestEntry("src/edc/main.go", findKindFile, 0)}})
-	if _, command := findUpdate(t, model, tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}); command == nil {
-		t.Fatal("ctrl+t opened no shell")
+	next, command := findUpdate(t, model, tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
+	if command == nil {
+		t.Fatal("ctrl+t did not close the picker")
+	}
+	if _, quit := command().(tea.QuitMsg); !quit || next.shell == nil || next.shell.Dir != "src/edc" || next.chosen != "" {
+		t.Fatal("ctrl+t did not close the picker with the shell of the selection")
 	}
 	// $(edc find) 안에서는 셸을 열지 않는다.
 	model.config.stdoutTerminal = false

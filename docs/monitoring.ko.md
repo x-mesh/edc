@@ -141,11 +141,13 @@ macOS에서는 `psi` 박스를 생략하고 안내를 보입니다. macOS의 mem
 
 목록에 `ai`를 넣으면 `claude` 그룹과 `codex` 그룹에 두 도구의 요청이 보입니다. 행마다 직전 행 뒤부터 그 행 시각까지 들어온 요청을 세므로, 같은 줄의 다른 열과 견줄 수 있습니다. 그룹마다 `req`는 요청 수이고, `tok`은 새 입력과 출력을 더한 token으로 `edc ai`의 `total`과 같은 값입니다. prompt cache에서 읽은 token은 넣지 않고, 0은 `·`로 보입니다. Claude Code는 응답이 끝난 뒤 기록을 쓰고 edc는 2초마다 읽으므로, 가장 최근 행은 2~3초 뒤에 값이 채워집니다. `all`에는 `ai`가 들지 않고, 목록에 `ai`가 있을 때만 Claude와 Codex 대화 기록을 읽습니다.
 
-목록에 `temp`를 넣으면 `temp` 그룹이 보입니다. `all`에는 `temp`가 들지 않습니다. 다만 macOS의 기본 배치에서는 다른 열을 다 고른 뒤 남은 폭에 `cpu`와 `gpu` 칸이 들어가면 끝에 붙입니다. 140열쯤부터 붙고, 다른 열의 자리를 빼앗지 않습니다.
+목록에 `temp`를 넣으면 `temp` 그룹이 보입니다. `all`에는 `temp`가 들지 않습니다. 다만 macOS의 기본 배치에서는 다른 열을 다 고른 뒤 남은 폭에 `cpu`와 `gpu` 칸이 들어가면 끝에 붙입니다. 140열쯤부터 붙고, 144열쯤부터는 `max` 칸도 붙습니다. 다른 열의 자리를 빼앗지 않습니다.
 
 - Linux에서는 `max` 열 하나이고 `48°C`처럼 보입니다. thermal zone 중 가장 높은 온도입니다. 그 zone이 CPU인지 알 수 없어 열 이름을 `max`로 썼습니다.
-- macOS에서는 `cpu` 열과 `gpu` 열입니다. 둘 다 SMC 온도 키의 평균이며, `cpu`는 P 코어와 E 코어 키를, `gpu`는 GPU 키를 씁니다. cpu 패널 머리줄에는 `cpu`가 보이고, GPU 사용률 뒤에 `gpu`가 보입니다.
-- macOS에서는 대시보드에 이 칸이 보이거나 목록에 `temp`가 있을 때만 SMC를 읽고, 그때 표본마다 2ms쯤 더 걸립니다. `sudo`는 필요 없습니다.
+- macOS에서는 `cpu`, `max`, `gpu` 세 열입니다. `cpu`와 `gpu`는 SMC 온도 키의 평균이며, `cpu`는 P 코어와 E 코어 키를, `gpu`는 GPU 키를 씁니다. `max`는 P 코어와 E 코어 키(`Tp*`, `Te*`) 전체에서 가장 높은 값으로, Mac Performance Monitor가 CPU 온도로 보이는 값과 같습니다.
+- 표가 좁으면 `max` 열부터 뺍니다. 이때 `cpu` 값은 `max` 값에 따라 90°C부터 노란색, 100°C부터 빨간색으로 칠합니다.
+- cpu 패널 머리줄에는 `cpu 63°C max 86°C`처럼 보이고, GPU 사용률 뒤에 `gpu`가 보입니다. 머리줄이 패널 폭을 넘으면 같은 색 규칙으로 `cpu 63°C`만 보입니다.
+- macOS에서는 대시보드에 이 칸이 보이거나 목록에 `temp`가 있을 때만 SMC를 읽고, 그때 표본마다 10ms쯤 더 걸립니다(M4 Max, 키 73개). `sudo`는 필요 없습니다.
 - Apple은 SMC 키의 뜻을 공개하지 않습니다. edc는 Stats(exelban/stats) 키 표의 M4 행에 있는 키를 쓰며 M4 Max에서만 확인했습니다. 이 키가 하나도 없는 Mac(이전 칩, Intel Mac, 가상 머신)에서는 `cpu`와 `gpu`에 `—`가 보입니다.
 - M4 Max에서 edc가 쓰는 P 코어 키는 같은 코어의 다른 P 코어 키보다 6.5~8°C 높습니다.
 - M4 Max의 P 코어 키는 1초쯤마다 내용이 바뀝니다. 온도를 담을 때도 있고, 모든 키가 40.0일 때도 있고, -4나 2.5 같은 작은 값일 때도 있습니다. edc는 모든 키가 온도 범위 안이고 모두 같지는 않을 때만 P 코어 값을 쓰고, 그 밖에는 마지막 P 코어 값을 15초 동안 쓰고, 그 뒤에는 `—`를 보입니다. 그래서 `cpu` 열은 몇 초 늦을 수 있고, 시작한 뒤 처음 몇 초는 `—`입니다.
@@ -243,7 +245,7 @@ Linux에서는 `n` 화면에 conntrack 사용률(`ct%`), listen overflow/s(`list
 edc top --count 5 --json -
 ```
 
-각 줄에는 `time`, `hostname`, `cores`, 초당 byte 단위 network·disk rate, 퍼센트 단위 CPU 값, `load1`, `memory_pct`, 초당 byte 단위 `swap_out_bytes_per_s`가 들어갑니다. macOS와 Linux 모두 network errors·drops와 disk IOPS·await를 내보냅니다. Linux에서는 disk busy, PSI `some avg10`, memory·I/O PSI `full avg10`도 추가되며, `*_health_supported`, `disk_busy_supported`, `psi_supported`가 지원 여부를 표시합니다. `memory_pressure_supported`는 host가 memory 압박 단계를 알려 줬는지를 표시하고, 그때 macOS는 `memory_pressure`(`normal`, `warn`, `critical`)를 추가합니다. macOS는 열 압박 단계 `thermal`(`nominal`, `moderate`, `heavy`, `trapping`, `sleeping`)을, Linux는 CPU package가 열 때문에 속도를 낮춘 시간 비율 `cpu_throttle_pct`와 가장 높은 thermal zone 온도 `temp_c`를 추가합니다. macOS에서는 `defaults.top.columns`에 `temp`가 있으면 CPU 평균 온도를 `cpu_temp_c`로, GPU 평균 온도를 `gpu_temp_c`로 추가합니다. 기록 DB에는 `temp_c`만 남으므로 macOS 온도는 기록되지 않습니다. `gpu_busy_pct`는 가장 바쁜 GPU의 사용률이며 macOS는 IOAccelerator에서, Linux는 amdgpu의 `gpu_busy_percent`에서 읽습니다. host가 주지 않는 값은 생략합니다. cpu 패널도 같은 값을 보이며, `thermal`이 `heavy` 이상이면 경고합니다. `--json`은 표와 헤더를 없앱니다.
+각 줄에는 `time`, `hostname`, `cores`, 초당 byte 단위 network·disk rate, 퍼센트 단위 CPU 값, `load1`, `memory_pct`, 초당 byte 단위 `swap_out_bytes_per_s`가 들어갑니다. macOS와 Linux 모두 network errors·drops와 disk IOPS·await를 내보냅니다. Linux에서는 disk busy, PSI `some avg10`, memory·I/O PSI `full avg10`도 추가되며, `*_health_supported`, `disk_busy_supported`, `psi_supported`가 지원 여부를 표시합니다. `memory_pressure_supported`는 host가 memory 압박 단계를 알려 줬는지를 표시하고, 그때 macOS는 `memory_pressure`(`normal`, `warn`, `critical`)를 추가합니다. macOS는 열 압박 단계 `thermal`(`nominal`, `moderate`, `heavy`, `trapping`, `sleeping`)을, Linux는 CPU package가 열 때문에 속도를 낮춘 시간 비율 `cpu_throttle_pct`와 가장 높은 thermal zone 온도 `temp_c`를 추가합니다. macOS에서는 `defaults.top.columns`에 `temp`가 있으면 CPU 평균 온도를 `cpu_temp_c`로, CPU 코어 최고 온도를 `cpu_temp_max_c`로, GPU 평균 온도를 `gpu_temp_c`로 추가합니다. 기록 DB에는 `temp_c`만 남으므로 macOS 온도는 기록되지 않습니다. `gpu_busy_pct`는 가장 바쁜 GPU의 사용률이며 macOS는 IOAccelerator에서, Linux는 amdgpu의 `gpu_busy_percent`에서 읽습니다. host가 주지 않는 값은 생략합니다. cpu 패널도 같은 값을 보이며, `thermal`이 `heavy` 이상이면 경고합니다. `--json`은 표와 헤더를 없앱니다.
 
 ## Top process 필터
 
@@ -646,12 +648,12 @@ git ls-files | edc find
 | `ctrl+o` | 고른 것을 `$VISUAL`이나 `$EDITOR`로 엽니다. 둘 다 없으면 `vi`로 엽니다. |
 | `ctrl+v` | 고른 파일을 `edc view`로 엽니다. |
 | `ctrl+f` | 패턴을 입력받아, 고른 경로의 `edc grep` 결과를 `edc view`로 보여 줍니다. |
-| `ctrl+t` | 고른 디렉터리 안, 또는 고른 파일이 든 디렉터리에서 `$SHELL`을 엽니다. `EDC_PATH`에는 고른 것의 절대 경로가 들어 있습니다. |
+| `ctrl+t` | 고른 디렉터리 안, 또는 고른 파일이 든 디렉터리에서 `$SHELL`을 엽니다. `EDC_PATH`에는 고른 것의 절대 경로가 들어 있습니다. `SHELL`이 없으면 `/etc/passwd`의 로그인 셸을, 그것도 없으면 `/bin/sh`를 엽니다. 선택 화면을 닫고 edc가 셸로 바뀌므로, `exit`하면 `edc find`를 실행한 셸로 돌아갑니다. |
 | `Tab` | 고른 것의 미리보기를 켜고 끕니다. |
 
 미리보기는 고른 것의 권한, 크기, 바뀐 뒤 지난 시간을 보입니다. 일반 파일은 앞 64 KiB 안의 줄을 보이고, NUL 바이트가 있으면 binary로 표시합니다. 디렉터리는 이름 200개까지, symlink는 대상을 보입니다. FIFO, socket, 장치 파일은 열지 않습니다. 읽기가 막히거나 장치 상태가 바뀔 수 있기 때문입니다. 터미널이 120칸 이상이면 오른쪽, 그보다 좁으면 목록 아래에 둡니다.
 
-편집기, `edc view`, 셸을 끝내면 선택 화면으로 돌아옵니다. stdout이 터미널이 아니면 `ctrl+o`, `ctrl+v`, `ctrl+f`, `ctrl+t`는 동작하지 않습니다. 출력이 `edc find`를 부른 명령으로 가기 때문입니다.
+편집기나 `edc view`를 끝내면 선택 화면으로 돌아옵니다. stdout이 터미널이 아니면 `ctrl+o`, `ctrl+v`, `ctrl+f`, `ctrl+t`는 동작하지 않습니다. 출력이 `edc find`를 부른 명령으로 가기 때문입니다.
 
 ### 일치와 순서
 

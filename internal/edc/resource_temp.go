@@ -2,12 +2,13 @@ package edc
 
 import (
 	"math"
+	"strings"
 	"sync/atomic"
 	"time"
 )
 
 // topMacOSTemperature는 macOS에서 SMC 온도 키를 읽는지다. --columns나 defaults.top.columns에 temp가 있거나, 대시보드의
-// 기본 배치에 온도 칸이 보일 때만 켠다. 키를 읽으면 표본마다 2ms 남짓 더 걸린다. edc top setup의 미리보기가 값을 바꾸면 다음 표본부터 따른다.
+// 기본 배치에 온도 칸이 보일 때만 켠다. 키를 읽으면 표본마다 10ms 남짓 더 걸린다(M4 Max, 키 73개). edc top setup의 미리보기가 값을 바꾸면 다음 표본부터 따른다.
 // 표본은 tea.Cmd goroutine에서 읽으므로 atomic이다. Linux는 이 값과 관계없이 thermal zone 온도를 읽는다.
 var topMacOSTemperature atomic.Bool
 
@@ -70,20 +71,36 @@ func darwinTempPlausible(celsius float64) bool {
 	return celsius > darwinTempMin && celsius <= darwinTempMax
 }
 
-// darwinCoreTemps는 마지막으로 온도를 담고 있던 P 코어 값이다.
+// darwinSMCHotKeyPrefixes는 최댓값만 내는 키의 앞부분이다. 끝 글자를 0-9A-Za-z로 바꿔 가며 이 Mac에 있는 키를 찾는다.
+// M4 Max에는 Tp0*, Tp1*, Te0* 키가 65개 있고, Mac Performance Monitor도 이 키들의 최댓값을 CPU 온도로 보인다.
+var darwinSMCHotKeyPrefixes = []string{"Tp0", "Tp1", "Te0", "Te1"}
+
+// darwinTemperature는 SMC에서 낸 CPU와 GPU 온도다. cpu와 gpu는 darwinSMCKeys의 평균이고, cpuMax는 CPU 코어 키
+// 전체(Tp*, Te*)에서 가장 높은 값이다. cpuMax는 cpuOK일 때만 뜻이 있다.
+type darwinTemperature struct {
+	cpu, cpuMax, gpu float64
+	cpuOK, gpuOK     bool
+}
+
+// darwinCoreTemps는 마지막으로 온도를 담고 있던 P 코어 값과 그때의 P 코어 키 최댓값이다.
 type darwinCoreTemps struct {
 	pCores []float64
+	pMax   float64
 	at     time.Time
 }
 
-// cpuGPU는 SMC 값에서 CPU와 GPU 온도를 낸다. 둘 다 키 값의 평균이다. 최댓값은 키 하나가 튀면 같이 튄다.
+// cpuGPU는 SMC 값에서 CPU와 GPU 온도를 낸다. cpu와 gpu는 키 값의 평균이다. 최댓값은 키 하나가 튀면 같이 튀어서
+// cpuMax로 따로 낸다.
 //
 // M4 Max의 P 코어 키는 1초 남짓마다 내용이 바뀐다. 온도를 담는 때가 있고, 모든 키가 40.0인 때와 -4, 4, 2.5 같은
 // 작은 값인 때가 있다. 그래서 P 코어 값은 모든 키가 온도 범위 안이고 모두 같지는 않을 때만 받고, 그 밖에는
 // 마지막으로 받은 값을 darwinPCoreHold 동안 쓴다. 쓸 P 코어 값이 없으면 CPU 값을 내지 않는다. E 코어만 평균하면
 // P 코어보다 5°C 남짓 낮아서 값이 계단처럼 뛴다. E 코어와 GPU 키는 이렇게 바뀌지 않아서 범위 밖 값만 버린다.
-func (temps *darwinCoreTemps) cpuGPU(readings []darwinSMCReading, now time.Time) (cpu float64, cpuOK bool, gpu float64, gpuOK bool) {
+//
+// 최댓값도 같은 규칙을 따른다. P 코어 키의 최댓값은 평균 키 묶음을 받을 때만 받고 그 묶음과 함께 보존한다.
+func (temps *darwinCoreTemps) cpuGPU(readings []darwinSMCReading, now time.Time) darwinTemperature {
 	var pCores, cores, gpus []float64
+	pMax, eMax := math.Inf(-1), math.Inf(-1)
 	for _, reading := range readings {
 		switch kind := darwinSMCKeys[reading.name]; {
 		case kind == darwinSMCPCore:
@@ -93,19 +110,34 @@ func (temps *darwinCoreTemps) cpuGPU(readings []darwinSMCReading, now time.Time)
 		case kind == darwinSMCGPU && darwinTempPlausible(reading.celsius):
 			gpus = append(gpus, reading.celsius)
 		}
+		if !darwinTempPlausible(reading.celsius) {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(reading.name, "Tp"):
+			pMax = math.Max(pMax, reading.celsius)
+		case strings.HasPrefix(reading.name, "Te"):
+			eMax = math.Max(eMax, reading.celsius)
+		}
 	}
 	if darwinPCoresHoldTemperatures(pCores) {
-		temps.pCores, temps.at = pCores, now
+		temps.pCores, temps.pMax, temps.at = pCores, pMax, now
 	}
+	hottest := eMax
 	switch {
 	case len(temps.pCores) > 0 && now.Sub(temps.at) <= darwinPCoreHold:
 		cores = append(cores, temps.pCores...)
+		hottest = math.Max(hottest, temps.pMax)
 	case len(pCores) > 0:
 		cores = nil
 	}
-	cpu, cpuOK = darwinMean(cores)
-	gpu, gpuOK = darwinMean(gpus)
-	return cpu, cpuOK, gpu, gpuOK
+	var result darwinTemperature
+	result.cpu, result.cpuOK = darwinMean(cores)
+	result.gpu, result.gpuOK = darwinMean(gpus)
+	if result.cpuOK {
+		result.cpuMax = hottest
+	}
+	return result
 }
 
 func darwinPCoresHoldTemperatures(values []float64) bool {

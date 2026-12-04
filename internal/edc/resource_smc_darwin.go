@@ -5,6 +5,7 @@ package edc
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 	"sync"
 	"time"
 	"unsafe"
@@ -44,14 +45,14 @@ const (
 
 var darwinSMCTemps darwinSMC
 
-// readDarwinCPUGPUTemperature는 CPU와 GPU 온도의 평균이다.
-func readDarwinCPUGPUTemperature() (cpu float64, cpuOK bool, gpu float64, gpuOK bool) {
+// readDarwinCPUGPUTemperature는 CPU와 GPU 온도의 평균과 CPU 코어 키의 최댓값이다.
+func readDarwinCPUGPUTemperature() darwinTemperature {
 	smc := &darwinSMCTemps
 	smc.once.Do(smc.open)
 	smc.mutex.Lock()
 	defer smc.mutex.Unlock()
 	if !smc.ready {
-		return 0, false, 0, false
+		return darwinTemperature{}
 	}
 	return smc.temps.cpuGPU(darwinSMCReadings(smc.keys, smc.readFloat), time.Now())
 }
@@ -126,6 +127,22 @@ func (smc *darwinSMC) open() {
 		}
 	}
 	smc.ready = len(smc.keys) > 0
+	// 최댓값용 키는 평균용 P 코어 키가 있는 Mac에서만 찾는다. 다른 칩은 평균을 내지 않으므로 읽어도 쓸 곳이 없다.
+	if !slices.ContainsFunc(smc.keys, func(key darwinSMCKey) bool { return darwinSMCKeys[key.name] == darwinSMCPCore }) {
+		return
+	}
+	const suffixes = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	for _, prefix := range darwinSMCHotKeyPrefixes {
+		for _, suffix := range suffixes {
+			name := prefix + string(suffix)
+			if _, listed := darwinSMCKeys[name]; listed {
+				continue
+			}
+			if code := darwinSMCKeyCode(name); smc.floatKey(code) {
+				smc.keys = append(smc.keys, darwinSMCKey{name: name, code: code})
+			}
+		}
+	}
 }
 
 func (smc *darwinSMC) floatKey(code uint32) bool {

@@ -114,7 +114,7 @@ func (model topModel) panelBlock(panel topPanel, width int) []string {
 		}
 		lines = append([]string{"network " + row.at.Format("15:04:05") + " · current namespace · i select"}, networkHealthLines(row.rate.NetworkHealth)...)
 	case topPanelCPU, topPanelMemory, topPanelDisk, topPanelPSI:
-		lines = model.resourcePanelLines(panel)
+		lines = model.resourcePanelLines(panel, width)
 	case topPanelEvents:
 		return model.eventLines(width, topPanelEventLines)
 	case topPanelAI:
@@ -283,12 +283,27 @@ var topColumnGroupNames = []struct{ name, group string }{
 }
 
 // topTempColumnGroup은 온도 칸이다. Linux는 가장 높은 thermal zone 한 칸이고, CPU 온도인지 알 수 없어 max라고 쓴다.
-// macOS는 SMC 키 평균인 cpu와 gpu 두 칸이다.
+// macOS는 SMC 키 평균인 cpu와 gpu, CPU 코어 키 최댓값인 max 세 칸이다. max는 tier가 있어 폭이 모자라면 먼저 빠지고,
+// 그때도 cpu 칸의 색이 최댓값을 따라 뜨거운 코어를 알린다.
 const topTempColumnGroup = "temp"
+
+// topCPUTempThreshold는 CPU 코어 키 최댓값(°C)의 임계치다. Apple silicon은 부하가 걸리면 가장 뜨거운 코어가 80°C대까지
+// 오르는 것이 보통이라 그보다 위에서 경고한다.
+var topCPUTempThreshold = topThreshold{warn: 90, danger: 100}
+
+// topCPUTempLevel은 macOS CPU 온도를 칠할 위험도다. 평균이 아니라 최댓값으로 정해, 평균에 가려진 뜨거운 코어를 드러낸다.
+func topCPUTempLevel(rate resourceRate) topLevel {
+	return topValidLevel(rate.CPUTempMaxValid, topCPUTempThreshold, rate.CPUTempMaxC)
+}
 
 var topTempColumns = []topAllColumn{
 	{group: topTempColumnGroup, title: "max", host: topColumnLinuxOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.TempValid, "%.0f°C", rate.TempC) }},
-	{group: topTempColumnGroup, title: "cpu", host: topColumnDarwinOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.CPUTempValid, "%.0f°C", rate.CPUTempC) }},
+	{group: topTempColumnGroup, title: "cpu", host: topColumnDarwinOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.CPUTempValid, "%.0f°C", rate.CPUTempC) },
+		level: func(_ topLimits, rate resourceRate) topLevel { return topCPUTempLevel(rate) }},
+	{group: topTempColumnGroup, title: "max", host: topColumnDarwinOnly, width: 5, tier: 1, cell: func(rate resourceRate) string {
+		return topOptionalValue(rate.CPUTempMaxValid, "%.0f°C", rate.CPUTempMaxC)
+	},
+		level: func(_ topLimits, rate resourceRate) topLevel { return topCPUTempLevel(rate) }},
 	{group: topTempColumnGroup, title: "gpu", host: topColumnDarwinOnly, width: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.GPUTempValid, "%.0f°C", rate.GPUTempC) }},
 }
 
@@ -403,7 +418,8 @@ const (
 
 // resourcePanelLines는 cpu, mem, disk, psi 패널이다. 첫 줄은 선택한 행의 요약, 둘째 줄은 그 행까지 60초의 최고치,
 // 셋째 줄은 그 자원을 가장 많이 쓴 process다. 오른쪽 후보 목록은 기준 하나로만 줄 세우므로 자원마다 따로 보인다.
-func (model topModel) resourcePanelLines(panel topPanel) []string {
+// width는 패널의 폭이다. cpu 머리줄이 넘치면 CPU 온도의 최댓값을 뺀다.
+func (model topModel) resourcePanelLines(panel topPanel, width int) []string {
 	row, ok := model.selectedRow()
 	if !ok {
 		return []string{string(panel) + " · waiting for a sample"}
@@ -429,12 +445,21 @@ func (model topModel) resourcePanelLines(panel topPanel) []string {
 		if rate.ProcsBlockedSource.known() {
 			head += fmt.Sprintf(" · blocked %.0f", rate.ProcsBlocked)
 		}
-		if heat := topHeatText(rate); heat != "" {
-			head += " · " + heat
-		}
 		// 1초 sample 사이에 끝나는 build process는 top 목록에 보이지 않아 생성 rate로만 드러난다.
+		spawn := ""
 		if rate.ProcsCreatedValid {
-			head += fmt.Sprintf(" · spawn %.0f/s", rate.ProcsCreated)
+			spawn = fmt.Sprintf(" · spawn %.0f/s", rate.ProcsCreated)
+		}
+		withHeat := func(withMax bool) string {
+			if heat := topHeatText(rate, withMax, model.limits.color); heat != "" {
+				return head + " · " + heat + spawn
+			}
+			return head + spawn
+		}
+		if full := withHeat(true); ansi.StringWidth(full) <= width {
+			head = full
+		} else {
+			head = withHeat(false)
 		}
 		cores := "  cores " + topCoreBar(rate.CoreCPU) + " · " + peak("peak 60s usr+sys", func(rate resourceRate) (float64, bool) { return rate.CPUUser + rate.CPUSystem, true }, "%.1f%%")
 		if rate.ProcsCreatedValid {
@@ -548,7 +573,8 @@ func topPanelDiskProcesses(row topDashboardRow) string {
 }
 
 // topHeatText는 cpu 패널 머리줄에 붙는 열과 GPU 상태다. 빌드가 느린 이유가 CPU 경쟁인지 열 제한인지 가르려고 cpu 옆에 둔다.
-func topHeatText(rate resourceRate) string {
+// withMax가 거짓이면 CPU 온도의 최댓값을 빼고 평균만 쓴다. 어느 쪽이든 CPU 온도는 최댓값의 위험도로 칠한다.
+func topHeatText(rate resourceRate, withMax, color bool) string {
 	var parts []string
 	if rate.Thermal.known() {
 		parts = append(parts, "thermal "+rate.Thermal.String())
@@ -563,7 +589,11 @@ func topHeatText(rate resourceRate) string {
 		parts = append(parts, fmt.Sprintf("gpu %.0f%%", rate.GPUBusy))
 	}
 	if rate.CPUTempValid {
-		parts = append(parts, fmt.Sprintf("cpu %.0f°C", rate.CPUTempC))
+		text := fmt.Sprintf("cpu %.0f°C", rate.CPUTempC)
+		if withMax && rate.CPUTempMaxValid {
+			text += fmt.Sprintf(" max %.0f°C", rate.CPUTempMaxC)
+		}
+		parts = append(parts, topTint(text, topCPUTempLevel(rate), color))
 	}
 	if rate.GPUTempValid {
 		parts = append(parts, fmt.Sprintf("gpu %.0f°C", rate.GPUTempC))

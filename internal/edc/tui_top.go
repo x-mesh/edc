@@ -1960,10 +1960,14 @@ func (model topModel) computeHostLayout() ([]topAllColumn, int) {
 	}
 	spare := max(0, model.displayWidth()-topAllLineWidth(kept)-signalWidth)
 	// 기본 배치에서는 다른 열을 다 고른 뒤 남은 폭에 온도 칸이 들어갈 때만 붙인다. 온도 칸이 다른 열의 자리를 빼앗지 않는다.
+	// 모든 온도 칸이 들어가지 않으면 tier가 있는 칸(macOS의 max)을 빼고 다시 본다.
 	if len(model.columnGroups) == 0 {
 		temps := slices.DeleteFunc(slices.Clone(topTempColumns), func(column topAllColumn) bool { return !column.host.shown(model.details.System) })
-		if need := topAllLineWidth(append(slices.Clone(kept), temps...)) - topAllLineWidth(kept); need <= spare {
-			kept, spare = append(kept, temps...), spare-need
+		for _, candidate := range [][]topAllColumn{temps, topAllColumnsOf(temps, 0)} {
+			if need := topAllLineWidth(append(slices.Clone(kept), candidate...)) - topAllLineWidth(kept); need <= spare {
+				kept, spare = append(kept, candidate...), spare-need
+				break
+			}
 		}
 	}
 	// 표본은 보이는 온도 칸이 있을 때만 SMC를 읽는다. 폭이 줄어 칸이 빠지면 다음 표본부터 읽지 않는다.

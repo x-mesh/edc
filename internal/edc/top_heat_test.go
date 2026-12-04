@@ -27,12 +27,15 @@ func TestTopHeatSignalsFlowFromSnapshotToSampleAndPanel(t *testing.T) {
 	if rate.ThrottlePercent != 25 || !rate.ThrottleValid {
 		t.Fatalf("throttle = %v %v", rate.ThrottlePercent, rate.ThrottleValid)
 	}
-	if text := topHeatText(rate); text != "thermal heavy throttle 25% 92°C gpu 48%" {
+	if text := topHeatText(rate, true, false); text != "thermal heavy throttle 25% 92°C gpu 48%" {
 		t.Fatalf("heat text = %q", text)
 	}
 	data, err := json.Marshal(newTopSample(hostDetails{}, current.TakenAt, rate))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if data, err := json.Marshal(newTopSample(hostDetails{}, current.TakenAt, resourceRate{CPUTempC: 60.44, CPUTempValid: true, CPUTempMaxC: 86.21, CPUTempMaxValid: true})); err != nil || !strings.Contains(string(data), `"cpu_temp_max_c":86.2`) {
+		t.Fatalf("sample %s misses cpu_temp_max_c (%v)", data, err)
 	}
 	for _, want := range []string{`"thermal":"heavy"`, `"cpu_throttle_pct":25`, `"temp_c":91.5`, `"gpu_busy_pct":48`} {
 		if !strings.Contains(string(data), want) {

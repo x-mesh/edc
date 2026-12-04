@@ -2,7 +2,6 @@ package edc
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"image/color"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -47,8 +47,8 @@ type duBrowser struct {
 	refresh        *duRefresher
 	refreshSetting duRefreshSetting
 	refreshCtx     context.Context
-	// notice는 셸을 열지 못한 이유다. 다음 키를 누르면 지운다.
-	notice string
+	// shell은 c로 고른 줄의 셸이다. 화면을 닫은 뒤 edc를 이 셸로 바꾼다.
+	shell *exec.Cmd
 }
 
 // duScanJob은 화면 밖에서 도는 탐색이다. finished를 닫아 끝을 알린다. 화면이 먼저 끝나도 결과를 다시 읽을 수
@@ -63,9 +63,6 @@ type duScanDoneMsg struct{}
 
 type duTickMsg struct{}
 
-// duShellDoneMsg는 c로 연 셸이 끝났다는 뜻이다.
-type duShellDoneMsg struct{ err error }
-
 // duBrowseRow는 화면의 한 줄이다. node가 없으면 큰 파일로 남기지 않은 파일을 합친 줄이거나 건너뛴 마운트다.
 type duBrowseRow struct {
 	node  *duNode
@@ -79,7 +76,8 @@ const (
 	duBarWidth   = 10
 )
 
-func duBrowse(ctx context.Context, cancel context.CancelFunc, options duOptions, sources duSources, started time.Time, noBrowse bool, refresh duRefreshSetting) (duScan, error) {
+// duBrowse는 화면을 닫을 때까지 센 결과를 돌려준다. shell이 nil이 아니면 c로 화면을 닫은 것이다.
+func duBrowse(ctx context.Context, cancel context.CancelFunc, options duOptions, sources duSources, started time.Time, noBrowse bool, refresh duRefreshSetting) (scan duScan, shell *exec.Cmd, err error) {
 	options.progress = new(atomic.Int64)
 	job := &duScanJob{finished: make(chan struct{})}
 	go func() {
@@ -91,17 +89,17 @@ func duBrowse(ctx context.Context, cancel context.CancelFunc, options duOptions,
 	defer stopRefresh()
 	model := newDuBrowseModel(options, cancel, job, started, noBrowse)
 	model.refreshSetting, model.refreshCtx = refresh, refreshCtx
-	final, err := tea.NewProgram(model, tea.WithInput(os.Stdin), tea.WithOutput(os.Stdout)).Run()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	final, runErr := tea.NewProgram(model, tea.WithInput(os.Stdin), tea.WithOutput(os.Stdout)).Run()
+	if runErr != nil {
+		fmt.Fprintln(os.Stderr, runErr)
 	}
 	if browser, ok := final.(duBrowser); ok && browser.scanned {
-		return browser.scan, browser.err
+		return browser.scan, browser.shell, browser.err
 	}
 	// 화면이 탐색보다 먼저 끝났다. 탐색을 멈추고 그때까지 센 값을 받는다.
 	cancel()
 	<-job.finished
-	return job.scan, job.err
+	return job.scan, nil, job.err
 }
 
 // newDuBrowseModel은 화면 모델에 실제 탐색의 옵션을 옮긴다. 진행 줄의 worker 수는 여기서 정해진다.
@@ -160,19 +158,6 @@ func (model duBrowser) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return model, refresher.poll(model.scan.root)
 	case duRefreshDoneMsg:
 		return model.refreshed(value.result)
-	case duShellDoneMsg:
-		// 셸은 마지막 명령의 종료 상태로 끝나므로 0이 아닌 종료는 셸이 열렸다가 끝난 것이다.
-		var exitErr *exec.ExitError
-		if value.err != nil && !errors.As(value.err, &exitErr) {
-			model.notice = T("du.browse.shell_failed", value.err.Error())
-			return model, nil
-		}
-		// 셸에서 파일을 지웠을 수 있으므로 보던 디렉터리를 다시 읽는다. 응답하지 않는 디렉터리를 버린 탐색은 남은
-		// goroutine이 walker를 쓰고 있어 다시 읽을 수 없으므로, 화면이 셸을 열기 전의 크기라는 것을 알린다.
-		if model.refresh == nil {
-			model.notice = T("du.browse.shell_no_rescan")
-		}
-		return model, model.rescanCurrent()
 	case tea.KeyPressMsg:
 		if model.noBrowse && value.String() != "ctrl+c" {
 			return model, nil
@@ -205,13 +190,12 @@ func (model duBrowser) browseKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	rows := model.rows()
 	page := max(1, model.listRows())
 	var command tea.Cmd
-	model.notice = ""
 	switch key.String() {
 	case "q", "ctrl+c":
 		return model, tea.Quit
 	case "c":
-		shell := model.shellCommand(rows)
-		return model, tea.ExecProcess(shell, func(err error) tea.Msg { return duShellDoneMsg{err: err} })
+		model.shell = model.shellCommand(rows)
+		return model, tea.Quit
 	case "a":
 		if refresher := model.refresh; refresher != nil {
 			refresher.on, refresher.reason = !refresher.on, ""
@@ -269,8 +253,8 @@ func (model duBrowser) rescanCurrent() tea.Cmd {
 	return refresher.rescan(model.current)
 }
 
-// shellCommand는 고른 줄의 위치에서 연 셸이다. 디렉터리는 그 안, 파일은 파일이 든 디렉터리, 나머지 파일 줄은 보던
-// 디렉터리에서 연다. edc는 부른 셸의 디렉터리를 바꿀 수 없어서 새 셸을 띄우고, 셸이 끝나면 화면으로 돌아온다.
+// shellCommand는 고른 줄의 위치에서 열 셸이다. 디렉터리는 그 안, 파일은 파일이 든 디렉터리, 나머지 파일 줄은 보던
+// 디렉터리에서 연다. edc는 부른 셸의 디렉터리를 바꿀 수 없어서 edc를 새 셸로 바꾼다.
 func (model duBrowser) shellCommand(rows []duBrowseRow) *exec.Cmd {
 	dir, path := duNodePath(model.current), duNodePath(model.current)
 	if model.cursor >= 0 && model.cursor < len(rows) {
@@ -286,11 +270,11 @@ func (model duBrowser) shellCommand(rows []duBrowseRow) *exec.Cmd {
 	return shellCommandAt(dir, path)
 }
 
-// shellCommandAt은 dir에서 여는 $SHELL이다. 없으면 /bin/sh다. EDC_PATH는 화면에서 고른 항목의 절대 경로다.
+// shellCommandAt은 dir에서 여는 $SHELL이다. 없으면 로그인 셸이다. EDC_PATH는 화면에서 고른 항목의 절대 경로다.
 func shellCommandAt(dir, path string) *exec.Cmd {
 	shell := os.Getenv("SHELL")
 	if shell == "" {
-		shell = "/bin/sh"
+		shell = loginShell("/etc/passwd", os.Getuid())
 	}
 	if absolute, err := filepath.Abs(path); err == nil {
 		path = absolute
@@ -299,6 +283,36 @@ func shellCommandAt(dir, path string) *exec.Cmd {
 	command.Dir = dir
 	command.Env = append(os.Environ(), "EDC_PATH="+path)
 	return command
+}
+
+// execShell은 edc 프로세스를 command의 셸로 바꾼다. 하위 프로세스로 열면 exit가 edc 화면으로 돌아가 한 번 더 닫아야
+// 한다. 바꾸면 exit가 edc를 실행한 셸로 바로 돌아간다. 성공하면 돌아오지 않고, 실패하면 이유를 쓰고 1을 돌려준다.
+func execShell(command *exec.Cmd) int {
+	err := command.Err
+	if err == nil {
+		err = os.Chdir(command.Dir)
+	}
+	if err == nil {
+		err = syscall.Exec(command.Path, command.Args, command.Env)
+	}
+	fmt.Fprintln(os.Stderr, T("du.browse.shell_failed", err.Error()))
+	return 1
+}
+
+// loginShell은 passwd에 적힌 uid의 로그인 셸이다. 항목이 없거나 로그인할 수 없는 셸이면 /bin/sh다. SHELL을 넘기지 않는
+// 터미널(term-meshd 등)에서 /bin/sh를 열면 bash 전용으로 export한 PS1이 깨진다. macOS는 /etc/passwd에 사용자 계정이 없어 /bin/sh가 된다.
+func loginShell(passwd string, uid int) string {
+	entries, _ := readAuditPasswd(passwd)
+	for _, entry := range entries {
+		if entry.UID != uid {
+			continue
+		}
+		if base := filepath.Base(entry.Shell); entry.Shell != "" && base != "nologin" && base != "false" {
+			return entry.Shell
+		}
+		break
+	}
+	return "/bin/sh"
 }
 
 // refreshed는 다시 읽은 결과를 옮긴다. 보던 디렉터리가 빠졌으면 남아 있는 가장 가까운 조상으로 올라가고, 고른 줄은
@@ -636,9 +650,6 @@ func (model duBrowser) browseLines() []string {
 	// 아래 두 줄은 항목 수와 상관없이 화면 맨 아래에 둔다.
 	for len(lines) < 2+model.listRows() {
 		lines = append(lines, "")
-	}
-	if model.notice != "" {
-		return append(lines, model.paint(model.notice, richYellow, false), model.richFooter())
 	}
 	return append(lines, model.paint(model.selectedPath(rows), richGray, false), model.richFooter())
 }

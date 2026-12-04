@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -355,6 +356,8 @@ func (model findModel) key(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return model.open(model.editCommand, "editor")
 	case "ctrl+v":
 		return model.open(model.viewCommand, "view")
+	case "ctrl+t":
+		return model.open(model.shellCommand, "shell")
 	case "ctrl+f":
 		if !model.config.stdoutTerminal {
 			model.status = T("find.picker.open_pipe")
@@ -434,6 +437,15 @@ func (model findModel) viewCommand(path string, kind findKind) (*exec.Cmd, strin
 		return nil, T("find.picker.view_dir")
 	}
 	return exec.Command(model.config.self, "view", path), ""
+}
+
+// shellCommand는 고른 디렉터리 안, 또는 고른 파일이 든 디렉터리에서 셸을 연다.
+func (model findModel) shellCommand(path string, kind findKind) (*exec.Cmd, string) {
+	dir := filepath.Dir(path)
+	if kind == findKindDir {
+		dir = path
+	}
+	return shellCommandAt(dir, path), ""
 }
 
 // grepCommand는 edc grep의 결과를 edc view로 읽는다. 패턴과 경로는 셸이 해석하지 않도록 위치 인자로 넘긴다.

@@ -277,8 +277,9 @@ type topColumnGroup struct {
 
 // topColumnGroupNames는 --columns에 쓰는 이름과 all 보기의 group 이름이다. 이름은 --split 박스와 같다.
 // ai와 temp는 all에 들지 않는다. ai는 고를 때만 Claude와 Codex 대화 기록을, temp는 macOS에서 고를 때만 온도 센서를 읽는다.
+// 순서는 atop, btop처럼 cpu, mem, disk, net이다. 화면이 넓어질수록 열이 가장 많이 늘어나는 net을 뒤에 두어 앞 그룹의 자리가 바뀌지 않게 한다.
 var topColumnGroupNames = []struct{ name, group string }{
-	{"net", "network"}, {"cpu", "cpu"}, {"mem", "mem"}, {"disk", "disk"}, {"psi", "psi"}, {"ai", topAIColumnGroup}, {"temp", topTempColumnGroup},
+	{"cpu", "cpu"}, {"mem", "mem"}, {"disk", "disk"}, {"net", "network"}, {"psi", "psi"}, {"ai", topAIColumnGroup}, {"temp", topTempColumnGroup},
 }
 
 // topTempColumnGroup은 온도 칸이다. Linux는 가장 높은 thermal zone 한 칸이고, CPU 온도인지 알 수 없어 max라고 쓴다.

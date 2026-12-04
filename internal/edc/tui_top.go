@@ -146,6 +146,9 @@ const (
 	topSignalMinWidth = 13
 	// topSignalWideWidth는 all 보기가 남는 폭을 칸에 나눌 때 signal에 남기는 폭이다. 경고 하나와 +N이 들어간다.
 	topSignalWideWidth = 16
+	// topAllMaxIndent는 all 보기가 남는 폭을 나눌 때 칸 하나에 더하는 폭의 상한이다.
+	// 칸 사이가 이보다 벌어지면 넓은 terminal에서 값이 어느 칸에 속하는지 눈으로 따라가기 어렵다.
+	topAllMaxIndent = 2
 	// topPeakWindow는 h 패널이 지표별 최고치를 찾는 구간이다.
 	topPeakWindow = time.Minute
 	// topSelectionColumn은 행에서 "15:04:05" 바로 뒤 공백 자리다. 선택 표시가 시각을 가리지 않는다.
@@ -1965,21 +1968,55 @@ func (model topModel) computeHostLayout() ([]topAllColumn, int) {
 	}
 	// 표본은 보이는 온도 칸이 있을 때만 SMC를 읽는다. 폭이 줄어 칸이 빠지면 다음 표본부터 읽지 않는다.
 	topMacOSTemperature.Store(slices.ContainsFunc(kept, func(column topAllColumn) bool { return column.group == topTempColumnGroup }))
-	for index := range kept {
-		extra := spare*(index+1)/len(kept) - spare*index/len(kept)
-		kept[index].width += extra
-		kept[index].indent += extra
-	}
-	return kept, signalWidth
+	return kept, signalWidth + topSpreadSpare(kept, spare)
 }
 
+// compactRow는 topTableWidth보다 좁은 all 보기의 한 줄이다. cpu%, mem%, load 뒤에 폭이 남으면 고른 그룹 순서대로
+// disk의 read·write와 network의 rx·tx를 묶음으로 더한다. 묶음은 signal이 topSignalMinWidth를 지킬 때만 넣는다.
+// 그래도 남는 폭은 칸마다 topAllMaxIndent까지 나누고 나머지는 signal이 가져간다.
 func (model topModel) compactRow(row topDashboardRow, header bool) string {
-	columns := []topColumn{{title: "cpu%", width: 5}, {title: "mem%", width: 5}, {title: "load", width: 5}, {title: "signal", left: true}}
-	cells := []topCell{topValueCell("%.1f", row.rate.CPUUser+row.rate.CPUSystem, model.limits.cpu), topValueCell("%.1f", row.rate.MemoryPercent, model.limits.memory), topValueCell("%.1f", row.rate.Load1, model.limits.load), topPlainCell(topDashboardSignal(row.rate, row.processes, row.processTotal.Groups, row.processesValid, model.limits))}
-	if model.displayWidth() < 32 {
-		columns = append(columns[:2], columns[3])
-		cells = append(cells[:2], cells[3])
+	width := model.displayWidth()
+	columns := []topColumn{{title: "cpu%", width: 5}, {title: "mem%", width: 5}, {title: "load", width: 5}}
+	cells := []topCell{topValueCell("%.1f", row.rate.CPUUser+row.rate.CPUSystem, model.limits.cpu), topValueCell("%.1f", row.rate.MemoryPercent, model.limits.memory), topValueCell("%.1f", row.rate.Load1, model.limits.load)}
+	if width < 32 {
+		columns, cells = columns[:2], cells[:2]
 	}
+	// 시각 뒤 " │"까지 topSelectionColumn+2칸이고, 칸마다 폭과 다음 칸 앞의 "│" 1칸을 쓴다. 마지막 "│"는 signal 앞이다.
+	used := topSelectionColumn + 2
+	for _, column := range columns {
+		used += column.width + 1
+	}
+	if len(columns) == 3 {
+		for _, group := range topColumnGroupsOrAll(model.columnGroups) {
+			var extra []topColumn
+			var values []topCell
+			switch group.name {
+			case "disk":
+				extra = []topColumn{{title: "read", width: 5}, {title: "write", width: 5}}
+				values = []topCell{topPlainCell(formatRate(row.rate.DiskRead)), topPlainCell(formatRate(row.rate.DiskWrite))}
+			case "network":
+				extra = []topColumn{{title: "rx", width: 5}, {title: "tx", width: 5}}
+				values = []topCell{topPlainCell(formatRate(row.rate.NetIn)), topPlainCell(formatRate(row.rate.NetOut))}
+			default:
+				continue
+			}
+			need := 0
+			for _, column := range extra {
+				need += column.width + 1
+			}
+			if used+need+topSignalMinWidth > width {
+				break
+			}
+			columns, cells, used = append(columns, extra...), append(cells, values...), used+need
+		}
+	}
+	indents := make([]int, len(columns))
+	topSpreadIndents(indents, max(0, width-used-topSignalWideWidth))
+	for index := range columns {
+		columns[index].width += indents[index]
+	}
+	columns = append(columns, topColumn{title: "signal", left: true})
+	cells = append(cells, topPlainCell(topDashboardSignal(row.rate, row.processes, row.processTotal.Groups, row.processesValid, model.limits)))
 	at := row.at.Format("15:04:05")
 	if header {
 		at = "time"
@@ -2166,24 +2203,6 @@ type topAllColumn struct {
 }
 
 var topAllColumns = []topAllColumn{
-	{group: "network", title: "in", width: 5, cell: func(rate resourceRate) string { return formatRate(rate.NetIn) }},
-	{group: "network", title: "out", width: 5, cell: func(rate resourceRate) string { return formatRate(rate.NetOut) }},
-	{group: "network", title: "pk_in", width: 6, tier: 3, cell: func(rate resourceRate) string { return topCompactCount(rate.PacketsIn, 6) }},
-	{group: "network", title: "pk_out", width: 6, tier: 3, cell: func(rate resourceRate) string { return topCompactCount(rate.PacketsOut, 6) }},
-	{group: "network", title: "err", width: 4, tier: 4, cell: func(rate resourceRate) string { return topOptionalCount(rate.NetHealthValid, rate.NetErrors, 4) },
-		level: func(limits topLimits, rate resourceRate) topLevel {
-			return topValidLevel(rate.NetHealthValid, limits.network, rate.NetErrors)
-		}},
-	{group: "network", title: "drop", width: 4, tier: 4, cell: func(rate resourceRate) string { return topOptionalCount(rate.NetHealthValid, rate.NetDrops, 4) },
-		level: func(limits topLimits, rate resourceRate) topLevel {
-			return topValidLevel(rate.NetHealthValid, limits.network, rate.NetDrops)
-		}},
-	{group: "network", title: "listen", host: topColumnLinuxOnly, width: 6, tier: 8, cell: func(rate resourceRate) string { return topNetworkRateCell(rate.NetworkHealth, "listen_overflows", 6) }},
-	{group: "network", title: "soft", host: topColumnLinuxOnly, width: 4, tier: 8, cell: func(rate resourceRate) string { return topNetworkRateCell(rate.NetworkHealth, "softnet_dropped", 4) }},
-	{group: "network", title: "ct%", host: topColumnLinuxOnly, width: 5, tier: 9, cell: func(rate resourceRate) string { return networkConntrackCell(rate.NetworkHealth).text },
-		level: func(limits topLimits, rate resourceRate) topLevel {
-			return networkConntrackCell(rate.NetworkHealth).level
-		}},
 	{group: "cpu", title: "load", width: 4, cell: func(rate resourceRate) string { return fmt.Sprintf("%.1f", rate.Load1) },
 		level: func(limits topLimits, rate resourceRate) topLevel { return limits.load.level(rate.Load1) }},
 	{group: "cpu", title: "usr%", width: 5, cell: func(rate resourceRate) string { return fmt.Sprintf("%.1f", rate.CPUUser) },
@@ -2205,6 +2224,24 @@ var topAllColumns = []topAllColumn{
 			return topValidLevel(rate.DiskHealthValid, limits.await, rate.DiskAwait)
 		}},
 	{group: "disk", title: "busy", host: topColumnLinuxOnly, width: 4, tier: 5, cell: func(rate resourceRate) string { return topOptionalValue(rate.DiskBusyValid, "%.0f", rate.DiskBusy) }},
+	{group: "network", title: "in", width: 5, cell: func(rate resourceRate) string { return formatRate(rate.NetIn) }},
+	{group: "network", title: "out", width: 5, cell: func(rate resourceRate) string { return formatRate(rate.NetOut) }},
+	{group: "network", title: "pk_in", width: 6, tier: 3, cell: func(rate resourceRate) string { return topCompactCount(rate.PacketsIn, 6) }},
+	{group: "network", title: "pk_out", width: 6, tier: 3, cell: func(rate resourceRate) string { return topCompactCount(rate.PacketsOut, 6) }},
+	{group: "network", title: "err", width: 4, tier: 4, cell: func(rate resourceRate) string { return topOptionalCount(rate.NetHealthValid, rate.NetErrors, 4) },
+		level: func(limits topLimits, rate resourceRate) topLevel {
+			return topValidLevel(rate.NetHealthValid, limits.network, rate.NetErrors)
+		}},
+	{group: "network", title: "drop", width: 4, tier: 4, cell: func(rate resourceRate) string { return topOptionalCount(rate.NetHealthValid, rate.NetDrops, 4) },
+		level: func(limits topLimits, rate resourceRate) topLevel {
+			return topValidLevel(rate.NetHealthValid, limits.network, rate.NetDrops)
+		}},
+	{group: "network", title: "listen", host: topColumnLinuxOnly, width: 6, tier: 8, cell: func(rate resourceRate) string { return topNetworkRateCell(rate.NetworkHealth, "listen_overflows", 6) }},
+	{group: "network", title: "soft", host: topColumnLinuxOnly, width: 4, tier: 8, cell: func(rate resourceRate) string { return topNetworkRateCell(rate.NetworkHealth, "softnet_dropped", 4) }},
+	{group: "network", title: "ct%", host: topColumnLinuxOnly, width: 5, tier: 9, cell: func(rate resourceRate) string { return networkConntrackCell(rate.NetworkHealth).text },
+		level: func(limits topLimits, rate resourceRate) topLevel {
+			return networkConntrackCell(rate.NetworkHealth).level
+		}},
 	{group: "psi", title: "cpu", host: topColumnLinuxOnly, width: 5, tier: 6, cell: func(rate resourceRate) string { return topOptionalValue(rate.PSIValid, "%.1f", rate.PSICPU) },
 		level: func(limits topLimits, rate resourceRate) topLevel {
 			return topValidLevel(rate.PSIValid, limits.psi, rate.PSICPU)
@@ -2220,9 +2257,8 @@ var topAllColumns = []topAllColumn{
 }
 
 // topAllLayout은 width 안에 signal 최소 폭까지 들어가는 가장 높은 tier의 칸을 고른다.
-// signal은 대개 "-" 한 글자라서 남는 폭을 signal에 주면 넓은 terminal에서 표 오른쪽이 비어 보인다.
-// 그래서 signal에는 topSignalWideWidth만 남기고 나머지는 칸에 나눈다. 나누고 남은 폭도 칸 사이에 1칸씩 흩어서
-// 칸 폭 차이가 1을 넘지 않으면서 표가 오른쪽 끝까지 찬다.
+// signal에는 topSignalWideWidth를 남기고, 남는 폭은 칸마다 topAllMaxIndent까지 1칸씩 고르게 나눈다.
+// 그래도 남는 폭은 signal이 가져가서 경고를 더 많이 잇는다.
 func topAllLayout(width int) ([]topAllColumn, int) {
 	return topAllLayoutOf(width, topAllColumns)
 }
@@ -2237,13 +2273,43 @@ func topAllLayoutOf(width int, all []topAllColumn) ([]topAllColumn, int) {
 		}
 		chosen = candidate
 	}
-	spare := max(0, width-topAllLineWidth(chosen)-topSignalWideWidth)
-	for index := range chosen {
-		extra := spare*(index+1)/len(chosen) - spare*index/len(chosen)
-		chosen[index].width += extra
-		chosen[index].indent = extra
-	}
+	topSpreadSpare(chosen, max(0, width-topAllLineWidth(chosen)-topSignalWideWidth))
 	return chosen, max(topSignalMinWidth, width-topAllLineWidth(chosen))
+}
+
+// topSpreadSpare는 spare를 칸 앞 공백으로 나누고 칸 폭을 그만큼 넓힌다. 나누지 못한 폭을 돌려준다.
+func topSpreadSpare(columns []topAllColumn, spare int) int {
+	indents := make([]int, len(columns))
+	for index, column := range columns {
+		indents[index] = column.indent
+	}
+	spare = topSpreadIndents(indents, spare)
+	for index := range columns {
+		columns[index].width += indents[index] - columns[index].indent
+		columns[index].indent = indents[index]
+	}
+	return spare
+}
+
+// topSpreadIndents는 spare를 1칸씩 나눈다. indent가 가장 작은 칸부터 채워 칸끼리 차이가 1을 넘지 않고,
+// 칸마다 topAllMaxIndent를 넘지 않는다. 나누지 못한 폭을 돌려준다.
+func topSpreadIndents(indents []int, spare int) int {
+	for spare > 0 {
+		least := topAllMaxIndent
+		for _, indent := range indents {
+			least = min(least, indent)
+		}
+		if least >= topAllMaxIndent {
+			break
+		}
+		for index := range indents {
+			if spare > 0 && indents[index] == least {
+				indents[index]++
+				spare--
+			}
+		}
+	}
+	return spare
 }
 
 func topAllMaxTier() int { return topAllMaxTierOf(topAllColumns) }

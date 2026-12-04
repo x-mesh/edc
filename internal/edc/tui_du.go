@@ -2,9 +2,11 @@ package edc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image/color"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -45,6 +47,8 @@ type duBrowser struct {
 	refresh        *duRefresher
 	refreshSetting duRefreshSetting
 	refreshCtx     context.Context
+	// notice는 셸을 열지 못한 이유다. 다음 키를 누르면 지운다.
+	notice string
 }
 
 // duScanJob은 화면 밖에서 도는 탐색이다. finished를 닫아 끝을 알린다. 화면이 먼저 끝나도 결과를 다시 읽을 수
@@ -58,6 +62,9 @@ type duScanJob struct {
 type duScanDoneMsg struct{}
 
 type duTickMsg struct{}
+
+// duShellDoneMsg는 c로 연 셸이 끝났다는 뜻이다.
+type duShellDoneMsg struct{ err error }
 
 // duBrowseRow는 화면의 한 줄이다. node가 없으면 큰 파일로 남기지 않은 파일을 합친 줄이거나 건너뛴 마운트다.
 type duBrowseRow struct {
@@ -153,6 +160,15 @@ func (model duBrowser) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return model, refresher.poll(model.scan.root)
 	case duRefreshDoneMsg:
 		return model.refreshed(value.result)
+	case duShellDoneMsg:
+		// 셸은 마지막 명령의 종료 상태로 끝나므로 0이 아닌 종료는 셸이 열렸다가 끝난 것이다.
+		var exitErr *exec.ExitError
+		if value.err != nil && !errors.As(value.err, &exitErr) {
+			model.notice = T("du.browse.shell_failed", value.err.Error())
+			return model, nil
+		}
+		// 셸에서 파일을 지웠을 수 있으므로 보던 디렉터리를 다시 읽는다.
+		return model, model.rescanCurrent()
 	case tea.KeyPressMsg:
 		if model.noBrowse && value.String() != "ctrl+c" {
 			return model, nil
@@ -185,9 +201,13 @@ func (model duBrowser) browseKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	rows := model.rows()
 	page := max(1, model.listRows())
 	var command tea.Cmd
+	model.notice = ""
 	switch key.String() {
 	case "q", "ctrl+c":
 		return model, tea.Quit
+	case "c":
+		shell := model.shellCommand(rows)
+		return model, tea.ExecProcess(shell, func(err error) tea.Msg { return duShellDoneMsg{err: err} })
 	case "a":
 		if refresher := model.refresh; refresher != nil {
 			refresher.on, refresher.reason = !refresher.on, ""
@@ -197,13 +217,7 @@ func (model duBrowser) browseKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "r":
-		if refresher := model.refresh; refresher != nil {
-			if refresher.running {
-				refresher.pending = model.current
-			} else {
-				command = refresher.rescan(model.current)
-			}
-		}
+		command = model.rescanCurrent()
 	case "up", "k":
 		model.cursor--
 	case "down", "j":
@@ -236,6 +250,51 @@ func (model duBrowser) browseKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	model.keepCursor()
 	return model, command
+}
+
+// rescanCurrent는 보던 디렉터리를 다시 읽는다. 읽는 중이면 끝난 뒤에 읽는다.
+func (model duBrowser) rescanCurrent() tea.Cmd {
+	refresher := model.refresh
+	if refresher == nil {
+		return nil
+	}
+	if refresher.running {
+		refresher.pending = model.current
+		return nil
+	}
+	return refresher.rescan(model.current)
+}
+
+// shellCommand는 고른 줄의 위치에서 연 셸이다. 디렉터리는 그 안, 파일은 파일이 든 디렉터리, 나머지 파일 줄은 보던
+// 디렉터리에서 연다. edc는 부른 셸의 디렉터리를 바꿀 수 없어서 새 셸을 띄우고, 셸이 끝나면 화면으로 돌아온다.
+func (model duBrowser) shellCommand(rows []duBrowseRow) *exec.Cmd {
+	dir, path := duNodePath(model.current), duNodePath(model.current)
+	if model.cursor >= 0 && model.cursor < len(rows) {
+		switch row := rows[model.cursor]; {
+		case row.mount != nil:
+			dir, path = row.mount.Path, row.mount.Path
+		case row.node != nil && row.node.dir:
+			dir, path = duNodePath(row.node), duNodePath(row.node)
+		case row.node != nil:
+			path = duNodePath(row.node)
+		}
+	}
+	return shellCommandAt(dir, path)
+}
+
+// shellCommandAt은 dir에서 여는 $SHELL이다. 없으면 /bin/sh다. EDC_PATH는 화면에서 고른 항목의 절대 경로다.
+func shellCommandAt(dir, path string) *exec.Cmd {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	if absolute, err := filepath.Abs(path); err == nil {
+		path = absolute
+	}
+	command := exec.Command(shell)
+	command.Dir = dir
+	command.Env = append(os.Environ(), "EDC_PATH="+path)
+	return command
 }
 
 // refreshed는 다시 읽은 결과를 옮긴다. 보던 디렉터리가 빠졌으면 남아 있는 가장 가까운 조상으로 올라가고, 고른 줄은
@@ -573,6 +632,9 @@ func (model duBrowser) browseLines() []string {
 	// 아래 두 줄은 항목 수와 상관없이 화면 맨 아래에 둔다.
 	for len(lines) < 2+model.listRows() {
 		lines = append(lines, "")
+	}
+	if model.notice != "" {
+		return append(lines, model.paint(model.notice, richYellow, false), model.richFooter())
 	}
 	return append(lines, model.paint(model.selectedPath(rows), richGray, false), model.richFooter())
 }

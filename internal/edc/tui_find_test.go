@@ -2,6 +2,7 @@ package edc
 
 import (
 	"math/rand"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -346,5 +347,25 @@ func TestFindModelPaintsTheAgeApartFromTheSize(t *testing.T) {
 	view := model.View().Content
 	if !strings.Contains(view, richPaint("  3h", richCyan, false)) {
 		t.Fatalf("the age is not cyan: %q", view)
+	}
+}
+
+func TestFindModelOpensAShellWhereTheSelectionIs(t *testing.T) {
+	t.Setenv("SHELL", "/bin/test-shell")
+	model := testFindModel(false)
+	dir, _ := model.shellCommand("src/edc", findKindDir)
+	file, _ := model.shellCommand("src/edc/main.go", findKindFile)
+	absolute, _ := filepath.Abs("src/edc/main.go")
+	if dir.Path != "/bin/test-shell" || dir.Dir != "src/edc" || file.Dir != "src/edc" || file.Env[len(file.Env)-1] != "EDC_PATH="+absolute {
+		t.Fatalf("dir %s in %s, file in %s with %s", dir.Path, dir.Dir, file.Dir, file.Env[len(file.Env)-1])
+	}
+	model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{findTestEntry("src/edc/main.go", findKindFile, 0)}})
+	if _, command := findUpdate(t, model, tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}); command == nil {
+		t.Fatal("ctrl+t opened no shell")
+	}
+	// $(edc find) 안에서는 셸을 열지 않는다.
+	model.config.stdoutTerminal = false
+	if model, command := findUpdate(t, model, tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}); command != nil || model.status != T("find.picker.open_pipe") {
+		t.Fatalf("pipe: command %v, status %q", command != nil, model.status)
 	}
 }

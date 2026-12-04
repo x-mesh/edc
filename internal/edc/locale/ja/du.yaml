@@ -36,7 +36,7 @@ du:
     usage: "%s 使用 / 全体 %s"
   browse:
     title: "edc du · %s · %s · 項目 %d 個 · worker %d 個"
-    help: "↑↓ 移動 · Enter 開く · ← 上へ · q 終了"
+    help: "↑↓ 移動 · Enter 開く · ← 上へ · c シェル · q 終了"
     reading: "%s を読み込み中 · ディレクトリ %d 個 · %s · worker %d 個"
     stop_help: "q で止めて読んだ分を表示します"
     cancel_help: "Ctrl-C で止めて読んだ分を出力します"
@@ -49,7 +49,8 @@ du:
     deleted: "削除済み・オープン中 %s"
     partial: "一部のみ"
     unreadable_count: "読めない %d 個"
-    help_refresh: "↑↓ 移動 · Enter 開く · ← 上へ · r 再読み込み · a 自動更新 · q 終了"
+    help_refresh: "↑↓ 移動 · Enter 開く · ← 上へ · c シェル · r 再読み込み · a 自動更新 · q 終了"
+    shell_failed: "シェルを開けません: %s"
     refresh_on: "更新 %s"
     refresh_off: "更新オフ"
     refresh_off_reason: "更新オフ (%s)"

@@ -374,3 +374,93 @@ func TestFindModelOpensAShellWhereTheSelectionIs(t *testing.T) {
 		t.Fatalf("pipe: command %v, status %q", command != nil, model.status)
 	}
 }
+
+func TestFindPickerToggleIgnoreKeepsQueryAndDropsCancelledBatches(t *testing.T) {
+	model := testFindModel(false)
+	var walks []bool
+	model.config.restart = func(_ int, noIgnore bool) { walks = append(walks, noIgnore) }
+	normal := findTestEntry("logs/normal.log", findKindFile, 0)
+	ignored := findTestEntry("a.log", findKindFile, 0)
+	toggle := tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl}
+
+	model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{normal}})
+	model = findType(t, model, "log")
+	model, _ = findUpdate(t, model, toggle)
+	model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{normal, ignored}, walk: 1})
+	model, _ = findUpdate(t, model, findWalkDoneMsg{})
+	selected, ok := model.selected()
+	if !ok || model.paths[selected] != normal.path || model.query != "log" ||
+		!model.walking || !slices.Equal(findShown(model), []string{ignored.path, normal.path}) {
+		t.Fatalf("expanded results = %v, query = %q, walking = %v", findShown(model), model.query, model.walking)
+	}
+
+	model, cmd := findUpdate(t, model, toggle)
+	model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{ignored}, walk: 1})
+	for _, effect := range cmd().(tea.BatchMsg) {
+		model, _ = findUpdate(t, model, effect())
+	}
+	if !slices.Equal(walks, []bool{true, false}) || !slices.Equal(findShown(model), []string{normal.path}) {
+		t.Fatalf("walk modes = %v, restored results = %v", walks, findShown(model))
+	}
+}
+
+func TestFindPickerIgnoreModeStartsFromCLIAndSkipsStdin(t *testing.T) {
+	for _, stdinMode := range []bool{false, true} {
+		model := testFindModel(stdinMode)
+		model.options.noIgnore = true
+		var walks []bool
+		model.config.restart = func(_ int, noIgnore bool) { walks = append(walks, noIgnore) }
+		model, _ = findUpdate(t, model, model.Init()())
+		model, _ = findUpdate(t, model, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+		want := []bool{true, false}
+		if stdinMode {
+			want = []bool{true}
+		}
+		if !slices.Equal(walks, want) {
+			t.Errorf("stdin = %v, walk modes = %v, want %v", stdinMode, walks, want)
+		}
+	}
+}
+
+func TestFindPickerShowsIgnoreModeBesideTheResultCount(t *testing.T) {
+	model := testFindModel(false)
+	model.walking = false
+	switchMode := []struct {
+		noIgnore bool
+		label    string
+	}{
+		{false, "find.picker.ignore_on"},
+		{true, "find.picker.ignore_off"},
+	}
+	for _, mode := range switchMode {
+		model.options.noIgnore = mode.noIgnore
+		model.width = ansi.StringWidth(T(mode.label)) + 16
+		model.query = strings.Repeat("검색어", 20)
+		line := model.promptLine()
+		if !strings.HasSuffix(line, T(mode.label)+" · 0/0") || !strings.Contains(line, "█") || ansi.StringWidth(line) > model.width {
+			t.Errorf("mode %v at width %d: %q", mode.noIgnore, model.width, line)
+		}
+	}
+	model.config.stdinMode = true
+	if line := model.promptLine(); strings.Contains(line, T("find.picker.ignore_off")) {
+		t.Errorf("stdin prompt = %q", line)
+	}
+}
+
+func TestFindPickerIgnoreSpinnerStopsWithItsWalk(t *testing.T) {
+	model := testFindModel(false)
+	model.config.restart = func(int, bool) {}
+	model, cmd := findUpdate(t, model, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	if cmd == nil || !strings.Contains(model.promptLine(), "⣾ "+T("find.picker.reading")) {
+		t.Fatalf("spinner did not start: %q", model.promptLine())
+	}
+	model, cmd = findUpdate(t, model, findIgnoreTickMsg{walk: model.walk})
+	if cmd == nil || !strings.Contains(model.promptLine(), "⣽ "+T("find.picker.reading")) {
+		t.Fatalf("spinner did not advance: %q", model.promptLine())
+	}
+	model, _ = findUpdate(t, model, findWalkDoneMsg{walk: model.walk})
+	model, cmd = findUpdate(t, model, findIgnoreTickMsg{walk: model.walk})
+	if cmd != nil || strings.Contains(model.promptLine(), T("find.picker.reading")) {
+		t.Fatalf("spinner survived walk completion: %q", model.promptLine())
+	}
+}

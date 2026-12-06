@@ -29,6 +29,9 @@ find:
     mount_error: "cannot read the mount table (%s), so edc skips only /proc, /sys, /dev, and /run"
     skipped_short: "skipped %s"
   picker:
+    ignore_on: "Ignore rules ON"
+    ignore_off: "Ignore rules OFF"
+    ignore_hint: "ctrl+r toggle ignore rules"
     reading: "reading"
     unreadable: "%d unreadable"
     stalled: "%d not answering: %s"

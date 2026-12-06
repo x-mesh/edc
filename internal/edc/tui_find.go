@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -28,16 +29,23 @@ const (
 	findFeedBatch    = 8192
 )
 
-type findBatchMsg struct{ entries []findEntry }
+type findBatchMsg struct {
+	entries []findEntry
+	walk    int
+}
 
-type findWalkDoneMsg struct{ report findWalkReport }
+type findWalkDoneMsg struct {
+	report findWalkReport
+	walk   int
+}
 
 // findSearchMsg는 질의 하나의 계산 결과다. covered는 계산한 후보 수이고, 그 뒤에 들어온 후보는 받은 쪽이 이어서 계산한다.
 type findSearchMsg struct {
-	generation int
-	covered    int
-	all        []int32
-	top        []findHit
+	generation        int
+	covered           int
+	preserveSelection bool
+	all               []int32
+	top               []findHit
 }
 
 type findExecDoneMsg struct {
@@ -54,6 +62,7 @@ type findPickerConfig struct {
 	editor         []string
 	stdinMode      bool
 	stat           bool
+	restart        func(walk int, noIgnore bool)
 }
 
 type findModel struct {
@@ -68,10 +77,14 @@ type findModel struct {
 	sizes  []int64
 
 	// limit는 후보 수의 상한이다. 시험이 낮춘다.
-	limit   int
-	limited bool
-	walking bool
-	report  findWalkReport
+	limit        int
+	limited      bool
+	walking      bool
+	report       findWalkReport
+	walk         int
+	baseCount    int
+	spinnerFrame int
+	seen         map[string]struct{}
 
 	query      string
 	matcher    findMatcher
@@ -126,34 +139,35 @@ func runFindPicker(options findOptions, env findEnv) (int, bool) {
 		now: env.now, self: self, stdoutTerminal: env.stdoutTerminal, color: os.Getenv("NO_COLOR") == "",
 		editor: findEditor(), stdinMode: stdinMode, stat: !stdinMode,
 	}
-	// 시간 제한은 순회에만 건다. 화면에 걸면 고르는 중이나 편집기를 연 동안에도 화면이 끝난다.
-	ctx, cancel := context.WithTimeout(context.Background(), options.common.timeout)
-	defer cancel()
 	filter := newFindFilter(options, env.now())
-	program := tea.NewProgram(newFindModel(options, config), tea.WithInput(input), tea.WithOutput(output))
-	feed := make(chan []findEntry, 64)
-	done := make(chan findWalkReport, 1)
-	// quit은 화면이 끝났다는 표시다. 순회는 시간 제한(ctx)이나 이 표시로 멈춘다.
-	quit := make(chan struct{})
-	defer close(quit)
-	go findFeedProgram(program, feed, done)
-	go func() {
-		var report findWalkReport
-		send := findPickerSender(filter, feed, quit, findCandidateLimit)
-		if stdinMode {
-			report = findReadStdin(env.stdin, send)
-		} else {
-			report = findWalk(ctx, findWalkOptions{
-				roots: options.paths, noIgnore: options.noIgnore, crossMounts: options.crossMounts, layers: options.layers,
+	var program *tea.Program
+	var cancelWalk context.CancelFunc = func() {}
+	defer func() { cancelWalk() }()
+	config.restart = func(walk int, noIgnore bool) {
+		cancelWalk()
+		walkCtx, cancel := context.WithCancel(context.Background())
+		cancelWalk = cancel
+		feed := make(chan []findEntry, 64)
+		done := make(chan findWalkReport, 1)
+		go findFeedProgram(walkCtx, program, walk, feed, done)
+		go func() {
+			defer close(feed)
+			send := findPickerSender(filter, feed, walkCtx.Done(), findCandidateLimit)
+			if stdinMode {
+				done <- findReadStdin(env.stdin, send)
+				return
+			}
+			scanCtx, stop := context.WithTimeout(walkCtx, options.common.timeout)
+			defer stop()
+			done <- findWalk(scanCtx, findWalkOptions{
+				roots: options.paths, noIgnore: noIgnore, crossMounts: options.crossMounts, layers: options.layers,
 				workers: options.workers, stat: true, stall: findStall,
 			}, env.sources, send)
-		}
-		// 끝은 findFeedProgram이 남은 묶음을 보낸 뒤에 알린다. 따로 보내면 마지막 묶음보다 먼저 도착할 수 있다.
-		done <- report
-		close(feed)
-	}()
+		}()
+	}
+	program = tea.NewProgram(newFindModel(options, config), tea.WithInput(input), tea.WithOutput(output))
 	final, err := program.Run()
-	cancel()
+	cancelWalk()
 	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintln(env.stderr, err)
 		return 2, true
@@ -207,22 +221,24 @@ func findPickerSender(filter findFilter, feed chan<- []findEntry, quit <-chan st
 }
 
 // findFeedProgram은 순회 결과를 모아 findFeedInterval마다 한 번 화면으로 보낸다. feed가 닫히면 남은 것을 보내고 끝을 알린다.
-func findFeedProgram(program *tea.Program, feed <-chan []findEntry, done <-chan findWalkReport) {
+func findFeedProgram(ctx context.Context, program *tea.Program, walk int, feed <-chan []findEntry, done <-chan findWalkReport) {
 	ticker := time.NewTicker(findFeedInterval)
 	defer ticker.Stop()
 	var buffer []findEntry
 	flush := func() {
 		if len(buffer) > 0 {
-			program.Send(findBatchMsg{entries: buffer})
+			program.Send(findBatchMsg{entries: buffer, walk: walk})
 			buffer = nil
 		}
 	}
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case batch, ok := <-feed:
 			if !ok {
 				flush()
-				program.Send(findWalkDoneMsg{report: <-done})
+				program.Send(findWalkDoneMsg{report: <-done, walk: walk})
 				return
 			}
 			buffer = append(buffer, batch...)
@@ -245,7 +261,22 @@ func findEditor() []string {
 	return []string{"vi"}
 }
 
-func (model findModel) Init() tea.Cmd { return nil }
+type findStartWalkMsg struct{}
+type findIgnoreTickMsg struct{ walk int }
+
+func findIgnoreTick(walk int) tea.Cmd {
+	return tea.Tick(spinner.Dot.FPS, func(time.Time) tea.Msg {
+		return findIgnoreTickMsg{walk: walk}
+	})
+}
+
+func (model findModel) applyingIgnoreMode() bool {
+	return !model.config.stdinMode && model.walking && (model.walk > 0 || model.options.noIgnore)
+}
+
+func (model findModel) Init() tea.Cmd {
+	return func() tea.Msg { return findStartWalkMsg{} }
+}
 
 // Update는 메시지를 처리한 뒤, 미리보기가 켜져 있고 고른 경로가 바뀌었으면 읽기를 더한다.
 func (model findModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -269,14 +300,32 @@ func (model findModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		model.width, model.height = value.Width, value.Height
 		model.clamp()
+	case findStartWalkMsg:
+		if model.config.restart != nil && model.walk == 0 {
+			model.config.restart(model.walk, model.options.noIgnore)
+			if model.applyingIgnoreMode() {
+				return model, findIgnoreTick(model.walk)
+			}
+		}
+	case findIgnoreTickMsg:
+		if value.walk == model.walk && model.applyingIgnoreMode() {
+			model.spinnerFrame = (model.spinnerFrame + 1) % len(spinner.Dot.Frames)
+			return model, findIgnoreTick(model.walk)
+		}
 	case findBatchMsg:
-		model.add(value.entries)
+		if value.walk == model.walk {
+			model.add(value.entries)
+		}
 	case findWalkDoneMsg:
-		model.walking, model.report = false, value.report
+		if value.walk == model.walk {
+			model.walking, model.report = false, value.report
+			model.limited = model.limited || value.report.Stopped
+		}
 	case findSearchMsg:
 		if value.generation != model.pending {
 			return model, nil
 		}
+		selected, ok := model.selected()
 		model.pending = 0
 		model.resultQuery, model.all, model.top, model.covered = model.query, value.all, value.top, value.covered
 		model.total = len(value.all)
@@ -285,7 +334,7 @@ func (model findModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			model.total = value.covered
 		}
 		model.catchUp()
-		model.clamp()
+		model.restoreSelection(selected, ok && value.preserveSelection)
 		if model.accept {
 			model.accept = false
 			if hit, ok := model.selected(); ok {
@@ -350,6 +399,8 @@ func (model findModel) key(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return model.setQuery(string(runes[:len(runes)-1]))
 	case "ctrl+u":
 		return model.setQuery("")
+	case "ctrl+r":
+		return model.toggleIgnore()
 	case "tab":
 		model.previewOn = !model.previewOn
 		model.previewPath, model.preview = "", findPreview{}
@@ -496,17 +547,63 @@ func (model *findModel) clamp() {
 	model.offset = max(0, min(model.offset, max(0, len(model.top)-rows)))
 }
 
+func (model findModel) toggleIgnore() (tea.Model, tea.Cmd) {
+	if model.config.stdinMode || model.config.restart == nil {
+		return model, nil
+	}
+	model.walk++
+	model.options.noIgnore = !model.options.noIgnore
+	model.walking, model.limited, model.report = true, false, findWalkReport{}
+	var cmd tea.Cmd
+	if model.options.noIgnore {
+		model.baseCount = len(model.paths)
+	} else {
+		count := model.baseCount
+		model.paths = model.paths[:count:count]
+		model.kinds = model.kinds[:count:count]
+		model.mtimes = model.mtimes[:count:count]
+		model.sizes = model.sizes[:count:count]
+		selected, ok := model.selected()
+		model.top = slices.DeleteFunc(slices.Clone(model.top), func(hit findHit) bool { return int(hit.index) >= count })
+		model.total = min(model.total, count)
+		model.restoreSelection(selected, ok)
+		model.all, model.resultQuery, model.covered = nil, "", 0
+		cmd = model.searchCmd(nil, true)
+	}
+	model.seen = make(map[string]struct{}, len(model.paths))
+	for _, path := range model.paths {
+		model.seen[path] = struct{}{}
+	}
+	model.config.restart(model.walk, model.options.noIgnore)
+	model.spinnerFrame = 0
+	return model, tea.Batch(cmd, findIgnoreTick(model.walk))
+}
+
+func (model *findModel) restoreSelection(index int, selected bool) {
+	if selected {
+		if position := slices.IndexFunc(model.top, func(hit findHit) bool { return int(hit.index) == index }); position >= 0 {
+			model.cursor = position
+		}
+	}
+	model.clamp()
+}
+
 // add는 순회에서 들어온 후보를 붙인다. 계산 중이 아니면 새 후보만 바로 계산한다.
 func (model *findModel) add(entries []findEntry) {
-	room := model.limit - len(model.paths)
-	if room <= 0 {
-		model.limited = true
-		return
-	}
-	if len(entries) > room {
-		entries, model.limited = entries[:room], true
-	}
+	selected, ok := model.selected()
 	for _, entry := range entries {
+		if model.seen != nil {
+			if _, exists := model.seen[entry.path]; exists {
+				continue
+			}
+		}
+		if len(model.paths) >= model.limit {
+			model.limited = true
+			break
+		}
+		if model.seen != nil {
+			model.seen[entry.path] = struct{}{}
+		}
 		model.paths = append(model.paths, entry.path)
 		model.kinds = append(model.kinds, entry.kind)
 		model.mtimes = append(model.mtimes, entry.mtime)
@@ -514,7 +611,7 @@ func (model *findModel) add(entries []findEntry) {
 	}
 	if model.pending == 0 {
 		model.catchUp()
-		model.clamp()
+		model.restoreSelection(selected, ok && (model.walk > 0 || model.options.noIgnore))
 	}
 }
 
@@ -531,16 +628,23 @@ func (model findModel) setQuery(query string) (tea.Model, tea.Cmd) {
 		model.problem = T("find.note.query_cut", findQueryLimit)
 	}
 	model.cursor, model.offset = 0, 0
-	model.generation++
-	model.pending = model.generation
 	var candidates []int32
 	if !model.options.regex && model.resultQuery != "" && model.all != nil && findNarrows(model.resultQuery, query) && model.covered == len(model.paths) {
 		candidates = model.all
 	}
+	return model, model.searchCmd(candidates, false)
+}
+
+func (model *findModel) searchCmd(candidates []int32, preserveSelection bool) tea.Cmd {
+	model.generation++
+	model.pending = model.generation
+	matcher := model.matcher
 	generation, paths, mtimes, covered := model.generation, model.paths, model.mtimes, len(model.paths)
 	stdinMode := model.config.stdinMode
-	return model, func() tea.Msg {
-		return findSearch(matcher, paths[:covered], mtimes[:covered], candidates, generation, stdinMode)
+	return func() tea.Msg {
+		result := findSearch(matcher, paths[:covered], mtimes[:covered], candidates, generation, stdinMode)
+		result.preserveSelection = preserveSelection
+		return result
 	}
 }
 
@@ -723,15 +827,29 @@ func (model findModel) promptLine() string {
 		return ansi.Truncate(model.paint(prompt, richCyan, true)+viewSanitize(model.grepPattern)+"█", model.width, "…")
 	}
 	count := fmt.Sprintf("%d/%d", model.total, len(model.paths))
-	if model.walking {
+	if model.walking && !model.applyingIgnoreMode() {
 		count += " " + T("find.picker.reading")
 	}
-	left := model.paint("> ", richCyan, true) + viewSanitize(model.query) + "█"
-	room := model.width - ansi.StringWidth(left) - ansi.StringWidth(count) - 1
-	if room < 1 {
-		return ansi.Truncate(left, model.width, "…")
+	right := model.paint(count, richGray, false)
+	if !model.config.stdinMode {
+		scope := model.paint(T("find.picker.ignore_on"), richGray, false)
+		if model.options.noIgnore {
+			scope = model.paint(T("find.picker.ignore_off"), richYellow, true)
+		}
+		if model.applyingIgnoreMode() {
+			frame := spinner.Dot.Frames[model.spinnerFrame]
+			scope += " " + model.paint(frame+T("find.picker.reading"), richCyan, false)
+		}
+		right = scope + " · " + right
 	}
-	return left + strings.Repeat(" ", room) + model.paint(count, richGray, false)
+	prompt := model.paint("> ", richCyan, true)
+	query := viewSanitize(model.query)
+	room := model.width - ansi.StringWidth(right) - ansi.StringWidth(prompt) - 3
+	if room < 0 {
+		return ansi.Truncate(prompt+query+"█", model.width, "…")
+	}
+	query = ansi.Truncate(query, room, "…")
+	return prompt + query + "█" + strings.Repeat(" ", room-ansi.StringWidth(query)+1) + right
 }
 
 // row는 결과 한 줄이다. 경로가 너무 길면 파일 이름을 남기고 앞을 줄인다.
@@ -828,6 +946,9 @@ func (model findModel) hintLine() string {
 		hint = T("find.picker.grep_hint")
 	} else if !model.config.stdoutTerminal {
 		hint = T("find.picker.hint_pipe")
+	}
+	if !model.grepMode && !model.config.stdinMode {
+		hint = T("find.picker.ignore_hint") + " · " + hint
 	}
 	return ansi.Truncate(model.paint(hint, richGray, false), model.width, "…")
 }

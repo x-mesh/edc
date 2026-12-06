@@ -29,6 +29,9 @@ find:
     mount_error: "マウント表を読めないため (%s)、/proc、/sys、/dev、/run だけをスキップします"
     skipped_short: "スキップ %s"
   picker:
+    ignore_on: "除外ルール適用"
+    ignore_off: "除外ルール無視"
+    ignore_hint: "ctrl+r 除外ルール切替"
     reading: "読み込み中"
     unreadable: "読めない %d"
     stalled: "応答なし %d: %s"

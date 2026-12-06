@@ -482,6 +482,11 @@ const findReadBatch = 1024
 func (walker *findWalker) work(worker int) {
 	var arena findArena
 	for {
+		select {
+		case <-walker.quit:
+			return
+		default:
+		}
 		dir, ok := walker.queue.pop()
 		if !ok {
 			return
@@ -537,6 +542,11 @@ func (walker *findWalker) read(worker int, dir findDir, arena *findArena) {
 	}
 	// 큰 디렉터리도 묶음마다 보낸다. 한 디렉터리를 끝까지 모으면 후보 상한이 늦게 걸리고, 받는 쪽이 멈춰도 끝까지 읽는다.
 	for {
+		select {
+		case <-walker.quit:
+			return
+		default:
+		}
 		walker.sources.beforeRead(dir.abs)
 		batch, err := file.ReadDir(findReadBatch)
 		walker.progress(worker, shown)

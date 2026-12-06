@@ -239,7 +239,9 @@ func TestAuditPersistChanged(t *testing.T) {
 		auditDetailPrefix+T("audit.ssh.key_login", "root", auditLoginTime(now.Add(-5*time.Hour)), "pts/0", "203.0.113.7")) {
 		t.Fatalf("evidence = %q", result.Evidence[0].Value)
 	}
-	quiet := auditFacts{Now: now.Add(30 * 24 * time.Hour)}
+	// os.Symlink로 만든 miner.service는 Chtimes가 symlink를 따라가 시각을 고칠 수 없어 실행한 날의 시각을 가진다.
+	// 고정 시각에 30일을 더하면 그 날짜 전후 7일 동안 이 symlink가 최근 변경으로 잡히므로 실제 시각에서 30일 뒤로 본다.
+	quiet := auditFacts{Now: time.Now().Add(30 * 24 * time.Hour)}
 	collectAuditPersist(auditSources{root: root}, &quiet)
 	if result := auditPersistChanged(quiet); result.Status != StatusPass || !slices.Contains(result.Warnings, T("audit.persist.not_root")) {
 		t.Fatalf("quiet = %+v", result)

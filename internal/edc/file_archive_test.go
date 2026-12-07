@@ -370,3 +370,40 @@ func TestFileArchiveSkipsOtherTypes(t *testing.T) {
 		t.Fatalf("metrics: %+v", result.Metrics)
 	}
 }
+
+func TestFileArchiveZipDirectoryMustEndBeforeTheRecord(t *testing.T) {
+	saved := fileArchiveZipDirectoryLimit
+	fileArchiveZipDirectoryLimit = 8
+	t.Cleanup(func() { fileArchiveZipDirectoryLimit = saved })
+	record := make([]byte, 22)
+	copy(record, "PK\x05\x06")
+	record[10] = 3
+	record[12] = 50
+	record[16] = 90
+	path := fileTestWrite(t, t.TempDir(), "outside.zip", append(append([]byte("PK\x03\x04"), make([]byte, 96)...), record...))
+	result := fileArchiveRun(t, path)
+	if result.Status != StatusWarn || !fileArchiveWarned(result, "truncated or incomplete zip") {
+		t.Fatalf("result: %+v", result)
+	}
+	if _, ok := result.Metrics["archive_entries"]; ok {
+		t.Fatalf("a directory outside the file gives no count: %+v", result.Metrics)
+	}
+}
+
+func TestFileArchiveZipFollowsTheReadLimit(t *testing.T) {
+	saved := fileArchiveReadLimit
+	fileArchiveReadLimit = 64
+	t.Cleanup(func() { fileArchiveReadLimit = saved })
+	path := fileTestWrite(t, t.TempDir(), "x.zip", fileArchiveZip(t, fileArchiveItem{"a", 1000}))
+	result := fileArchiveRun(t, path)
+	if result.Status != StatusPass || !fileArchiveNotMeasured(result, "size_limit") || result.Next != "edc file --full "+cleanShellQuote(path) {
+		t.Fatalf("result: %+v next %q", result.Metrics, result.Next)
+	}
+	if _, ok := result.Metrics["archive_entries"]; ok {
+		t.Fatalf("entries must be absent: %+v", result.Metrics)
+	}
+	full := fileArchiveRun(t, path, "--full")
+	if full.Metrics["archive_entries"] != float64(1) || fileArchiveNotMeasured(full, "size_limit") {
+		t.Fatalf("--full: %+v", full.Metrics)
+	}
+}

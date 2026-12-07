@@ -394,8 +394,8 @@ func fileZipFindDirectory(file io.ReaderAt, size int64) (fileZipDirectory, error
 		}
 		recordAt = zip64At
 	}
-	// 앞에 데이터가 붙은 zip이 있어 offset은 파일 안에만 있으면 받는다. 목록은 끝 기록 앞에 들어가야 한다.
-	if directory.size > recordAt || directory.offset > uint64(size) {
+	// 앞에 데이터가 붙은 zip이 있어 offset은 끝 기록 앞 목록 길이만큼 남기면 받는다. 목록은 끝 기록 앞에 들어가야 한다.
+	if directory.size > recordAt || directory.offset > recordAt-directory.size {
 		return fileZipDirectory{}, errFileZipIncomplete
 	}
 	return directory, nil
@@ -412,6 +412,13 @@ func fileArchiveZipInspect(ctx context.Context, f *fileFacts) fileOutput {
 		return fileOutput{Warnings: []string{T("file.archive.unreadable", err)}}
 	}
 	size := info.Size()
+	limit := fileArchiveReadLimit
+	if limit <= 0 {
+		limit = fileWholeLimit
+	}
+	if size > limit && !f.Full {
+		return fileArchiveNotMeasuredOutput(f, "size_limit", nil)
+	}
 	source := fileArchiveContextReaderAt{ctx: ctx, reader: file}
 	stats := &fileArchiveStats{format: "zip", sizesKnown: true}
 	directory, err := fileZipFindDirectory(source, size)

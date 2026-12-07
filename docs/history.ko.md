@@ -307,9 +307,9 @@ python3 scripts/eval-grep-embedding.py /tmp/edc-grep-corpus.json internal/edc/te
 
 ### 로컬 semantic 검색
 
-고정된 출처는 [MiniLM 모델](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/c9745ed1d9f207416be6d2e6f8de32d1f16199bf)과 [ONNX Runtime 1.23.2](https://github.com/microsoft/onnxruntime/releases/tag/v1.23.2)입니다. runtime 라이선스 안내는 모델 cache에 보관합니다.
+고정된 출처는 [MiniLM 모델](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/c9745ed1d9f207416be6d2e6f8de32d1f16199bf)과 [ONNX Runtime 1.23.2](https://github.com/x-mesh/edc/releases/tag/onnxruntime-1.23.2)입니다. runtime archive에는 Microsoft의 공식 library가 바뀌지 않은 채 들어 있습니다. github.com/microsoft/onnxruntime이 404를 돌려주므로 edc 저장소의 release에 보관합니다. runtime 라이선스 안내는 모델 cache에 보관합니다.
 
-semantic 검색은 영문 `all-MiniLM-L6-v2` 모델과 native ONNX Runtime을 사용하며 edc 실행에 Python이 필요하지 않습니다. 처음 초기화할 때 다운로드 크기와 경로를 보여 주고 확인을 받은 뒤 Hugging Face와 Microsoft에서 고정된 모델과 runtime을 받습니다. 플랫폼에 따라 다운로드는 약 94–128 MiB이며, 압축을 푼 파일과 index에는 추가 공간이 필요합니다. 설치 전에 고정된 SHA-256을 검증합니다.
+semantic 검색은 영문 `all-MiniLM-L6-v2` 모델과 native ONNX Runtime을 사용하며 edc 실행에 Python이 필요하지 않습니다. 처음 초기화할 때 다운로드 크기와 경로를 보여 주고 확인을 받은 뒤 Hugging Face와 GitHub에서 고정된 모델과 runtime을 받습니다. 플랫폼에 따라 다운로드는 약 94–107 MiB이며, 압축을 푼 파일과 index에는 추가 공간이 필요합니다. 설치 전에 고정된 SHA-256을 검증합니다.
 
 ```sh
 edc search index init --yes

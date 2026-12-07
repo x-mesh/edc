@@ -59,18 +59,20 @@ func grepModelAssetsFor(goos, goarch string) (grepModelAsset, grepModelAsset, gr
 	base := "https://huggingface.co/" + grepMiniLMName + "/resolve/" + grepMiniLMRevision + "/"
 	model := grepModelAsset{"model.onnx", base + "onnx/model.onnx", "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452", 90405214}
 	vocab := grepModelAsset{"vocab.txt", base + "vocab.txt", "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3", 231508}
-	release := "https://github.com/microsoft/onnxruntime/releases/download/v" + grepRuntimeVersion + "/"
+	// github.com/microsoft/onnxruntime이 404를 돌려 새 호스트가 runtime을 받지 못했다. 같은 Microsoft 빌드를
+	// 원래 archive 구조로 다시 묶어 edc 저장소의 release에 두고, 안의 library는 원래 SHA-256으로 검증한다.
+	release := "https://github.com/x-mesh/edc/releases/download/onnxruntime-" + grepRuntimeVersion + "/"
 	var rt grepRuntimeAsset
 	switch goos + "/" + goarch {
 	case "darwin/amd64", "darwin/arm64":
 		name := "onnxruntime-osx-universal2-1.23.2.tgz"
-		rt = grepRuntimeAsset{grepModelAsset{name, release + name, "49ae8e3a66ccb18d98ad3fe7f5906b6d7887df8a5edd40f49eb2b14e20885809", 42818339}, "onnxruntime-osx-universal2-1.23.2/lib/libonnxruntime.1.23.2.dylib", "libonnxruntime.dylib", "6fee21a0dbcaa98fe082cb4f7ed07ec5def439df36198f47b61dc205e7d2a1fa", 0}
+		rt = grepRuntimeAsset{grepModelAsset{name, release + name, "7264590600a48203202e0ba9737aff177d011e147aafbb18853ca2c75cac7844", 21260209}, "onnxruntime-osx-universal2-1.23.2/lib/libonnxruntime.1.23.2.dylib", "libonnxruntime.dylib", "6fee21a0dbcaa98fe082cb4f7ed07ec5def439df36198f47b61dc205e7d2a1fa", 0}
 	case "linux/amd64":
 		name := "onnxruntime-linux-x64-1.23.2.tgz"
-		rt = grepRuntimeAsset{grepModelAsset{name, release + name, "1fa4dcaef22f6f7d5cd81b28c2800414350c10116f5fdd46a2160082551c5f9b", 8309231}, "onnxruntime-linux-x64-1.23.2/lib/libonnxruntime.so.1.23.2", "libonnxruntime.so", "13ab8084954fa4a47c777880180b90810d6020f021441395712b48a75b74c68b", 0}
+		rt = grepRuntimeAsset{grepModelAsset{name, release + name, "18f9709909e45ed0ef8f189a021d14cf3dc0b7d88195b3462dc78edca4546e64", 8129408}, "onnxruntime-linux-x64-1.23.2/lib/libonnxruntime.so.1.23.2", "libonnxruntime.so", "13ab8084954fa4a47c777880180b90810d6020f021441395712b48a75b74c68b", 0}
 	case "linux/arm64":
 		name := "onnxruntime-linux-aarch64-1.23.2.tgz"
-		rt = grepRuntimeAsset{grepModelAsset{name, release + name, "7c63c73560ed76b1fac6cff8204ffe34fe180e70d6582b5332ec094810241e5c", 7254068}, "onnxruntime-linux-aarch64-1.23.2/lib/libonnxruntime.so.1.23.2", "libonnxruntime.so", "648ffa64fbe027ae27139109410900cf776a030dec2dbbac51053318cc44c286", 0}
+		rt = grepRuntimeAsset{grepModelAsset{name, release + name, "3f58039b2e5773033cc140907d71657548cef502222ae4b320dfda265452437e", 7094279}, "onnxruntime-linux-aarch64-1.23.2/lib/libonnxruntime.so.1.23.2", "libonnxruntime.so", "648ffa64fbe027ae27139109410900cf776a030dec2dbbac51053318cc44c286", 0}
 	default:
 		return model, vocab, rt, fmt.Errorf("%s/%s: %s", goos, goarch, T("grep.model.unsupported"))
 	}

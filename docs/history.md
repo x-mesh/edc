@@ -336,9 +336,9 @@ The export contains local source text; remove it when finished. The evaluation s
 
 ### Local semantic search
 
-The pinned sources are [the MiniLM model](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/c9745ed1d9f207416be6d2e6f8de32d1f16199bf) and [ONNX Runtime 1.23.2](https://github.com/microsoft/onnxruntime/releases/tag/v1.23.2). Runtime license notices are retained in the model cache.
+The pinned sources are [the MiniLM model](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/c9745ed1d9f207416be6d2e6f8de32d1f16199bf) and [ONNX Runtime 1.23.2](https://github.com/x-mesh/edc/releases/tag/onnxruntime-1.23.2). The runtime archives hold the official Microsoft libraries without change. edc keeps them in its own release because github.com/microsoft/onnxruntime returns 404. Runtime license notices are retained in the model cache.
 
-Semantic search uses the English `all-MiniLM-L6-v2` model and a native ONNX Runtime. Python is not needed for edc. The first initialization shows the download size and destination, then asks before downloading the pinned model and runtime from Hugging Face and Microsoft. The download is approximately 94–128 MiB depending on the platform; extracted files and the index need additional disk space. edc verifies the pinned SHA-256 values before installing anything.
+Semantic search uses the English `all-MiniLM-L6-v2` model and a native ONNX Runtime. Python is not needed for edc. The first initialization shows the download size and destination, then asks before downloading the pinned model and runtime from Hugging Face and GitHub. The download is approximately 94–107 MiB depending on the platform; extracted files and the index need additional disk space. edc verifies the pinned SHA-256 values before installing anything.
 
 ```sh
 edc search index init --yes

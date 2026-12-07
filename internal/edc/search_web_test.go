@@ -292,6 +292,11 @@ func TestSearchWebProviderFlagOverridesConfig(t *testing.T) {
 	if !searchWebRequested([]string{"--provider", "exa", "--web", "q"}) || searchWebRequested([]string{"--provider", "--web", "q"}) {
 		t.Fatal("searchWebRequested misread --provider")
 	}
+	for args, want := range map[string]bool{"--web=true": true, "-web=1": true, "--web=false": false, "--web=no": true} {
+		if got := searchWebRequested([]string{args, "q"}); got != want {
+			t.Errorf("searchWebRequested(%q) = %v, want %v", args, got, want)
+		}
+	}
 }
 
 func TestSearchWebBothMergesProviders(t *testing.T) {
@@ -323,6 +328,30 @@ func TestSearchWebBothMergesProviders(t *testing.T) {
 	}
 	if code, _, stderr := searchWebRun(t, []string{"--web", "--provider", "both", "-m", "21", "q"}, "token"); code != 2 || !strings.Contains(stderr, "20") {
 		t.Fatalf("limit: code = %d, stderr = %q", code, stderr)
+	}
+}
+
+func TestSearchWebBothKeepsProvidersPastTheLimit(t *testing.T) {
+	lists := [][]searchWebResult{
+		{{Title: "A", URL: "https://example.com/a"}},
+		{{Title: "B", URL: "https://b.example/"}, {Title: "A2", URL: "https://www.example.com/a/"}},
+	}
+	merged := searchWebMerge([]string{"exa", "tavily"}, lists, []error{nil, nil}, 2)
+	if len(merged) != 2 || !slices.Equal(merged[0].Providers, []string{"exa", "tavily"}) {
+		t.Fatalf("merged = %+v", merged)
+	}
+}
+
+func TestSearchWebLimitsOneProvider(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"title":"1","url":"https://e.example/1"},{"title":"2","url":"https://e.example/2"},{"title":"3","url":"https://e.example/3"}]}`))
+	}))
+	defer server.Close()
+	searchWebWithConfig(t, searchConfig{MeshURL: searchWebString(server.URL)})
+	code, stdout, _ := searchWebRun(t, []string{"--web", "--json", "-m", "2", "q"}, "token")
+	var output searchWebOutput
+	if err := json.Unmarshal([]byte(stdout), &output); err != nil || code != 0 || len(output.Results) != 2 {
+		t.Fatalf("code = %d, stdout = %q, err = %v", code, stdout, err)
 	}
 }
 

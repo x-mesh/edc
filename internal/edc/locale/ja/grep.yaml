@@ -1,6 +1,17 @@
 # grep コマンドの日本語メッセージ。
 grep:
   failed: "edc search: %v"
+  web:
+    token_missing: "defaults.search.mesh_url が設定されていますが、%s にも defaults.search.mesh_token にも search-mesh ゲートウェイのトークンがありません"
+    tavily_limit: "Tavily を使う search-mesh の結果は最大 %d 件です。-m を減らしてください"
+    unauthorized: "search-mesh が %s のゲートウェイトークンを拒否しました (HTTP 401)"
+    exhausted: "search-mesh: %s のアカウントはすべてクレジット切れです。%s から再び使えます"
+    status: "search-mesh が HTTP %d を返しました: %s"
+    failed: "search-mesh への要求に失敗しました: %v"
+    bad_response: "search-mesh の応答を読めません: %v"
+    too_large: "search-mesh の応答が %d MiB を超えています"
+    unsafe: "他のユーザーが変更できる設定ファイルの defaults.search.mesh_url には SEARCH_MESH_TOKEN を送りません: %v"
+    provider_without_mesh: "--provider には defaults.search.mesh_url が必要です。設定がなければ --web は DuckDuckGo URL を出力します"
   model:
     embedding_progress: "コード断片をベクトル化中: %d/%d"
     preview: "%s モデルと ONNX Runtime 約 %d MiB を %s にダウンロードします。提供元: Hugging Face と Microsoft。"

@@ -26,6 +26,31 @@ var setupPathKeys = []string{
 	"defaults.remote.inventory", "defaults.remote.recipe", "defaults.clean.projects", "check.cert_paths",
 }
 
+// setupSecretKeys는 edc setup이 값을 화면에 보이지 않는 키다. 파일에는 그대로 저장한다.
+var setupSecretKeys = []string{"defaults.search.mesh_token"}
+
+const setupSecretMask = "********"
+
+// setupShownValues는 화면에 보일 값이다. 비밀 키는 값이 있다는 것만 보인다.
+func setupShownValues(key setupKey) []string {
+	values := setupSetShow(key.field)
+	if len(values) > 0 && slices.Contains(setupSecretKeys, key.full) {
+		return []string{setupSecretMask}
+	}
+	return values
+}
+
+// setupMaskSecrets는 마법사 미리보기에 쓸 사본이다. 저장할 내용은 원본으로 만든다.
+func setupMaskSecrets(config edcConfig) edcConfig {
+	for _, key := range setupSetKeys(&config) {
+		if slices.Contains(setupSecretKeys, key.full) && len(setupSetShow(key.field)) > 0 {
+			masked := setupSecretMask
+			key.field.Set(reflect.ValueOf(&masked))
+		}
+	}
+	return config
+}
+
 // setupKeyArgument는 edc setup의 첫 인자가 설정 키인지 본다. 키는 section.field 꼴이거나 lang이다.
 // remote 같은 하위 명령 이름에는 .이 없다.
 func setupKeyArgument(arg string) bool {
@@ -114,7 +139,7 @@ func runSetupSet(args []string, stdout, stderr io.Writer, path string) int {
 	list := field.Kind() == reflect.Slice
 	switch {
 	case mode == "" && len(rest) == 0:
-		values := setupSetShow(field)
+		values := setupShownValues(key)
 		if len(values) == 0 {
 			fmt.Fprintln(stderr, T("cli.setup.set.unset", name))
 			return 1
@@ -162,7 +187,7 @@ func runSetupList(stdout, stderr io.Writer, path string) int {
 	}
 	table := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	for _, key := range setupSetKeys(&config) {
-		fmt.Fprintf(table, "%s\t%s\t%s\n", key.name, setupSetTypeName(key.field.Type()), strings.Join(setupSetShow(key.field), ", "))
+		fmt.Fprintf(table, "%s\t%s\t%s\n", key.name, setupSetTypeName(key.field.Type()), strings.Join(setupShownValues(key), ", "))
 	}
 	table.Flush()
 	return 0

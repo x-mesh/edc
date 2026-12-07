@@ -1,6 +1,17 @@
 # English messages for the grep command.
 grep:
   failed: "edc search: %v"
+  web:
+    token_missing: "defaults.search.mesh_url is set, but neither %s nor defaults.search.mesh_token holds the search-mesh gateway token"
+    tavily_limit: "search-mesh with Tavily returns at most %d results; lower -m"
+    unauthorized: "search-mesh rejected the gateway token in %s (HTTP 401)"
+    exhausted: "search-mesh: every %s account is out of credits until %s"
+    status: "search-mesh returned HTTP %d: %s"
+    failed: "search-mesh request failed: %v"
+    bad_response: "search-mesh returned a response edc cannot read: %v"
+    too_large: "search-mesh response is larger than %d MiB"
+    unsafe: "edc does not send SEARCH_MESH_TOKEN to defaults.search.mesh_url from a config file others can change: %v"
+    provider_without_mesh: "--provider needs defaults.search.mesh_url; without it, --web prints a DuckDuckGo URL"
   model:
     embedding_progress: "Embedding code chunks: %d/%d"
     preview: "Download %s and ONNX Runtime (about %d MiB) to %s. Sources: Hugging Face and Microsoft."

@@ -98,3 +98,29 @@ func TestFileReadNotMeasuredNamesTheFullCommand(t *testing.T) {
 		t.Fatalf("sections: %+v", output.Sections)
 	}
 }
+
+func TestFileReadDoesNotOpenAPathSwappedToAFIFO(t *testing.T) {
+	path := fileTestWrite(t, t.TempDir(), "swap", []byte("data"))
+	facts := fileTestFacts(t, path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skip("mkfifo:", err)
+	}
+	opened := false
+	open := facts.Src.Open
+	src := *facts.Src
+	src.Open = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		opened = true
+		return open(name, flag, perm)
+	}
+	facts.Src = &src
+	if file, err := fileOpenRegular(facts); err == nil {
+		file.Close()
+		t.Fatal("opened a FIFO")
+	}
+	if opened {
+		t.Fatal("opened the path after it became a FIFO")
+	}
+}

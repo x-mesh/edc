@@ -714,6 +714,90 @@ If the output is not a terminal, `edc cat` writes the bytes unchanged, like `cat
 
 If edc cannot read a file, it writes the cause to stderr, prints the other files, and exits with status 1.
 
+## Identify a file
+
+`edc file <path...>` tells you what a file is. It selects the type from the content, not from the name. It also shows the file status, the attributes, and details for the type. `edc file` only reads. It does not change, move, or delete a file.
+
+```bash
+# one file: type, first bytes, status, and type details
+edc file /usr/bin/ssh
+# the sha256, compared with checksums.txt in the same directory
+edc file --hash edc_linux_amd64.tar.gz
+# read a file larger than 256 MiB to the end
+edc file --full /var/log/syslog
+# several files, one line each
+edc file /etc/hosts /etc/resolv.conf
+# a directory: its entries, counted by type
+edc file /etc/ssh
+# JSON for a script
+edc file /etc/hosts --json -
+```
+
+For one path, `edc file` prints a block. The block starts with the kind, the real path, each link of a symbolic link chain, and the type. Then it shows the first 64 bytes in hex, or 256 bytes with `-v`. If the file holds a PEM private key, the dump stops after the `BEGIN` line. If the file is a DER private key, a PKCS#12 bundle, or an encrypted PKCS#8 key, edc shows no bytes. `--redact` removes the dump.
+
+A section follows for each inspector that applies to the file:
+
+| Section | Files | What it shows |
+| --- | --- | --- |
+| File status | all | mode, owner, group, links, size, allocated size, times, mount point, filesystem |
+| Attributes | all | xattr names, SELinux label, macOS quarantine, flags, ACL |
+| Text | text | encoding, byte order mark, line endings, lines, final newline, longest line, and the syntax of JSON, YAML, and TOML |
+| Log | text with timestamps | log format, first and last timestamp, time order |
+| Executable | ELF and Mach-O | format, architecture, linkage, interpreter, needed libraries, Go version |
+| Certificate | PEM, DER, and SSH public keys | subject, issuer, validity, SAN, keys |
+| Archive | tar, zip, gzip, zstd, xz, and bzip2 | format, entries, uncompressed size, largest entries |
+| SQLite | SQLite databases | page size, journal mode, text encoding, tables |
+| Hash | with `--hash` | sha256, and the result of the comparison with `checksums.txt` |
+| Open by | one path only | the processes that hold the file open |
+| Package | one path only | the package that owns the file, and a comparison with the package record |
+
+For 7z, rar, and lz4, the Archive section shows only the format. edc does not read their content.
+
+With several paths, `edc file` prints one line for each path: the status, the kind and type, the size, the path, and the most important fact. The process and package lookups search the whole host, so edc does them only for one path. In JSON, the `next` field of each path gives the command for one path.
+
+For a directory, `edc file` counts the entries directly in it by type. It reads the first bytes of each regular file. It does not go into subdirectories and does not follow symbolic links. It reads at most 10,000 entries. It counts the files where the name and the content do not agree, and the files that it cannot read. It does not hash the files in it, and it does not look up processes or packages.
+
+### Limits
+
+- To select the type, edc reads at most the first 4096 bytes of a file.
+- Some values need the whole file: the line counts, the sha256, the package comparison, and the archive entries. edc reads them only for a file of 256 MiB or less. For a larger file, it lists the value under `not measured` and shows `edc file --full <path>` as the next command. `--full` reads the whole file.
+- The syntax check reads only a file of 8 MiB or less. `--full` does not change this limit.
+- In a compressed archive, edc stops after 4 GiB of decompressed data. The values are then lower bounds. `--full` does not change this limit.
+- `--timeout` sets one time limit for all paths. The default is 10s. A path without an answer at the limit gets the status skip, and the paths after it do not start.
+
+The JSON field `not_measured` lists each value that edc did not measure, as `<value>: <reason>`. For example, a text file of 286 MiB gives `text: size_limit`. These entries are possible:
+
+- `text: size_limit` and `text: timeout`
+- `syntax: size_limit`
+- `sha256: size_limit` and `sha256: timeout`
+- `package: size_limit`
+- `archive: size_limit`, `archive: timeout`, and `archive: stream_limit`
+
+### Warnings
+
+A warning sets the status of the path to warn. These facts give a warning:
+
+- The extension does not agree with the content, for example a `.gz` name on a text file.
+- A symbolic link is broken, forms a loop, or has more than 40 links in a row.
+- A JSON, YAML, or TOML file has a syntax error.
+- A certificate expired, expires within 30 days, or is not valid yet. A PEM block does not parse.
+- The sha256 is different from the entry in `checksums.txt`.
+- The file is different from its dpkg or rpm record. Config files of dpkg and rpm do not give a warning.
+- The macOS quarantine attribute is set.
+- A process holds a deleted file of the same name, for example after a log rotation.
+- A SQLite `-wal` file is not empty, so the table list can be old.
+- An archive is truncated or cannot be read.
+- edc cannot read some processes, or the time limit stops the scan of processes or of a directory.
+- The file changes while edc reads it.
+
+If edc cannot read a path, the path fails. A path that does not exist also fails. For one path on Linux or macOS, edc then looks for a process that holds a deleted file of that name. If it finds one, the path gets a warning. The exit status is 1 when a path fails, and 0 in other cases.
+
+### Platform notes
+
+- Package: on Linux, edc compares the file with the dpkg md5sums or with `rpm -V`. For a dpkg config file, edc uses the checksum in the `Conffiles` field of the dpkg status file. For a file under the Homebrew `Cellar`, edc names the formula and the version, but it does not compare the content. Homebrew keeps no checksum for each file.
+- Processes: on Linux, edc reads `/proc`. On macOS, it runs `lsof`. To see the processes of other users, run edc as root. Without root, Linux gives a warning, and on macOS the Open by section says that `lsof` shows only your processes.
+- On Linux, edc also finds a holder by the inode in `/proc/<pid>/fdinfo`. If the kernel has no inode line in fdinfo, edc can miss holders that opened the file through another name. The Open by section then says so.
+
 ## Search logs
 
 `edc grep <pattern> [path...]` searches logs. It prints lines like `grep`: the path when you give several files, the line number with `-n`, and context lines with `-C N`. It searches a directory recursively. It skips binary files and reads `.gz` and `.zst` files in order.

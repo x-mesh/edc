@@ -545,6 +545,17 @@ var commandDocs = []commandDoc{
 		examples: []string{"edc find", "vim \"$(edc find)\"", "edc find nginxconf /etc", "edc find --changed 10m --size +100M /var", "edc find -t d src/", "git ls-files | edc find", "edc find --group web nginx.conf /etc"},
 	},
 	{
+		name: "file", group: "observe",
+		usage: []string{fileUsage},
+		options: []optionDoc{
+			{"--full", "command.file.option.full"},
+			{"--hash", "command.file.option.hash"},
+			{"--timeout 10s", "option.timeout"},
+		},
+		usesCommon: true,
+		examples:   []string{"edc file /usr/bin/ssh", "edc file --hash edc_linux_amd64.tar.gz", "edc file --full /var/log/syslog", "edc file /etc/hosts /etc/resolv.conf", "edc file /etc/hosts --json -"},
+	},
+	{
 		name: "search", group: "observe",
 		usage: []string{"edc search [-m N|--limit N] [--json] [--yes] <query> [path...]", "edc search --web [--provider tavily|exa|both] [-m N|--limit N] [--json] <query>", "edc search index init [--yes] [directory]", "edc search index status [directory]", "edc search index files [directory]", "edc search index clear [directory]", "edc search model clear"},
 		options: []optionDoc{

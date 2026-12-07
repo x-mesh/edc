@@ -1,0 +1,22 @@
+# edc file의 open 검사기 한국어 문구.
+file:
+  open:
+    title: "연 process"
+    title_deleted: "지워진 파일을 연 process"
+    pid: "pid %d"
+    holder: "%s (fd %d개)"
+    holder_deleted: "%s (fd %d개), %s"
+    more: "외 %d개"
+    none: "없음"
+    unsupported: "이 OS에서는 연 process 조회를 지원하지 않습니다"
+    unreadable: "process %d개를 읽을 수 없습니다. 전체를 보려면 root로 실행하세요"
+    unreadable_one: "process %d개를 읽을 수 없습니다. 전체를 보려면 root로 실행하세요"
+    stopped: "조회가 중간에 멈췄습니다: 제한 시간이 지났습니다"
+    not_read: "연 process를 읽지 못했습니다: %v"
+    rotated: "경로는 있지만 process %d개가 같은 이름의 지워진 파일을 열고 있습니다"
+    rotated_one: "경로는 있지만 process %d개가 같은 이름의 지워진 파일을 열고 있습니다"
+    deleted_summary: "지워졌지만 process %d개가 아직 열고 있습니다 (%s)"
+    deleted_summary_one: "지워졌지만 process %d개가 아직 열고 있습니다 (%s)"
+    lsof_user_only: "lsof는 현재 사용자의 process만 보여 줍니다. 전체를 보려면 root로 실행하세요"
+    lsof_timeout: "lsof가 %s 안에 응답하지 않았습니다"
+    no_inode: "이 커널의 fdinfo에는 inode 줄이 없어, 다른 이름으로 파일을 연 process는 놓칠 수 있습니다"

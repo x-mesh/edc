@@ -1,0 +1,38 @@
+# file 명령의 한국어 메시지. 검사기마다 자기 메시지를 file_<이름>.yaml에 둔다.
+file:
+  kind:
+    regular: "일반 파일"
+    directory: "디렉터리"
+    symlink: "심볼릭 링크"
+    fifo: "FIFO"
+    socket: "소켓"
+    char_device: "문자 장치"
+    block_device: "블록 장치"
+    other: "기타 파일 형식"
+  label:
+    kind: "종류"
+    real_path: "실제 경로"
+    link: "링크"
+    result: "결과"
+    type: "형식"
+    head: "앞부분"
+    error: "오류"
+    warning: "경고"
+    next: "다음"
+    not_measured: "재지 않음"
+  no_answer: "%s 안에 응답 없음"
+  not_started: "시작하지 않음, 제한 시간 %s이 지남"
+  head_hidden: "나머지는 숨김: 개인 키가 든 파일"
+  inspector_failed: "%s: 내부 오류"
+  not_measured: "%s: 파일이 읽기 상한보다 큼"
+  error:
+    not_regular: "일반 파일이 아님"
+  warning:
+    broken_link: "끊긴 링크: %s이 없습니다"
+    link_unreadable: "링크 %s을 읽지 못했습니다: %s"
+    link_loop: "링크가 %s에서 고리를 이룹니다"
+    link_hops: "링크가 %d단계를 넘어 고리로 보고 더 따라가지 않았습니다"
+    changed: "확인하는 사이에 파일이 바뀌어 읽지 않았습니다"
+    no_data: "지금 읽을 데이터가 없습니다"
+    extension: "이름은 %s로 끝나지만 내용은 %s입니다"
+    head_unreadable: "앞부분을 읽지 못했습니다: %s"

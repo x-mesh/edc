@@ -1,0 +1,13 @@
+# file コマンドの text と hash の検査器の日本語メッセージ。
+file:
+  hash:
+    "title": "ハッシュ"
+    "label":
+      "sha256": "sha256"
+      "checksums": "チェックサム"
+    "skip_list": "計算しません。チェックサム一覧(%s)そのものです"
+    "not_regular": "計算しません。%s は通常のファイルではありません"
+    "unreadable": "sha256 を計算できません: %s"
+    "no_entry": "%s にこのファイルの項目がありません"
+    "match": "%s と一致します"
+    "mismatch": "%s の sha256(%s)がファイルの値(%s)と異なります"

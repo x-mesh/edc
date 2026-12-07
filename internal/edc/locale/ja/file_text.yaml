@@ -1,0 +1,35 @@
+# file コマンドの text と hash の検査器の日本語メッセージ。
+file:
+  text:
+    "title": "テキスト"
+    "label":
+      "encoding": "エンコーディング"
+      "bom": "バイト順マーク"
+      "line_endings": "行末"
+      "lines": "行数"
+      "final_newline": "最後の改行"
+      "longest_line": "最長の行"
+      "syntax": "構文"
+    "bom":
+      "none": "なし"
+      "utf-8": "UTF-8"
+      "utf-16le": "UTF-16 リトルエンディアン"
+      "utf-16be": "UTF-16 ビッグエンディアン"
+    "endings":
+      "none": "行末なし"
+      "lf": "LF"
+      "crlf": "CRLF"
+      "cr": "CR"
+      "mixed": "混在"
+    "counts": "LF %d、CRLF %d、CR %d"
+    "final_newline":
+      "true": "あり"
+      "false": "なし"
+    "longest_line": "%dバイト、%d行目"
+    "timeout": "最後まで読めませんでした。制限時間を過ぎました"
+    "unreadable": "ファイルを読めません: %s"
+    "syntax_ok": "%s: 構文エラーなし"
+    "syntax_error_line": "%s の構文エラー、%d行目: %s"
+    "syntax_error": "%s の構文エラー: %s"
+    "syntax_too_large": "検査しません。ファイルが構文検査の上限を超えています"
+    "syntax_skipped": "構文を検査できませんでした"

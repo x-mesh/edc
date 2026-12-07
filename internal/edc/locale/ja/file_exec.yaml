@@ -1,0 +1,38 @@
+# file exec 検査器の日本語メッセージ。
+file:
+  exec:
+    title: "実行ファイル"
+    label:
+      format: "形式"
+      arch: "アーキテクチャ"
+      bits: "ワードサイズ"
+      byte_order: "バイト順"
+      kind: "オブジェクト種別"
+      linkage: "リンク方式"
+      interpreter: "インタープリタ"
+      needed: "必要なライブラリ"
+      go: "Go バージョン"
+      go_module: "Go モジュール"
+      go_vcs: "Go リビジョン"
+      go_target: "Go ターゲット"
+    format:
+      elf: "ELF"
+      macho: "Mach-O"
+    byte_order:
+      little: "リトルエンディアン"
+      big: "ビッグエンディアン"
+    kind:
+      executable: "実行ファイル"
+      pie_or_shared: "位置独立実行ファイルまたは共有オブジェクト"
+      relocatable: "再配置可能オブジェクト"
+      core: "コアダンプ"
+      shared_library: "共有ライブラリ"
+      bundle: "バンドル"
+      other: "その他"
+    linkage:
+      static: "静的"
+      dynamic: "動的"
+    needed_all: "%s (%d 件)"
+    needed_more: "%s (%d 件のみ表示、全 %d 件)"
+    modified: "(変更あり)"
+    unreadable: "ヘッダーは確認できましたが、詳細を読み取れませんでした: %s"

@@ -113,6 +113,8 @@ func Run(args []string, version string) int {
 		return runGrep(args[1:])
 	case "find":
 		return runFind(args[1:], version)
+	case "file":
+		return runFile(args[1:], version)
 	case "search":
 		return runSearch(args[1:])
 	case "compress":

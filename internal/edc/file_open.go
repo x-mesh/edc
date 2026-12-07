@@ -3,6 +3,7 @@ package edc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -124,7 +125,7 @@ func fileOpenMissing(ctx context.Context, entry *fileEntry, path string, src *fi
 	entry.sections = append(entry.sections, output.Sections...)
 	result.Warnings = append(result.Warnings, output.Warnings...)
 	result.Status = StatusWarn
-	result.Summary = T("file.open.deleted_summary", count, size)
+	result.Summary = T("file.open.deleted_summary", count, fileOpenSizeText(size))
 	if len(output.Next) > 0 {
 		result.Next = output.Next[0]
 		result.Metrics["next"] = output.Next
@@ -413,6 +414,22 @@ func fileOpenOutput(scan fileOpenScan, target fileOpenTarget) fileOutput {
 	return out
 }
 
+// fileOpenSizeText는 1024바이트 미만은 바이트로, 그 이상은 KiB부터 이진 단위로 쓴다.
+func fileOpenSizeText(bytes int64) string {
+	if bytes < 1024 {
+		return T("file.open.bytes", bytes)
+	}
+	value, unit := float64(bytes), ""
+	for _, next := range []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
+		value /= 1024
+		unit = next
+		if value < 1024 {
+			break
+		}
+	}
+	return fmt.Sprintf("%.1f %s", value, unit)
+}
+
 func fileOpenCountDeleted(holders []fileOpenHolder) int {
 	var count int
 	for _, holder := range holders {
@@ -431,7 +448,7 @@ func fileOpenSection(title string, holders []fileOpenHolder, noneLine bool) file
 	for _, holder := range holders {
 		value := T("file.open.holder", holder.Command, holder.FDs)
 		if holder.Deleted {
-			value = T("file.open.holder_deleted", holder.Command, holder.FDs, holder.Size)
+			value = T("file.open.holder_deleted", holder.Command, holder.FDs, fileOpenSizeText(holder.Size))
 		}
 		section.Lines = append(section.Lines, fileLine{Label: T("file.open.pid", holder.PID), Value: value})
 	}

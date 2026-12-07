@@ -146,7 +146,7 @@ func TestFileOpenRotatedLog(t *testing.T) {
 	}
 	_, output := fileTestTerminal(t, fileOpenTestSources(root), path)
 	live, old := strings.Index(output, "writer"), strings.Index(output, "oldwriter")
-	if live < 0 || old < live || !strings.Contains(output, "deleted file of the same name") {
+	if live < 0 || old < live || !strings.Contains(output, "Deleted, open by") {
 		t.Fatalf("terminal output:\n%s", output)
 	}
 }
@@ -385,7 +385,7 @@ func TestFileOpenLsofDeletedKeepsOnlyThisName(t *testing.T) {
 	code, report := fileTestJSON(t, src, path)
 	result := fileTestOne(t, report)
 	holders := fileOpenTestHolders(t, result)
-	if code != 0 || result.Status != StatusWarn || result.Summary != "deleted, but still open by 1 processes (4096 bytes)" || len(holders) != 1 ||
+	if code != 0 || result.Status != StatusWarn || result.Summary != "deleted, but still open by 1 processes (4.0 KiB)" || len(holders) != 1 ||
 		holders[0]["pid"] != float64(300) || holders[0]["deleted"] != true || result.Next != "edc proc 300" {
 		t.Fatalf("code %d result %+v", code, result)
 	}

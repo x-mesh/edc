@@ -216,7 +216,7 @@ alias는 `eg` → `edc grep`, `ev` → `edc view`, `etop` → `edc top` 같은 �
 
 ## AI 에이전트 지침
 
-`edc agents install`은 AI 코딩 에이전트의 지침 파일에 블록을 추가합니다. 블록은 에이전트가 mgrep 같은 의미 검색 CLI 대신 `edc search`와 `edc grep`으로 코드를 찾고, `edc doctor`, `edc check`, `edc listen` 같은 읽기 전용 명령으로 호스트와 네트워크를 확인하게 합니다. JSON 필드와 종료 코드도 알려 주며, 사용자가 요청하지 않으면 호스트를 바꾸는 명령은 쓰지 않게 합니다. 블록 내용은 `edc agents print`로 볼 수 있습니다.
+`edc agents install`은 AI 코딩 에이전트의 지침 파일에 블록을 추가합니다. 블록은 에이전트가 mgrep 같은 의미 검색 CLI 대신 `edc search`와 `edc grep`으로 코드를 찾고, `edc doctor`, `edc check`, `edc listen` 같은 읽기 전용 명령으로 호스트와 네트워크를 확인하게 합니다. JSON 필드와 종료 코드도 알려 주며, 사용자가 요청하지 않으면 호스트를 바꾸는 명령은 쓰지 않게 합니다. 또 끝난 Claude Code와 Codex 세션을 기록 파일로 직접 파싱하지 않고 `edc ai history`로 분석하게 합니다. [AI 세션 기록 분석](monitoring.ko.md#ai-세션-기록-분석)을 보십시오. 블록 내용은 `edc agents print`로 볼 수 있습니다.
 
 ```sh
 edc agents install              # ~/.claude/CLAUDE.md와 ~/.codex/AGENTS.md
@@ -225,3 +225,5 @@ edc agents check                # 블록이 없거나 예전 것이거나 고쳐
 ```
 
 `--local`이나 `--file PATH`가 없으면 전역 파일을 씁니다. 에이전트의 디렉터리가 없으면 그 파일은 건너뜁니다. `--local`에서 `CLAUDE.md`에 `@AGENTS.md` 줄이 있으면, Claude Code가 `AGENTS.md`에서 블록을 읽으므로 `CLAUDE.md`는 건너뜁니다. `install`은 `edc:agents` 표시 사이의 글만 바꾸며, 표시가 깨졌거나 여러 개인 파일은 거부합니다. 쓰기 전에 바뀔 내용을 보려면 `--dry-run`을 붙입니다.
+
+edc가 블록에 절을 더하면 블록 버전이 올라갑니다. `edc agents check`는 예전 버전의 블록을 drift로 보고합니다(예: `v2, want v3`). `edc agents install`을 실행하면 갱신됩니다.

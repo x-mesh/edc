@@ -352,11 +352,14 @@ _edc() {
             agents)
               _arguments '(-f --follow)'{-f,--follow}'[새 활동을 계속 출력]' '--count[2초마다 출력할 표본 수]:count' '--json[JSON 출력 경로, stdout은 -]:path:_files' '2::agent, shell, or monitor:_edc_ai_tasks'
               ;;
+            history)
+              _arguments '--since[세션 기간]:duration' '--project[프로젝트 이름]:name' '--tool[도구]:tool:(claude codex)' '--check[점검 근거]:check:(parallel waits failures events all)' '--turn[턴 번호]:turn' '--all[자동 실행과 시험 세션도 포함]' '--partial[끊긴 마지막 줄을 버림]' '--group[edc remote 그룹의 호스트에서 읽음]:group' '--inventory[인벤토리 파일]:path:_files' '--json[JSON 출력 경로, stdout은 -]:path:_files'
+              ;;
             hooks|statusline)
               _arguments '2:action:(install uninstall)'
               ;;
             *)
-              _arguments '1:subcommand:(sessions agents hooks statusline)' '--poll[한도 조회 간격]:duration' '--count[출력할 표본 수]:count' '--json[JSON 출력 경로, stdout은 -]:path:_files'
+              _arguments '1:subcommand:(sessions agents hooks statusline history)' '--poll[한도 조회 간격]:duration' '--count[출력할 표본 수]:count' '--json[JSON 출력 경로, stdout은 -]:path:_files'
               ;;
           esac
           ;;
@@ -590,8 +593,12 @@ _edc() {
       elif [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "list up test down" -- "$cur")); fi ;;
     ai)
       if [[ $prev == --json ]]; then COMPREPLY=($(compgen -f -- "$cur")); return; fi
+      case "$prev" in
+        --tool) COMPREPLY=($(compgen -W "claude codex" -- "$cur")); return ;;
+        --check) COMPREPLY=($(compgen -W "parallel waits failures events all" -- "$cur")); return ;;
+      esac
       if [[ $COMP_CWORD -eq 2 ]]; then
-        if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--poll --count --json" -- "$cur")); else COMPREPLY=($(compgen -W "sessions agents hooks statusline" -- "$cur")); fi
+        if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--poll --count --json" -- "$cur")); else COMPREPLY=($(compgen -W "sessions agents hooks statusline history" -- "$cur")); fi
         return
       fi
       case "${COMP_WORDS[2]}" in
@@ -599,6 +606,7 @@ _edc() {
         agents)
           if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-f --follow --count --json" -- "$cur"))
           else COMPREPLY=($(compgen -W "$(edc completion ai-tasks 2>/dev/null | cut -d: -f1)" -- "$cur")); fi ;;
+        history) COMPREPLY=($(compgen -W "--since --project --tool --check --turn --all --partial --group --inventory --json" -- "$cur")) ;;
         hooks|statusline) if [[ $COMP_CWORD -eq 3 ]]; then COMPREPLY=($(compgen -W "install uninstall" -- "$cur")); fi ;;
         *) COMPREPLY=($(compgen -W "--poll --count --json" -- "$cur")) ;;
       esac ;;

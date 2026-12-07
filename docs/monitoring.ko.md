@@ -454,6 +454,82 @@ ID 인자에는 agent, shell, monitor ID의 일부, 세션 ID, Claude Code의 `t
 
 실시간 화면에서는 `↑`와 `↓`로 줄을 고르고 Enter로 활동을 엽니다. 활동 화면은 작업이 끝나도 열려 있습니다. `↑`, `PgUp`, `Home`으로 앞 줄을 보고, `End`로 다시 따라가며, `Esc`로 목록에 돌아갑니다.
 
+## AI 세션 기록 분석
+
+`edc ai history`는 끝난 Claude Code와 Codex 세션의 기록을 다시 읽습니다. "왜 병렬로 실행하지 않았나", "어디서 기다렸나", "같은 실패가 반복됐나"에 근거와 함께 답합니다. 이 host의 `~/.claude/projects`와 `~/.codex/sessions`를 읽고, `CLAUDE_CONFIG_DIR`을 설정했으면 그 디렉터리를 읽습니다. edc는 어떤 것도 밖으로 보내지 않고 기록을 바꾸지 않습니다.
+
+```sh
+edc ai history --since 7d                    # 최근 7일의 세션 목록
+edc ai history 603d6895                      # 세션 하나의 활동과 판정
+edc ai history 603d6895 --check parallel     # 검사 하나의 근거
+edc ai history 603d6895 --turn 611           # 턴 하나와 도구 호출
+edc ai history --project astar --check failures --json -
+```
+
+목록에는 `--since`(기본 `7d`) 안에 바뀐 세션이 나옵니다. `--project NAME`과 `--tool claude|codex`로 거릅니다. 열은 `session`(ID 앞 8자), `tool`, `project`, `last`, `turns`, `tools`, `par`, `wait`, `compact`, `size`입니다.
+
+- `par`는 도구 step 중 호출 2개 이상이 한꺼번에 실행된 step의 비율입니다.
+- `wait`는 step이 도구와 agent를 기다린 시간입니다.
+- `compact`는 컨텍스트 압축 횟수입니다.
+
+턴은 사용자가 입력한 프롬프트에서 시작합니다. 작업 알림, 명령 래퍼, 압축 요약 줄은 턴을 시작하지 않습니다. step은 assistant 응답 하나와 그 응답의 도구 호출입니다. Claude Code 기록에서는 `message.id`가 같은 줄이 한 step이고, Codex 기록에서는 출력 없이 이어진 호출이 한 step입니다. 도구 step은 호출이 1개 이상인 step입니다.
+
+`--all`이 없으면 두 종류의 세션을 숨깁니다. 자동 세션은 `claude -p`나 Claude Agent SDK(entrypoint `sdk-cli`), `codex exec`가 만든 세션입니다. 탐침 세션은 직접 입력한 프롬프트가 2개 미만이고 도구 호출이 5개 미만인 세션입니다. 머리 줄에 숨긴 개수가 나옵니다. subagent 기록은 부모 세션이 포함하므로 세션으로 나열하지 않습니다.
+
+6자 이상의 세션 접두어를 주면 세션 하나를 엽니다. 화면은 세 부분입니다. SESSION은 ID, 도구, 프로젝트, 기간, 파일, 크기를 보입니다. ACTIVITY는 `user`, `tools`, `par`, `wait`, `compact` 줄을 최대 60칸의 시간 축에 그립니다. FINDINGS는 검사마다 한 줄이며 `✓`(ok), `!`(warn), `✗`(fail)로 표시합니다. 접두어가 기록 여러 개에 맞으면 후보를 10개까지 보이고 종료 코드 2로 끝납니다.
+
+`--check parallel|waits|failures|events|all`은 검사 하나 또는 넷 모두의 근거를 보입니다. 근거마다 세션 기록의 줄 번호가 붙습니다. `--turn N`은 N번째 턴의 프롬프트와 step별 호출을 보입니다.
+
+| 검사 | warn | fail |
+| --- | --- | --- |
+| `parallel` | 센 도구 step이 20개 이상이고 그중 호출 2개 이상인 step이 20% 미만 | 없음 |
+| `waits` | 호출 하나가 5분 이상 걸림 | 없음 |
+| `failures` | 실패한 호출이 있음 | 같은 오류 문구가 3번 이상 |
+| `events` | 거부된 호출이 있음 | 없음 |
+
+`failures`는 오류 문구를 다듬어 첫 줄만 취하고 숫자 연속을 `#`로 바꾼 뒤 셉니다. `waits`는 step마다 기다린 시간을 합하며, 결과가 없는 호출은 시간에 넣지 않습니다. `parallel`은 "병렬", "parallel"처럼 병렬을 요청한 프롬프트 뒤 3턴 안에 나온 병렬 step의 수도 함께 보입니다. 에이전트가 왜 그렇게 했는지는 기록에 없으므로 문구에도 그렇게 씁니다. `events`는 백그라운드 호출, 거부된 호출, 압축 횟수를 셉니다.
+
+REPL 스크립트는 판정하지 않습니다. Claude Code는 `REPL` 호출 하나 안에서 도구를 여러 번 부를 수 있고, 기록에는 그 호출이 겹쳤는지 나오지 않습니다. `parallel`은 REPL 호출만 든 step을 비율에서 뺍니다. REPL step이 도구 step의 절반을 넘으면 ok로 두고 "not judged" 문구를 냅니다. 이 문구를 좋은 결과로 읽으면 안 됩니다.
+
+Codex 기록에는 승인과 거부 이벤트가 없습니다. Codex에서 `events`는 거부가 기록에 없다고 쓰고, summary에 `denied_calls`가 나오지 않습니다.
+
+세션이 아직 쓰는 중이거나 줄 중간에서 끝났으면 마지막 줄을 읽을 수 없습니다. 이름을 준 세션은 종료 코드 2로 끝나며 바이트 위치와 `--partial` 명령을 알려 줍니다. `--partial`을 주면 잘린 줄을 버리고 `status`를 `partial`로 둡니다. 목록은 늘 잘린 줄을 버리고 그 행에 `partial`을 표시합니다. 읽을 수 없는 파일은 오류가 붙은 행이 되고 나머지 행은 그대로 나옵니다.
+
+다른 host의 세션은 `--group NAME`으로 읽습니다. `--inventory FILE`은 inventory 파일을 지정하며, 없으면 `edc find --group`과 같은 순서로 inventory를 찾습니다. `--inventory`는 `--group` 없이 쓸 수 없습니다. edc는 각 host에서 같은 인자로 `edc ai history`를 SSH로 실행하고 그 JSON을 읽습니다. host마다 상태가 붙습니다.
+
+| 상태 | 뜻 |
+| --- | --- |
+| `ok` | host가 보고서를 돌려줬습니다. |
+| `absent` | host에 이 ID의 세션이 없습니다. |
+| `unsupported` | host의 edc가 오래되어 `ai history`가 없습니다. |
+| `missing` | host에 edc가 없습니다. |
+| `unreachable` | SSH에 실패했습니다. |
+| `timeout` | host가 60초 안에 답하지 않았습니다. |
+| `truncated` | 출력이 8 MiB를 넘어 읽지 않았습니다. |
+| `failed` | 그 밖의 실패이며 `detail`에 stderr 첫 줄이 나옵니다. |
+
+`ok`나 `absent`가 아닌 host가 하나라도 있으면 `status`는 `partial`입니다. 텍스트 출력은 host마다 블록 하나를 냅니다.
+
+`--json <path|->`는 JSON을 씁니다. 경로를 주면 권한 0600으로 파일을 만듭니다. 텍스트 출력은 문구가 바뀔 수 있으므로 파싱하지 않습니다.
+
+| 출력 | 필드 |
+| --- | --- |
+| 목록 | `schema_version`, `status`, `tool`, `since`, `sessions`, `hidden`, `summary` |
+| 세션 하나 | `schema_version`, `status`, `tool`, `session`, `summary`, `findings` |
+| `--check` | 세션 필드와, 모든 도구 step의 `line`, `turn`, `step`, `calls`, `tools`, `wait_ms`를 담은 `steps` |
+| `--turn` | 세션 필드와, step과 호출을 담은 `turn` |
+| `--group` | `schema_version`, `status`, `tool`, `group`, `inventory`, `hosts` |
+
+`status`는 `ok`, `partial`, `error` 중 하나입니다. 오류에는 `code`, `text`, `cause`, `next`를 담은 `error`가 붙습니다. `summary`에는 `turns`, `steps`, `tool_steps`, `tool_calls`, `parallel_steps`, `parallel_share`, `repl_calls`, `repl_inner_calls`, `wait_ms`, `compactions`, `failed_calls`, `denied_calls`, `background_calls`가 들어 있습니다. finding은 `kind`, `level`(`ok`, `warn`, `fail`), `text`, `evidence`(`file`, `line`, `turn`, `step`), 다음 명령 목록 `next`를 가지며, `text`는 영어입니다.
+
+| 종료 코드 | 뜻 |
+| --- | --- |
+| 0 | `fail` 수준의 finding이 없습니다. |
+| 1 | 보고서를 썼고 `fail` finding이 있습니다. edc 오류가 아니라 세션의 상태입니다. |
+| 2 | 사용법 오류, 모르는 세션, 모호한 접두어, 읽을 수 없는 기록입니다. `--group`에서는 보고서를 낸 host가 없을 때도 2입니다. |
+
+목록은 0이나 2로만 끝납니다. `edc agents install`은 이 명령을 에이전트의 지침 파일에 추가합니다. [AI agent 지침](configuration.ko.md#agents)을 보십시오.
+
 ## 로그 읽기
 
 `edc view <file>`은 로그를 색으로 읽습니다. 터미널에서는 파일 끝에서 화면을 열고, 파일이 늘어나면 새 줄을 따라갑니다. `-f`는 필요 없습니다.

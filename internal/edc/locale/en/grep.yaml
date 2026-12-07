@@ -14,7 +14,7 @@ grep:
     provider_without_mesh: "--provider needs defaults.search.mesh_url; without it, --web prints a DuckDuckGo URL"
   model:
     embedding_progress: "Embedding code chunks: %d/%d"
-    preview: "Download %s and ONNX Runtime (about %d MiB) to %s. Sources: Hugging Face and Microsoft."
+    preview: "Download %s and ONNX Runtime (about %d MiB) to %s. Sources: Hugging Face and GitHub (x-mesh/edc)."
     confirm: "Download and build the index? [y/N] "
     noninteractive: "No terminal; use edc search index init --yes to authorize the download."
     cancelled: "Model download cancelled."

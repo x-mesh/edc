@@ -14,7 +14,7 @@ grep:
     provider_without_mesh: "--provider には defaults.search.mesh_url が必要です。設定がなければ --web は DuckDuckGo URL を出力します"
   model:
     embedding_progress: "コード断片をベクトル化中: %d/%d"
-    preview: "%s モデルと ONNX Runtime 約 %d MiB を %s にダウンロードします。提供元: Hugging Face と Microsoft。"
+    preview: "%s モデルと ONNX Runtime 約 %d MiB を %s にダウンロードします。提供元: Hugging Face と GitHub (x-mesh/edc)。"
     confirm: "ダウンロードして index を作成しますか？ [y/N] "
     noninteractive: "端末がありません。ダウンロードを許可するには edc search index init --yes を使ってください。"
     cancelled: "モデルのダウンロードを中止しました。"

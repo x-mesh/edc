@@ -7,8 +7,10 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/binary"
@@ -229,6 +231,76 @@ func TestFileTypeDumpPaintsTheMagicRange(t *testing.T) {
 	}
 	if !strings.Contains(colored, textStyle{color: true}.paint("1f", richCyan)) || strings.Contains(colored, textStyle{color: true}.paint("61", richCyan)) {
 		t.Fatalf("only the magic bytes are painted: %q", colored)
+	}
+}
+
+func TestFileTypeDERPrivateKeyBytesNeverLeave(t *testing.T) {
+	fileTestInspectors(t)
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8 := func(key any) []byte {
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	sec1, err := x509.MarshalECPrivateKey(ecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 암호화된 PKCS#8과 PKCS#12는 앞부분만 맞춘다. 뒤는 키 본문 대신 임의 바이트다.
+	filler := make([]byte, 96)
+	if _, err := rand.Read(filler); err != nil {
+		t.Fatal(err)
+	}
+	encrypted := append([]byte{0x30, 0x81, 0xa0, 0x30, 0x4e, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0d}, filler...)
+	pkcs12 := append([]byte{0x30, 0x82, 0x09, 0x00, 0x02, 0x01, 0x03, 0x30, 0x82}, filler...)
+	keys := map[string][]byte{
+		"rsa-pkcs1.der": x509.MarshalPKCS1PrivateKey(rsaKey), "rsa-pkcs8.der": pkcs8(rsaKey), "ec-sec1.der": sec1,
+		"ec-pkcs8.der": pkcs8(ecKey), "ed25519.der": pkcs8(edKey), "encrypted.der": encrypted, "bundle.p12": pkcs12,
+	}
+	dir := t.TempDir()
+	for name, der := range keys {
+		path := fileTestWrite(t, dir, name, der)
+		secret := hex.EncodeToString(der[len(der)-24 : len(der)-8])
+		for _, args := range [][]string{{path}, {"-v", path}} {
+			_, output := fileTestTerminal(t, nil, args...)
+			_, report := fileTestJSON(t, nil, args...)
+			result := fileTestOne(t, report)
+			encoded, _ := json.Marshal(report)
+			if result.Metrics["head_hex"] != "" || result.Metrics["head_hidden"] != true || !strings.Contains(output, "hidden") {
+				t.Fatalf("%s %v: head_hex %q hidden %v\n%s", name, args, result.Metrics["head_hex"], result.Metrics["head_hidden"], output)
+			}
+			dump := strings.ReplaceAll(strings.ToLower(output), " ", "")
+			if strings.Contains(dump, secret[:16]) || strings.Contains(string(encoded), secret) {
+				t.Fatalf("%s %v leaks key bytes", name, args)
+			}
+		}
+	}
+	certPath := fileTestWrite(t, dir, "cert.der", fileTestCertificate(t))
+	publicDER, err := x509.MarshalPKIXPublicKey(&rsaKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicPath := fileTestWrite(t, dir, "public.der", publicDER)
+	textPath := fileTestWrite(t, dir, "zero.txt", []byte("0\x02\x01\x00 is not a key"))
+	for _, path := range []string{certPath, publicPath, textPath} {
+		_, report := fileTestJSON(t, nil, path)
+		result := fileTestOne(t, report)
+		if head, _ := result.Metrics["head_hex"].(string); head == "" || result.Metrics["head_hidden"] == true {
+			t.Errorf("%s must keep its dump: %+v", filepath.Base(path), result.Metrics)
+		}
 	}
 }
 

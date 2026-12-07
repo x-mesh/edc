@@ -733,7 +733,7 @@ edc file /etc/ssh
 edc file /etc/hosts --json -
 ```
 
-For one path, `edc file` prints a block. The block starts with the kind, the real path, each link of a symbolic link chain, and the type. Then it shows the first 64 bytes in hex, or 256 bytes with `-v`. If the file holds a private key, the dump stops after the `BEGIN` line. `--redact` removes the dump.
+For one path, `edc file` prints a block. The block starts with the kind, the real path, each link of a symbolic link chain, and the type. Then it shows the first 64 bytes in hex, or 256 bytes with `-v`. If the file holds a PEM private key, the dump stops after the `BEGIN` line. If the file is a DER private key, a PKCS#12 bundle, or an encrypted PKCS#8 key, edc shows no bytes. `--redact` removes the dump.
 
 A section follows for each inspector that applies to the file:
 

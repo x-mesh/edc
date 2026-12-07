@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -301,8 +302,22 @@ func TestFileOpenSeveralPathsAndDirectoriesDoNotLookUp(t *testing.T) {
 			t.Fatalf("warnings %+v", result.Warnings)
 		}
 	}
-	if report.Results[0].Next != "edc file "+first || report.Results[1].Next != "edc file '"+second+"'" || report.Results[2].Next != "" {
-		t.Fatalf("next: %q %q %q", report.Results[0].Next, report.Results[1].Next, report.Results[2].Next)
+	// 다른 검사기가 더하는 다음 명령은 허용하고, open이 더하는 것만 확인한다.
+	nextOf := func(result Result) []string {
+		raw, _ := result.Metrics["next"].([]interface{})
+		var list []string
+		for _, item := range raw {
+			list = append(list, item.(string))
+		}
+		return list
+	}
+	if !slices.Contains(nextOf(report.Results[0]), "edc file "+first) || !slices.Contains(nextOf(report.Results[1]), "edc file '"+second+"'") {
+		t.Fatalf("next: %q %q", nextOf(report.Results[0]), nextOf(report.Results[1]))
+	}
+	for _, command := range nextOf(report.Results[2]) {
+		if strings.HasPrefix(command, "edc file ") {
+			t.Fatalf("a directory gets no edc file next from open: %q", command)
+		}
 	}
 	_, report = fileTestJSON(t, src, dir)
 	if result := fileTestOne(t, report); result.Metrics["open_total"] != nil || len(result.Warnings) != 0 {

@@ -1,0 +1,35 @@
+# file 명령의 text와 hash 검사기 한국어 메시지.
+file:
+  text:
+    "title": "텍스트"
+    "label":
+      "encoding": "인코딩"
+      "bom": "바이트 순서 표시"
+      "line_endings": "줄 끝"
+      "lines": "줄 수"
+      "final_newline": "마지막 줄바꿈"
+      "longest_line": "가장 긴 줄"
+      "syntax": "문법"
+    "bom":
+      "none": "없음"
+      "utf-8": "UTF-8"
+      "utf-16le": "UTF-16 리틀 엔디언"
+      "utf-16be": "UTF-16 빅 엔디언"
+    "endings":
+      "none": "줄 끝 없음"
+      "lf": "LF"
+      "crlf": "CRLF"
+      "cr": "CR"
+      "mixed": "섞여 있음"
+    "counts": "LF %d, CRLF %d, CR %d"
+    "final_newline":
+      "true": "있음"
+      "false": "없음"
+    "longest_line": "%d바이트, %d번째 줄"
+    "timeout": "끝까지 읽지 못했습니다. 제한 시간이 지났습니다"
+    "unreadable": "파일을 읽을 수 없습니다: %s"
+    "syntax_ok": "%s: 문법 오류 없음"
+    "syntax_error_line": "%s 문법 오류, %d번째 줄: %s"
+    "syntax_error": "%s 문법 오류: %s"
+    "syntax_too_large": "검사하지 않았습니다. 파일이 %d바이트보다 큽니다"
+    "syntax_skipped": "문법을 검사하지 못했습니다"

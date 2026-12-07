@@ -97,6 +97,8 @@ func TestFileTypeDetectsEachTypeFromContent(t *testing.T) {
 		{"elf", "elf", "64-bit LSB", append([]byte("\x7fELF\x02\x01\x01"), make([]byte, 57)...), fileMagic{0, 4}},
 		{"macho thin", "macho", "64-bit", append([]byte{0xcf, 0xfa, 0xed, 0xfe}, make([]byte, 28)...), fileMagic{0, 4}},
 		{"macho fat", "macho", "fat, 2 architectures", append(fat, make([]byte, 40)...), fileMagic{0, 4}},
+		{"macho fat swapped", "macho", "fat, 2 architectures", append([]byte{0xbe, 0xba, 0xfe, 0xca, 2, 0, 0, 0}, make([]byte, 40)...), fileMagic{0, 4}},
+		{"macho fat 64 swapped", "macho", "fat, 3 architectures", append([]byte{0xbf, 0xba, 0xfe, 0xca, 3, 0, 0, 0}, make([]byte, 40)...), fileMagic{0, 4}},
 		{"java class is not macho", "data", "", append(javaClass, make([]byte, 40)...), fileMagic{}},
 		{"gzip", "gzip", "", fileTestGzip(t, []byte("hello")), fileMagic{0, 2}},
 		{"zstd", "zstd", "", []byte{0x28, 0xb5, 0x2f, 0xfd, 0x24, 0x00, 0x01, 0x00}, fileMagic{0, 4}},

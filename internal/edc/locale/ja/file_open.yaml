@@ -7,7 +7,6 @@ file:
     holder: "%s (fd %d 個)"
     holder_deleted: "%s (fd %d 個)、%s"
     more: "ほか %d 件"
-    bytes: "%d バイト"
     none: "なし"
     unsupported: "この OS では開いているプロセスの調査に対応していません"
     unreadable: "%d 個のプロセスを読めませんでした。すべて見るには root で実行してください"

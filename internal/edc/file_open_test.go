@@ -107,7 +107,7 @@ func TestFileOpenDeletedHolderForMissingPath(t *testing.T) {
 	fileOpenFakeProc(t, root, 77, "app", map[string]string{"4": path + " (deleted)"})
 	code, report := fileTestJSON(t, fileOpenTestSources(root), path)
 	result := fileTestOne(t, report)
-	if code != 0 || result.Status != StatusWarn || result.Error != nil || result.Summary != "deleted, but still open by 1 processes (5 bytes)" || result.Next != "edc proc 77" {
+	if code != 0 || result.Status != StatusWarn || result.Error != nil || result.Summary != "deleted, but still open by 1 processes (5 B)" || result.Next != "edc proc 77" {
 		t.Fatalf("code %d result %+v", code, result)
 	}
 	holders := fileOpenTestHolders(t, result)
@@ -115,7 +115,7 @@ func TestFileOpenDeletedHolderForMissingPath(t *testing.T) {
 		t.Fatalf("holders %+v", holders)
 	}
 	_, output := fileTestTerminal(t, fileOpenTestSources(root), path)
-	if !strings.Contains(output, "app") || !strings.Contains(output, "77") || !strings.Contains(output, "5 bytes") {
+	if !strings.Contains(output, "app") || !strings.Contains(output, "77") || !strings.Contains(output, "5 B") {
 		t.Fatalf("terminal output:\n%s", output)
 	}
 }

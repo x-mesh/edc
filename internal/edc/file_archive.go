@@ -134,10 +134,10 @@ func fileArchiveNotMeasuredOutput(f *fileFacts, reason string, metrics map[strin
 	metrics[fileNotMeasuredKey] = []string{"archive: " + reason}
 	line := T("file.archive.not_measured_" + reason)
 	if reason == "stream_limit" {
-		line = T("file.archive.not_measured_stream_limit", fileArchiveSize(uint64(fileArchiveStreamLimit)))
+		line = T("file.archive.not_measured_stream_limit", fileSizeText(fileArchiveStreamLimit))
 	}
 	output := fileOutput{Metrics: metrics, Sections: []fileSection{{Title: T("file.archive.title"), Lines: []fileLine{{Label: T("file.label.not_measured"), Value: line}}}}}
-	if reason != "timeout" {
+	if reason == "size_limit" {
 		output.Next = []string{"edc file --full " + cleanShellQuote(f.Path)}
 	}
 	return output
@@ -160,7 +160,7 @@ func fileArchiveOutput(f *fileFacts, stats *fileArchiveStats, compressedSize int
 	var output fileOutput
 	if stats.stream {
 		metrics["archive_uncompressed_bytes"] = stats.decompressed
-		lines = append(lines, fileLine{Label: T("file.archive.label.size"), Value: least + fileArchiveSize(uint64(stats.decompressed))})
+		lines = append(lines, fileLine{Label: T("file.archive.label.size"), Value: least + fileSizeText(stats.decompressed)})
 		if compressedSize > 0 && !stats.truncated {
 			ratio := math.Round(float64(stats.decompressed)/float64(compressedSize)*100) / 100
 			metrics["archive_ratio"] = ratio
@@ -172,14 +172,14 @@ func fileArchiveOutput(f *fileFacts, stats *fileArchiveStats, compressedSize int
 		if stats.sizesKnown {
 			metrics["archive_uncompressed_bytes"] = stats.bytes
 			metrics["archive_top"] = stats.top
-			lines = append(lines, fileLine{Label: T("file.archive.label.size"), Value: least + fileArchiveSize(uint64(stats.bytes))})
+			lines = append(lines, fileLine{Label: T("file.archive.label.size"), Value: least + fileSizeText(stats.bytes)})
 		}
 		if stats.encrypted > 0 {
 			lines = append(lines, fileLine{Label: T("file.archive.label.encrypted"), Value: T("file.archive.encrypted", stats.encrypted)})
 		}
 		for index, entry := range stats.top {
 			name := ansi.Truncate(viewSanitize(entry.Name), fileArchiveNameColumns, "…")
-			lines = append(lines, fileLine{Label: fmt.Sprintf("#%d", index+1), Value: name + "  " + fileArchiveSize(uint64(entry.Size))})
+			lines = append(lines, fileLine{Label: fmt.Sprintf("#%d", index+1), Value: name + "  " + fileSizeText(entry.Size)})
 		}
 		output.Next = fileArchivePackNext(f)
 	}
@@ -192,8 +192,7 @@ func fileArchiveOutput(f *fileFacts, stats *fileArchiveStats, compressedSize int
 	}
 	if stats.atLeast {
 		metrics[fileNotMeasuredKey] = []string{"archive: stream_limit"}
-		lines = append(lines, fileLine{Label: T("file.label.not_measured"), Value: T("file.archive.not_measured_stream_limit", fileArchiveSize(uint64(fileArchiveStreamLimit)))})
-		output.Next = append(output.Next, "edc file --full "+cleanShellQuote(f.Path))
+		lines = append(lines, fileLine{Label: T("file.label.not_measured"), Value: T("file.archive.not_measured_stream_limit", fileSizeText(fileArchiveStreamLimit))})
 	}
 	output.Metrics = metrics
 	output.Sections = []fileSection{{Title: T("file.archive.title"), Lines: lines}}
@@ -434,7 +433,7 @@ func fileArchiveZipInspect(ctx context.Context, f *fileFacts) fileOutput {
 		stats.entries, stats.sizesKnown = int64(directory.entries), false
 		output := fileArchiveOutput(f, stats, 0)
 		output.Metrics[fileNotMeasuredKey] = []string{"archive: size_limit"}
-		output.Sections[0].Lines = append(output.Sections[0].Lines, fileLine{Label: T("file.label.not_measured"), Value: T("file.archive.zip_directory_large", fileArchiveSize(uint64(fileArchiveZipDirectoryLimit)))})
+		output.Sections[0].Lines = append(output.Sections[0].Lines, fileLine{Label: T("file.label.not_measured"), Value: T("file.archive.zip_directory_large", fileSizeText(fileArchiveZipDirectoryLimit))})
 		return output
 	}
 	archive, err := zip.NewReader(io.NewSectionReader(source, 0, size), size)
@@ -451,20 +450,4 @@ func fileArchiveZipInspect(ctx context.Context, f *fileFacts) fileOutput {
 		}
 	}
 	return fileArchiveOutput(f, stats, 0)
-}
-
-// fileArchiveSize는 stat 검사기와 같은 2진 단위(KiB, MiB, GiB)로 크기를 쓴다.
-func fileArchiveSize(bytes uint64) string {
-	if bytes < 1024 {
-		return fmt.Sprintf("%d B", bytes)
-	}
-	value, unit := float64(bytes), ""
-	for _, next := range []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
-		value /= 1024
-		unit = next
-		if value < 1024 {
-			break
-		}
-	}
-	return fmt.Sprintf("%.1f %s", value, unit)
 }

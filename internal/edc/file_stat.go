@@ -270,6 +270,14 @@ func fileStatSizeText(bytes int64) string {
 	if bytes < 1024 {
 		return T("file.stat.bytes", bytes)
 	}
+	return T("file.stat.bytes_scaled", bytes, fileSizeText(bytes))
+}
+
+// fileSizeText는 edc file의 짧은 크기 표기다. 1024바이트 미만은 B로, 그 이상은 KiB부터 2진 단위로 쓴다.
+func fileSizeText(bytes int64) string {
+	if bytes < 1024 {
+		return fmt.Sprintf("%d B", bytes)
+	}
 	value, unit := float64(bytes), ""
 	for _, next := range []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
 		value /= 1024
@@ -278,5 +286,5 @@ func fileStatSizeText(bytes int64) string {
 			break
 		}
 	}
-	return T("file.stat.bytes_scaled", bytes, fmt.Sprintf("%.1f %s", value, unit))
+	return fmt.Sprintf("%.1f %s", value, unit)
 }

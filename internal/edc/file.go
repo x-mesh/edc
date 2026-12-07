@@ -293,7 +293,7 @@ func printFileTerminal(writer io.Writer, entries []fileEntry, style textStyle) {
 		kinds[index] = viewSanitize(fileEntryKind(entry))
 		sizes[index] = "-"
 		if entry.hasSize {
-			sizes[index] = formatCtrBytes(uint64(entry.size))
+			sizes[index] = fileSizeText(entry.size)
 		}
 		kindWidth, sizeWidth = max(kindWidth, liveWidth(kinds[index])), max(sizeWidth, liveWidth(sizes[index]))
 	}

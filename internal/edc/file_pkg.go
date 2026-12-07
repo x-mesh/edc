@@ -179,7 +179,7 @@ func filePkgDpkg(ctx context.Context, f *fileFacts, logical, owner string) fileP
 	if !measured {
 		result = filePkgNotCompared(result, T("file.pkg.size_limit"))
 		result.NotMeasured = "package: size_limit"
-		result.Next = fileNotMeasured(f, result.NotMeasured).Next[0]
+		result.Next = fileNotMeasured(f, "package").Next[0]
 		return result
 	}
 	result.Compared = true

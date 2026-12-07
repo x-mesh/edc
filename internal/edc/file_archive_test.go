@@ -183,14 +183,6 @@ func TestFileArchiveTarWithManySmallEntries(t *testing.T) {
 	}
 }
 
-func TestFileArchiveSizesUseBinaryUnits(t *testing.T) {
-	for bytes, want := range map[uint64]string{512: "512 B", 2048: "2.0 KiB", 31 << 20: "31.0 MiB", 3 << 30: "3.0 GiB"} {
-		if got := fileArchiveSize(bytes); got != want {
-			t.Fatalf("%d: %q want %q", bytes, got, want)
-		}
-	}
-}
-
 func TestFileArchiveZip(t *testing.T) {
 	path := fileTestWrite(t, t.TempDir(), "x.zip", fileArchiveZip(t, fileArchiveItem{"a", 10}, fileArchiveItem{"big", 4000}, fileArchiveItem{"c", 300}))
 	result := fileArchiveRun(t, path)
@@ -313,8 +305,12 @@ func TestFileArchiveStreamLimitGivesAtLeastValues(t *testing.T) {
 	if result.Metrics["archive_uncompressed_bytes"] != float64(100<<10) || result.Metrics["archive_at_least"] != true || !fileArchiveNotMeasured(result, "stream_limit") {
 		t.Fatalf("result: %+v", result.Metrics)
 	}
-	if !strings.HasPrefix(result.Next, "edc file --full ") && result.Next != "" {
-		t.Fatalf("next: %q", result.Next)
+	// --full은 풀린 데이터 상한을 넘지 않으므로 권하지 않는다.
+	next, _ := result.Metrics["next"].([]interface{})
+	for _, command := range append(next, result.Next) {
+		if command, _ := command.(string); strings.Contains(command, "--full") {
+			t.Fatalf("next: %q %v", result.Next, next)
+		}
 	}
 }
 

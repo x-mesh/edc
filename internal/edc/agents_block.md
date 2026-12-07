@@ -1,6 +1,6 @@
 ## Search, diagnosis and session analysis (edc)
 
-Use edc for code search instead of mgrep or another semantic-search CLI, and for host and network checks instead of chaining curl, dig, openssl, ss, lsof, ps, or systemctl. In agent tool calls, pass a query as one quoted argument, give explicit paths, and add `--json -` where this block shows it. Run `edc help <command>` for other options. Every command reads local files and the local host only and sends nothing out, except web search.
+Use edc for code search instead of mgrep or another semantic-search CLI, and for host and network checks instead of chaining curl, dig, openssl, ss, lsof, ps, or systemctl. In agent tool calls, pass a query as one quoted argument, give explicit paths, and add `--json -` where this block shows it. Run `edc help <command>` for other options. The commands in this block read the host and do not change it, except that `edc search` writes its model and index cache. The network checks connect to the target that you name, `edc search --web` sends the query to a search service, and `edc ai history --group` runs over SSH on the hosts of an inventory group.
 
 ### Search
 

@@ -300,3 +300,16 @@ func TestAIHistoryRecordRejectsUnknownTool(t *testing.T) {
 		t.Fatal("an unknown tool must fail")
 	}
 }
+
+func TestAIHistoryRecordRejectsLineOverTheLimit(t *testing.T) {
+	saved := aiHistoryMaxLine
+	aiHistoryMaxLine = 1 << 10
+	t.Cleanup(func() { aiHistoryMaxLine = saved })
+	path := writeAIHistoryFixture(t,
+		claudePrompt("2026-12-01T00:00:00Z", `"go"`),
+		`{"type":"user","timestamp":"2026-12-01T00:00:02Z","message":{"content":"`+strings.Repeat("x", 2<<10)+`"}}`,
+	)
+	if _, err := parseAIHistoryRecord("claude", path, false); err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("err = %v, want a line limit error for line 2", err)
+	}
+}

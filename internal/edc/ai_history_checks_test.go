@@ -224,3 +224,29 @@ func TestAIHistoryCheckEvidenceCapAndEmptyRecord(t *testing.T) {
 		t.Fatalf("next %v", got.Next)
 	}
 }
+
+func TestAIHistoryCheckSkipsCallsWithoutTimes(t *testing.T) {
+	untimed := aiHistoryCall{Line: 11, Tool: "Bash", Ended: aiHistoryCheckBase.Add(time.Second), Done: true}
+	record := histCheckRecord(histCheckStep(1, untimed, histCheckCall("Read", 0, 2*time.Second)))
+	summary, findings := aiHistoryCheck(record, "f")
+	if summary.WaitMS != 2000 {
+		t.Fatalf("wait %d ms, want 2000: a call without a start time must not count", summary.WaitMS)
+	}
+	if waits := histCheckFinding(t, findings, "waits"); strings.Contains(waits.Text, "Bash") {
+		t.Fatalf("waits finding names the untimed call: %+v", waits)
+	}
+	if got := aiHistoryCallWait(untimed); got != 0 {
+		t.Fatalf("call wait %d, want 0", got)
+	}
+}
+
+func TestAIHistoryCheckParallelWarningShowsSerialSteps(t *testing.T) {
+	_, findings := aiHistoryCheck(histCheckRecord(histCheckSteps(20, 0)...), "f")
+	got := histCheckFinding(t, findings, "parallel")
+	if got.Level != "warn" || len(got.Evidence) == 0 {
+		t.Fatalf("warning without evidence: %+v", got)
+	}
+	if got.Evidence[0].Step != 1 {
+		t.Fatalf("evidence %+v, want the serial steps", got.Evidence)
+	}
+}

@@ -288,3 +288,19 @@ func TestAIHistoryRenderOverflowFollowsTheCheckRows(t *testing.T) {
 		t.Fatalf("26 compactions with 20 rows leave 6 unshown:\n%s", got)
 	}
 }
+
+func TestAIHistoryLineDropsTerminalControls(t *testing.T) {
+	var out bytes.Buffer
+	run := &aiHistoryRun{stdout: &out}
+	style := textStyle{color: true}
+	run.line(style.dim("prompt "), "a\x1b]52;c;ZXZpbA==\x07b\x1b[2Jc\x9b31md\x00e")
+	got := out.String()
+	for _, bad := range []string{"\x1b]", "\x07", "\x1b[2J", "\x9b", "\x00"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("line kept %q: %q", bad, got)
+		}
+	}
+	if !strings.Contains(got, style.dim("prompt ")) {
+		t.Fatalf("line dropped the edc colour: %q", got)
+	}
+}

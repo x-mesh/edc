@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -166,6 +167,13 @@ func runAIHistoryWithIO(args []string, stdout, stderr io.Writer, claudeDir, code
 	set.StringVar(&options.jsonPath, "json", configuredStringFallback(nil, activeConfig.Defaults.Common.JSON, ""), T("option.json"))
 	positional, err := parseInterspersed(set, args)
 	if err != nil {
+		if path := aiHistoryJSONArg(args); path != "" && !errors.Is(err, flag.ErrHelp) {
+			run := &aiHistoryRun{stdout: stdout, stderr: stderr, version: version, jsonPath: path}
+			report := aiHistoryErrorReport{SchemaVersion: aiHistorySchemaVersion, Status: "error", Tool: run.tool(), Error: aiHistoryError{Text: err.Error(), Next: []string{}}}
+			if writeErr := run.writeJSON(report); writeErr != nil {
+				fmt.Fprintln(stderr, writeErr)
+			}
+		}
 		return 2
 	}
 	set.Visit(func(item *flag.Flag) { options.hasTurn = options.hasTurn || item.Name == "turn" })
@@ -203,6 +211,24 @@ func runAIHistoryWithIO(args []string, stdout, stderr io.Writer, claudeDir, code
 	return run.session(options)
 }
 
+// aiHistoryJSONArg returns the --json value in args, so a flag error can still answer in JSON.
+func aiHistoryJSONArg(args []string) string {
+	for index, arg := range args {
+		if arg == "--" {
+			break
+		}
+		for _, name := range []string{"--json", "-json"} {
+			if arg == name && index+1 < len(args) {
+				return args[index+1]
+			}
+			if value, ok := strings.CutPrefix(arg, name+"="); ok {
+				return value
+			}
+		}
+	}
+	return ""
+}
+
 func (run *aiHistoryRun) tool() aiHistoryToolInfo {
 	return aiHistoryToolInfo{Name: "edc", Version: run.version}
 }
@@ -211,12 +237,12 @@ func (run *aiHistoryRun) writeJSON(value any) error {
 	if run.jsonPath == "-" {
 		return writeJSON(run.stdout, value)
 	}
-	file, err := os.OpenFile(run.jsonPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
+	var buffer bytes.Buffer
+	if err := writeJSON(&buffer, value); err != nil {
 		return err
 	}
-	defer file.Close()
-	return writeJSON(file, value)
+	// A temporary file and a rename keep the earlier report whole when this write fails.
+	return writeFileAtomic(run.jsonPath, buffer.Bytes(), 0o600)
 }
 
 // emit writes the report as JSON when --json is set and otherwise calls plain. It returns 2 when the JSON cannot be written.
@@ -371,7 +397,7 @@ func (run *aiHistoryRun) session(options aiHistoryOptions) int {
 }
 
 func aiHistoryCallWait(call aiHistoryCall) int64 {
-	if !call.Done {
+	if !call.timed() {
 		return 0
 	}
 	return call.Ended.Sub(call.Started).Milliseconds()

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -116,7 +118,52 @@ func (run *aiHistoryRun) width() int {
 // line writes one line. Newlines inside the parts become spaces and a line wider than the screen ends in …, so record text never wraps.
 func (run *aiHistoryRun) line(parts ...string) {
 	text := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(strings.Join(parts, ""))
+	text = aiHistoryTerminalText(text)
 	fmt.Fprintln(run.stdout, ansi.Truncate(strings.TrimRight(text, " "), run.width(), "…"))
+}
+
+// aiHistoryTerminalText keeps the SGR colour codes that edc paints and drops every other control, so text from a
+// record or a remote report cannot move the cursor, clear the screen, set the title, or write the clipboard.
+func aiHistoryTerminalText(text string) string {
+	var builder strings.Builder
+	for index := 0; index < len(text); {
+		if text[index] == 0x1b {
+			if end := aiHistorySGREnd(text, index); end > 0 {
+				builder.WriteString(text[index:end])
+				index = end
+			} else {
+				index++
+			}
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text[index:])
+		switch {
+		case r == '\t':
+			builder.WriteByte(' ')
+		case unicode.IsControl(r) || r == utf8.RuneError && size == 1:
+			builder.WriteRune('\uFFFD')
+		default:
+			builder.WriteString(text[index : index+size])
+		}
+		index += size
+	}
+	return builder.String()
+}
+
+// aiHistorySGREnd returns the end of an ESC [ digits ; m sequence at index, or 0 when another sequence starts there.
+func aiHistorySGREnd(text string, index int) int {
+	if index+1 >= len(text) || text[index+1] != '[' {
+		return 0
+	}
+	for end := index + 2; end < len(text); end++ {
+		switch c := text[end]; {
+		case c == 'm':
+			return end + 1
+		case c != ';' && (c < '0' || c > '9'):
+			return 0
+		}
+	}
+	return 0
 }
 
 type aiHistoryCell struct {

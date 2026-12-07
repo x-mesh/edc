@@ -135,11 +135,16 @@ func aiHistoryCheck(record aiHistoryRecord, file string) (aiHistorySummary, []ai
 	return summary, findings
 }
 
+// timed reports whether a finished call carries both times. A call without them adds no wait instead of the time since year 1.
+func (call aiHistoryCall) timed() bool {
+	return call.Done && !call.Started.IsZero() && !call.Ended.IsZero()
+}
+
 func aiHistoryStepWait(calls []aiHistoryCall) time.Duration {
 	type span struct{ start, end time.Time }
 	var spans []span
 	for _, call := range calls {
-		if call.Done {
+		if call.timed() {
 			spans = append(spans, span{call.Started, call.Ended})
 		}
 	}
@@ -201,17 +206,28 @@ func aiHistoryParallel(record aiHistoryRecord, file string, refs []aiHistoryStep
 			}
 		}
 	}
-	var evidence []aiHistoryEvidence
+	var evidence, serial []aiHistoryEvidence
 	near := 0
 	hasAsk := len(asked) > 0
 	for _, ref := range refs {
-		if len(ref.step.Calls) < 2 || aiHistoryREPLOnly(ref.step) {
+		if aiHistoryREPLOnly(ref.step) {
+			continue
+		}
+		row := aiHistoryEvidence{File: file, Line: ref.step.Line, Turn: ref.turn, Step: ref.step.Index}
+		if len(ref.step.Calls) == 1 {
+			serial = append(serial, row)
+		}
+		if len(ref.step.Calls) < 2 {
 			continue
 		}
 		if asked[ref.turn] {
 			near++
 		}
-		evidence = append(evidence, aiHistoryEvidence{File: file, Line: ref.step.Line, Turn: ref.turn, Step: ref.step.Index})
+		evidence = append(evidence, row)
+	}
+	// A warning about too few parallel steps points at the steps that ran one call each.
+	if level == "warn" {
+		evidence = serial
 	}
 	if hasAsk {
 		text += fmt.Sprintf("; %d parallel steps came within %d turns after a prompt that asked for parallel work; the record cannot show why", near, aiHistoryAskWindow)
@@ -225,7 +241,7 @@ func aiHistoryWaits(record aiHistoryRecord, file string, refs []aiHistoryStepRef
 	var tool string
 	for _, ref := range refs {
 		for _, call := range ref.step.Calls {
-			if !call.Done {
+			if !call.timed() {
 				continue
 			}
 			if took := call.Ended.Sub(call.Started); took > longest {

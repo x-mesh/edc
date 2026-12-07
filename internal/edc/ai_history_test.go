@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -204,7 +205,7 @@ func TestAIHistoryCommandUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"unknown flag", []string{"--nope"}, ""},
+		{"unknown flag", []string{"--nope"}, "flag provided but not defined: -nope"},
 		{"two sessions", []string{"bbbbbbbb", "cccccccc"}, "usage: edc ai history"},
 		{"bad since", []string{"--since", "soon"}, "--since"},
 		{"zero since", []string{"--since", "0d"}, "--since"},
@@ -317,5 +318,29 @@ func TestAIHistoryCommandJSONFileMode(t *testing.T) {
 	missing := runAIHistoryCommand(t, tree, "--json", t.TempDir()+"/no/such/dir/report.json")
 	if missing.code != 2 || missing.stderr == "" {
 		t.Fatalf("unwritable path: exit %d stderr %q", missing.code, missing.stderr)
+	}
+}
+
+func TestAIHistoryCommandFlagErrorAnswersInJSON(t *testing.T) {
+	tree := aiHistoryCommandTree(t)
+	result := runAIHistoryCommand(t, tree, "--json", "-", "--nope")
+	object := result.object(t)
+	failure, _ := object["error"].(map[string]any)
+	if result.code != 2 || object["status"] != "error" || failure == nil || !strings.Contains(failure["text"].(string), "nope") {
+		t.Fatalf("exit %d stdout %q", result.code, result.stdout)
+	}
+}
+
+func TestAIHistoryCommandJSONFileKeepsOldReportOnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.json")
+	if err := os.WriteFile(path, []byte("{\"old\":true}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := &aiHistoryRun{jsonPath: path}
+	if err := run.writeJSON(make(chan int)); err == nil {
+		t.Fatal("writing a channel as JSON succeeded")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "{\"old\":true}\n" {
+		t.Fatalf("report = %q, want the old report", data)
 	}
 }

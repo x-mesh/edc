@@ -141,7 +141,10 @@ func (builder *aiHistoryBuilder) finish(id string, at time.Time) (*aiHistoryCall
 	return call, true
 }
 
-// parseAIHistoryRecord는 세션 기록 한 파일을 처음부터 끝까지 읽는다. 줄 길이에는 제한이 없다.
+// aiHistoryMaxLine은 기록 한 줄의 상한이다. 도구 결과 한 건이 아주 크면 그 줄을 읽느라 메모리를 다 쓸 수 있다.
+var aiHistoryMaxLine = 64 << 20
+
+// parseAIHistoryRecord는 세션 기록 한 파일을 처음부터 끝까지 읽는다. aiHistoryMaxLine보다 긴 줄이 있으면 오류를 돌려준다.
 // 마지막 줄이 줄바꿈 없이 JSON이 아니면 기록이 쓰는 중에 끊긴 것이다. partial이 아니면 오류를 돌려주고, partial이면 그 줄을 버린다.
 func parseAIHistoryRecord(tool, path string, partial bool) (aiHistoryRecord, error) {
 	if tool != "claude" && tool != "codex" {
@@ -163,7 +166,10 @@ func parseAIHistoryRecord(tool, path string, partial bool) (aiHistoryRecord, err
 	reader := bufio.NewReaderSize(file, 256<<10)
 	var offset int64
 	for {
-		line, readErr := reader.ReadBytes('\n')
+		line, readErr := aiHistoryReadLine(reader)
+		if errors.Is(readErr, errAIHistoryLongLine) {
+			return aiHistoryRecord{}, fmt.Errorf("%s: line %d: %w", path, builder.record.Lines+1, readErr)
+		}
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			return aiHistoryRecord{}, readErr
 		}
@@ -186,6 +192,23 @@ func parseAIHistoryRecord(tool, path string, partial bool) (aiHistoryRecord, err
 		}
 	}
 	return builder.result(), nil
+}
+
+var errAIHistoryLongLine = errors.New("line longer than the limit")
+
+// aiHistoryReadLine reads one line like ReadBytes('\n') but stops at aiHistoryMaxLine.
+func aiHistoryReadLine(reader *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		if len(line)+len(chunk) > aiHistoryMaxLine {
+			return nil, fmt.Errorf("%w (%d MiB)", errAIHistoryLongLine, aiHistoryMaxLine>>20)
+		}
+		line = append(line, chunk...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
+		}
+	}
 }
 
 func (builder *aiHistoryBuilder) result() aiHistoryRecord {

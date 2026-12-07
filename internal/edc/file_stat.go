@@ -7,6 +7,7 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -99,18 +100,26 @@ var fileStatLookupName = func(kind string, id uint32) (string, bool) {
 	return found.Name, true
 }
 
-// fileStatNames는 조회가 제한 시간 안에 답하지 않으면 이름 없이 돌아온다. 멈춘 조회 goroutine은 자기 채널에만 쓰므로 기다리지 않는다.
+// fileStatLookupHung은 이름 조회가 제한 시간을 넘긴 적이 있다는 표시다. 멈춘 조회는 끝나지 않으므로 같은 프로세스에서
+// 다시 시작하지 않는다. 경로마다 goroutine이 하나씩 쌓이는 것을 막는다.
+var fileStatLookupHung atomic.Bool
+
+// fileStatNames는 조회가 제한 시간 안에 답하지 않으면 이름 없이 돌아온다. 멈춘 조회 goroutine은 자기 채널에만 쓴다.
 func fileStatNames(ctx context.Context, uid, gid uint32) (owner, group string) {
+	if fileStatLookupHung.Load() {
+		return "", ""
+	}
 	ctx, cancel := context.WithTimeout(ctx, fileStatLookupTimeout)
 	defer cancel()
 	type answer struct{ owner, group string }
 	done := make(chan answer, 1)
+	lookup := fileStatLookupName
 	go func() {
 		var result answer
-		if name, ok := fileStatLookupName("user", uid); ok {
+		if name, ok := lookup("user", uid); ok {
 			result.owner = name
 		}
-		if name, ok := fileStatLookupName("group", gid); ok {
+		if name, ok := lookup("group", gid); ok {
 			result.group = name
 		}
 		done <- result
@@ -119,6 +128,7 @@ func fileStatNames(ctx context.Context, uid, gid uint32) (owner, group string) {
 	case result := <-done:
 		return result.owner, result.group
 	case <-ctx.Done():
+		fileStatLookupHung.Store(true)
 		return "", ""
 	}
 }

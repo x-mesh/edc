@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -216,12 +217,42 @@ func TestFileStatOwnerLookupThatHangsDoesNotHoldTheInspector(t *testing.T) {
 		<-release
 		return "late", true
 	}
-	t.Cleanup(func() { fileStatLookupName = saved })
+	fileStatLookupHung.Store(false)
+	t.Cleanup(func() { fileStatLookupName = saved; fileStatLookupHung.Store(false) })
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	owner, group := fileStatNames(ctx, 1, 2)
 	if owner != "" || group != "" || time.Since(started) > 2*time.Second {
 		t.Fatalf("owner %q group %q after %v", owner, group, time.Since(started))
+	}
+}
+
+func TestFileStatLookupThatHungIsNotStartedAgain(t *testing.T) {
+	release := make(chan struct{})
+	var calls atomic.Int32
+	saved := fileStatLookupName
+	fileStatLookupName = func(string, uint32) (string, bool) {
+		calls.Add(1)
+		<-release
+		return "late", true
+	}
+	fileStatLookupHung.Store(false)
+	t.Cleanup(func() {
+		close(release)
+		fileStatLookupName = saved
+		fileStatLookupHung.Store(false)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	fileStatNames(ctx, 1, 2)
+	for index := 0; index < 5; index++ {
+		started := time.Now()
+		if owner, group := fileStatNames(context.Background(), 1, 2); owner != "" || group != "" || time.Since(started) > time.Second {
+			t.Fatalf("a lookup that hung must not be waited for again: %q %q after %v", owner, group, time.Since(started))
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("%d lookups started, want 1", calls.Load())
 	}
 }

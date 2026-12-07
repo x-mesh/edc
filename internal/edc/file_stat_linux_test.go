@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestFileStatLinuxSparseFileAndMount(t *testing.T) {
@@ -50,5 +52,23 @@ func TestFileStatLinuxStatxAnswersForASymlinkItself(t *testing.T) {
 	result := fileTestOne(t, report)
 	if result.Metrics["stat_size"] != float64(len("nowhere")) || result.Metrics["stat_ctime"] == nil {
 		t.Fatalf("metrics: %+v", result.Metrics)
+	}
+}
+
+func TestFileStatLinuxFallsBackToLstatWhenStatxIsBlocked(t *testing.T) {
+	saved := fileStatxCall
+	fileStatxCall = func(string) (unix.Statx_t, error) { return unix.Statx_t{}, unix.ENOSYS }
+	t.Cleanup(func() { fileStatxCall = saved })
+	result, _ := fileStatTestRun(t, "/dev/null")
+	if result.Metrics["stat_major"] != float64(1) || result.Metrics["stat_minor"] != float64(3) {
+		t.Fatalf("device numbers from the Lstat fallback: %+v", result.Metrics)
+	}
+	for _, key := range []string{"stat_uid", "stat_links", "stat_ctime", "stat_atime"} {
+		if result.Metrics[key] == nil {
+			t.Errorf("no %s: %+v", key, result.Metrics)
+		}
+	}
+	if result.Metrics["stat_birth"] != nil {
+		t.Errorf("the fallback has no birth time")
 	}
 }

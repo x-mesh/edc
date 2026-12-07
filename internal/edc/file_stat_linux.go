@@ -16,6 +16,8 @@ import (
 const fileStatMountInfoLimit = 8 << 20
 
 // fileStatx는 심볼릭 링크를 따라가지 않는 statx 호출 하나다. attr 검사기가 같은 호출을 다시 쓴다.
+var fileStatxCall = fileStatx
+
 func fileStatx(path string) (unix.Statx_t, error) {
 	var stat unix.Statx_t
 	err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW|unix.AT_STATX_SYNC_AS_STAT, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &stat)
@@ -23,7 +25,7 @@ func fileStatx(path string) (unix.Statx_t, error) {
 }
 
 func fileStatPlatform(f *fileFacts, data *fileStatData) {
-	stat, err := fileStatx(f.Path)
+	stat, err := fileStatxCall(f.Path)
 	switch {
 	case err == nil:
 		fileStatFromStatx(&stat, f, data)
@@ -35,6 +37,9 @@ func fileStatPlatform(f *fileFacts, data *fileStatData) {
 			data.HasAllocated, data.Allocated = true, raw.Blocks*512
 			data.Atime = time.Unix(int64(raw.Atim.Sec), int64(raw.Atim.Nsec))
 			data.Ctime = time.Unix(int64(raw.Ctim.Sec), int64(raw.Ctim.Nsec))
+			if f.Kind == "char_device" || f.Kind == "block_device" {
+				data.HasDevice, data.Major, data.Minor = true, unix.Major(uint64(raw.Rdev)), unix.Minor(uint64(raw.Rdev))
+			}
 		}
 	}
 	real := f.RealPath

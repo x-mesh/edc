@@ -4,7 +4,7 @@ package edc
 
 import (
 	"errors"
-	"strings"
+	"math"
 
 	"golang.org/x/sys/unix"
 )
@@ -59,28 +59,8 @@ func fileAttrCollectXattrs(path string, data *fileAttrData) {
 		}
 		return
 	}
-	names, extra := fileAttrSplitNames(list[:min(size, len(list))], fileAttrNameLimit)
-	data.XattrExtra = extra
-	for _, name := range names {
-		attribute := fileXattr{Name: name}
-		if valueSize, err := unix.Lgetxattr(path, name, nil); err != nil {
-			attribute.Unreadable = true
-		} else {
-			attribute.Size = valueSize
-		}
-		data.Xattrs = append(data.Xattrs, attribute)
-		switch name {
-		case fileAttrQuarantineName:
-			value, err := fileAttrXattrValue(path, name, fileAttrValueLimit)
-			if quarantine, ok := fileDecodeQuarantine(string(value)); err == nil && ok {
-				data.Quarantine = &quarantine
-			} else {
-				data.QuarantineRaw = true
-			}
-		case fileAttrSELinuxName:
-			if value, err := fileAttrXattrValue(path, name, fileAttrValueLimit); err == nil {
-				data.SELinux = strings.TrimRight(string(value), "\x00")
-			}
-		}
-	}
+	names, _ := fileAttrSplitNames(list[:min(size, len(list))], math.MaxInt)
+	fileAttrFill(data, names,
+		func(name string) (int, error) { return unix.Lgetxattr(path, name, nil) },
+		func(name string) ([]byte, error) { return fileAttrXattrValue(path, name, fileAttrValueLimit) })
 }

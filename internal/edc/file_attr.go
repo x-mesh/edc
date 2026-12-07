@@ -196,6 +196,37 @@ func fileParseLsACL(output string) (entries []string, extra int) {
 	return entries, extra
 }
 
+// fileAttrFill은 xattr 이름 전체에서 표시할 목록(fileAttrNameLimit개)과 특별히 읽는 속성(quarantine, SELinux)을 만든다.
+// 특별한 속성은 목록 상한과 상관없이 찾아야 하므로 이름 전체를 훑는다. size와 value는 속성 하나를 읽는 함수다.
+func fileAttrFill(data *fileAttrData, names []string, size func(string) (int, error), value func(string) ([]byte, error)) {
+	for index, name := range names {
+		if index < fileAttrNameLimit {
+			attribute := fileXattr{Name: name}
+			if valueSize, err := size(name); err != nil {
+				attribute.Unreadable = true
+			} else {
+				attribute.Size = valueSize
+			}
+			data.Xattrs = append(data.Xattrs, attribute)
+		} else {
+			data.XattrExtra++
+		}
+		switch name {
+		case fileAttrQuarantineName:
+			raw, err := value(name)
+			if quarantine, ok := fileDecodeQuarantine(string(raw)); err == nil && ok {
+				data.Quarantine = &quarantine
+			} else {
+				data.QuarantineRaw = true
+			}
+		case fileAttrSELinuxName:
+			if raw, err := value(name); err == nil {
+				data.SELinux = strings.TrimRight(string(raw), "\x00")
+			}
+		}
+	}
+}
+
 func fileAttrBuild(data fileAttrData) fileOutput {
 	metrics := map[string]any{}
 	var warnings []string

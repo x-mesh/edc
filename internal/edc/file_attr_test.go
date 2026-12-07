@@ -230,3 +230,25 @@ func TestFileAttrUnsupportedSystemAddsNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestFileAttrSpecialAttributesAreFoundPastTheNameLimit(t *testing.T) {
+	var names []string
+	for index := 0; index < 70; index++ {
+		names = append(names, fmt.Sprintf("user.n%02d", index))
+	}
+	names = append(names, fileAttrQuarantineName, fileAttrSELinuxName)
+	values := map[string]string{
+		fileAttrQuarantineName: "0083;6a040055;Chrome;UUID",
+		fileAttrSELinuxName:    "system_u:object_r:etc_t:s0\x00",
+	}
+	var data fileAttrData
+	fileAttrFill(&data, names,
+		func(string) (int, error) { return 3, nil },
+		func(name string) ([]byte, error) { return []byte(values[name]), nil })
+	if len(data.Xattrs) != fileAttrNameLimit || data.XattrExtra != 72-fileAttrNameLimit {
+		t.Fatalf("%d names shown, extra %d", len(data.Xattrs), data.XattrExtra)
+	}
+	if data.Quarantine == nil || data.Quarantine.Agent != "Chrome" || data.SELinux != "system_u:object_r:etc_t:s0" {
+		t.Fatalf("quarantine %+v selinux %q", data.Quarantine, data.SELinux)
+	}
+}

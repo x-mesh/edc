@@ -246,3 +246,53 @@ func TestFileDirSingleDirectoryBlockListsTheTypes(t *testing.T) {
 		}
 	}
 }
+
+type fileDirFailingReader struct {
+	entries []os.DirEntry
+	calls   int
+}
+
+func (reader *fileDirFailingReader) ReadDir(n int) ([]os.DirEntry, error) {
+	reader.calls++
+	if reader.calls == 1 {
+		return reader.entries[:min(n, len(reader.entries))], nil
+	}
+	return nil, syscall.EIO
+}
+
+func TestFileDirReadErrorAfterTheLimitIsNotHidden(t *testing.T) {
+	fileTestEnglish(t)
+	saved := fileDirEntryLimit
+	fileDirEntryLimit = 2
+	t.Cleanup(func() { fileDirEntryLimit = saved })
+	dir := t.TempDir()
+	fileTestWrite(t, dir, "a", []byte("x"))
+	fileTestWrite(t, dir, "b", []byte("y"))
+	listed, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := fileIdentify(dir, defaultFileSources())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := &fileDirScan{byType: map[string]*fileDirType{}, kinds: map[string]int{}}
+	_, readErr := fileDirRead(context.Background(), &fileDirFailingReader{entries: listed}, facts.RealPath, facts, scan)
+	if readErr == nil || scan.complete || scan.entries != 2 {
+		t.Fatalf("err %v complete %v entries %d", readErr, scan.complete, scan.entries)
+	}
+}
+
+func TestFileDirSymlinkToAFileShowsTheTargetSize(t *testing.T) {
+	fileTestInspectors(t)
+	dir := t.TempDir()
+	target := fileTestWrite(t, dir, "target.txt", []byte("12345678"))
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	_, output := fileTestTerminal(t, nil, link, target)
+	if first := strings.Split(output, "\n")[0]; !strings.Contains(first, "8B") {
+		t.Fatalf("link row: %q", output)
+	}
+}

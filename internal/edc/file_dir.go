@@ -79,8 +79,13 @@ func fileDirSummarize(ctx context.Context, f *fileFacts, result *Result, entry *
 	entry.dirFinding = fileDirFinding(types)
 }
 
+// fileDirReader는 fileDirRead가 쓰는 디렉터리 읽기다. 테스트가 읽기 오류를 만든다.
+type fileDirReader interface {
+	ReadDir(n int) ([]os.DirEntry, error)
+}
+
 // fileDirRead는 항목을 batch로 읽어 scan에 센다. 상한을 채운 뒤 항목이 더 있는지 하나를 더 읽어 complete를 정한다.
-func fileDirRead(ctx context.Context, directory *os.File, root string, f *fileFacts, scan *fileDirScan) (stopped bool, err error) {
+func fileDirRead(ctx context.Context, directory fileDirReader, root string, f *fileFacts, scan *fileDirScan) (stopped bool, err error) {
 	for scan.entries < fileDirEntryLimit {
 		if ctx.Err() != nil {
 			return true, nil
@@ -101,7 +106,10 @@ func fileDirRead(ctx context.Context, directory *os.File, root string, f *fileFa
 		}
 	}
 	more, readErr := directory.ReadDir(1)
-	scan.complete = len(more) == 0 && (readErr == nil || errors.Is(readErr, io.EOF))
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		return false, readErr
+	}
+	scan.complete = len(more) == 0
 	return false, nil
 }
 

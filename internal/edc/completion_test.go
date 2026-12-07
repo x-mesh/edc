@@ -50,9 +50,6 @@ func TestCompletionOffersSemanticSearchContract(t *testing.T) {
 		if name == "zsh" && !strings.Contains(block, "query or path") {
 			t.Fatal("zsh completion must describe query and path positionals")
 		}
-		if name == "bash" && !strings.Contains(block, "compgen -f") {
-			t.Fatal("bash completion must complete query and path positionals")
-		}
 	}
 	if !strings.Contains(zshCompletion, "if [[ $words[3] == model ]]; then") || !strings.Contains(zshCompletion, "'2:action:(clear)'") {
 		t.Fatal("zsh completion must offer only model clear under edc search model")
@@ -60,7 +57,7 @@ func TestCompletionOffersSemanticSearchContract(t *testing.T) {
 }
 
 func TestCompletionOffersTraceClickHouse(t *testing.T) {
-	if !strings.Contains(zshCompletion, "http mysql clickhouse postgres redis why)") || !strings.Contains(zshCompletion, "clickhouse) _arguments") {
+	if !strings.Contains(zshCompletion, "clickhouse) _arguments") {
 		t.Fatal("zsh trace completion must list clickhouse and its options")
 	}
 	for _, option := range []string{"--slow[", "--show-secrets[", "--port[ClickHouse", "--http-port[ClickHouse HTTP"} {
@@ -69,9 +66,6 @@ func TestCompletionOffersTraceClickHouse(t *testing.T) {
 		if !strings.Contains(line, option) {
 			t.Fatalf("zsh trace clickhouse completion misses %q", option)
 		}
-	}
-	if !strings.Contains(bashCompletion, "http mysql clickhouse postgres redis why\"") {
-		t.Fatal("bash trace completion must list clickhouse")
 	}
 	if !strings.Contains(bashCompletion, "--port --http-port --yes") {
 		t.Fatal("bash trace completion must offer --http-port")
@@ -102,20 +96,43 @@ func TestCompletionGroupsUsesConfiguredInventory(t *testing.T) {
 	}
 }
 
-func TestBashCodecCompletion(t *testing.T) {
+func TestBashPathAndOptionCompletion(t *testing.T) {
 	dir := t.TempDir()
 	name := "sample file.gz"
 	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(filepath.Join(dir, "sample dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct{ words, want string }{
-		{`(edc compress sam)`, name},
-		{`(edc decompress sam)`, name},
-		{`(edc decompress -o sam)`, name},
+		{`(edc compress "sample f")`, name},
+		{`(edc decompress "sample f")`, name},
+		{`(edc decompress -o "sample f")`, name},
 		{`(edc compress --z)`, "--zstd"},
 		{`(edc decompress --z)`, ""},
+		{`(edc file "sample f")`, name},
+		{`(edc search keyword "sample f")`, name},
+		{`(edc pack "sample f")`, name},
+		{`(edc history "sample f")`, name},
+		{`(edc history overview "sample f")`, name},
+		{`(edc find "sample d")`, "sample dir"},
+		{`(edc du "sample d")`, "sample dir"},
+		{`(edc snapshot --du "sample d")`, "sample dir"},
+		{`(edc snapshot --out)`, "--output"},
+		{`(edc top --auto)`, "--auto-record"},
+		{`(edc top --ret)`, "--retain"},
+		{`(edc history --fr)`, "--from"},
+		{`(edc history overview --v)`, ""},
+		{`(edc history list --au)`, "--auto"},
+		{`(edc history prune --v)`, "--vacuum"},
+		{`(edc trace i)`, "io"},
+		{`(edc trace sh)`, "show"},
+		{`(edc trace clickh)`, "clickhouse"},
+		{`(edc trace wh)`, "why"},
+		{`(edc trace show "sample f")`, name},
 	} {
-		script := bashCompletion + "\nCOMP_WORDS=" + test.words + "\nCOMP_CWORD=$((${#COMP_WORDS[@]}-1))\n_edc\nprintf '%s\\n' \"${COMPREPLY[@]}\"\n"
+		script := renderCompletion(bashCompletion, bashCommandList()) + "\nCOMP_WORDS=" + test.words + "\nCOMP_CWORD=$((${#COMP_WORDS[@]}-1))\n_edc\nprintf '%s\\n' \"${COMPREPLY[@]}\"\n"
 		cmd := exec.Command("bash", "-c", script)
 		cmd.Dir = dir
 		out, err := cmd.CombinedOutput()
@@ -200,7 +217,7 @@ func TestCompletionOffersTraceWhy(t *testing.T) {
 			t.Fatalf("zsh trace why completion misses %q", option)
 		}
 	}
-	if !strings.Contains(zshCompletion, "postgres redis why)") || !strings.Contains(bashCompletion, "postgres redis why\"") || !strings.Contains(bashCompletion, "--with --out") {
+	if !strings.Contains(bashCompletion, "--with --out") {
 		t.Fatal("trace completion misses the why subcommand or its options")
 	}
 }

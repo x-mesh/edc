@@ -223,3 +223,37 @@ func TestFileSQLiteTerminalShowsFacts(t *testing.T) {
 		}
 	}
 }
+
+func TestFileSQLiteShortHeaderWarns(t *testing.T) {
+	path := fileTestWrite(t, t.TempDir(), "short.db", []byte("SQLite format 3\x00"+strings.Repeat("\x00", 20)))
+	result := fileSQLiteRun(t, path)
+	if _, ok := result.Metrics["sqlite_page_size"]; ok {
+		t.Fatalf("header facts from a short header: %+v", result.Metrics)
+	}
+	if !strings.Contains(strings.Join(result.Warnings, "\n"), "shorter than 100 bytes") {
+		t.Fatalf("warnings: %v", result.Warnings)
+	}
+}
+
+// 테이블을 읽는 동안 경로가 다른 파일로 바뀌면 헤더 사실과 섞어 성공으로 보이지 않는다.
+func TestFileSQLiteTablesRefuseAPathSwappedDuringTheRead(t *testing.T) {
+	dir := t.TempDir()
+	path := fileSQLiteMake(t, dir, "app.db", false)
+	other := fileSQLiteMake(t, dir, "other.db", false)
+	otherInfo, err := os.Stat(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := defaultFileSources()
+	real, _ := filepath.EvalSymlinks(path)
+	info, _ := os.Lstat(real)
+	facts := &fileFacts{Path: real, RealPath: real, Kind: "regular", Info: info, Src: src}
+	calls := 0
+	src.Stat = func(name string) (os.FileInfo, error) {
+		calls++
+		return otherInfo, nil
+	}
+	if _, _, err := fileSQLiteTables(context.Background(), facts); err == nil {
+		t.Fatalf("a swapped path must not give a table list (stat calls %d)", calls)
+	}
+}

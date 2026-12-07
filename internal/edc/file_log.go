@@ -52,6 +52,14 @@ func fileLogInspect(ctx context.Context, f *fileFacts) fileOutput {
 		first, last, ordered = fileLogScan(file, info.Size(), timeOf)
 	case lineTime == nil:
 		first, last, _, ordered = filter.bounds(file, info.Size())
+		if !ordered && !first.IsZero() {
+			// bounds는 역행을 만난 자리에서 멈추므로 마지막 시각은 따로 파일 끝에서 읽는다.
+			probe := *filter
+			probe.event = grepEvent{}
+			if tail, ok := probe.lastTime(file, info.Size()); ok {
+				last = tail
+			}
+		}
 	default:
 		first, last, ordered = fileLogProbe(ctx, file, info.Size(), lineTime)
 	}
@@ -157,6 +165,10 @@ func fileLogProbe(ctx context.Context, file io.ReaderAt, size int64, timeOf func
 		offset := size * int64(index) / int64(grepOrderProbes-1)
 		at, ok := fileLogProbeAt(file, size, offset, index == grepOrderProbes-1, timeOf)
 		if !ok || (index > 0 && at.Before(previous.Add(-grepTolerance))) {
+			// 여기서 멈추면 마지막 시각이 중간 표본의 것이 되므로, 마지막 시각은 파일 끝에서 따로 읽는다.
+			if tail, tailOK := fileLogProbeAt(file, size, size, true, timeOf); tailOK && !first.IsZero() {
+				previous = tail
+			}
 			return first, previous, false
 		}
 		if index == 0 {

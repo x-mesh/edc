@@ -148,3 +148,54 @@ func TestFileLogGoloop(t *testing.T) {
 		t.Fatalf("goloop: %+v", result.Metrics)
 	}
 }
+
+// 대형 파일의 중간에서 시간이 되돌아가도 마지막 시각은 파일 끝의 시각이어야 한다.
+func fileLogReversedMiddle(index int, line func(at string, index int) string, layout string) string {
+	offset := index
+	if index >= 1000 && index < 1100 {
+		offset = index - 900
+	}
+	return line(fileLogBase.Add(time.Duration(offset)*time.Minute).Format(layout), index)
+}
+
+func TestFileLogUnorderedSyslogReportsTheRealLastTime(t *testing.T) {
+	content := fileLogLines(3000, func(index int) string {
+		return fileLogReversedMiddle(index, func(at string, index int) string {
+			return fmt.Sprintf("%s host sshd[%d]: Accepted publickey for deploy from 10.0.0.1", at, index)
+		}, "Jan _2 15:04:05")
+	})
+	result := fileLogRun(t, content, "syslog")
+	want := fileLogBase.Add(2999 * time.Minute).Format("01-02T15:04:05")
+	last, _ := result.Metrics["log_last"].(string)
+	if result.Metrics["log_ordered"] != false || !strings.Contains(last, want) {
+		t.Fatalf("unordered syslog: %+v (last should end with %s)", result.Metrics, want)
+	}
+}
+
+func TestFileLogUnorderedJSONReportsTheRealLastTime(t *testing.T) {
+	content := fileLogLines(3000, func(index int) string {
+		return fileLogReversedMiddle(index, func(at string, index int) string {
+			return fmt.Sprintf(`{"time":"%s","level":"info","msg":"line %d"}`, at, index)
+		}, time.RFC3339)
+	})
+	result := fileLogRun(t, content, "app.log")
+	want := fileLogBase.Add(2999 * time.Minute).Format(time.RFC3339)
+	if result.Metrics["log_ordered"] != false || result.Metrics["log_last"] != want {
+		t.Fatalf("unordered json: %+v (want last %s)", result.Metrics, want)
+	}
+}
+
+func TestFileLogProbeWithoutTimestampKeepsTheTailTime(t *testing.T) {
+	content := fileLogLines(3000, func(index int) string {
+		if index >= 1100 && index < 2200 {
+			return fmt.Sprintf("    continuation without a clock %d", index)
+		}
+		at := fileLogBase.Add(time.Duration(index) * time.Second).Format("Jan _2 15:04:05")
+		return fmt.Sprintf("%s host sshd[%d]: Accepted publickey for deploy from 10.0.0.1", at, index)
+	})
+	result := fileLogRun(t, content, "syslog")
+	last, _ := result.Metrics["log_last"].(string)
+	if !strings.Contains(last, "T10:49:59") {
+		t.Fatalf("last must come from the end of the file: %+v", result.Metrics)
+	}
+}

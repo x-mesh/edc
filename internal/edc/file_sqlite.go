@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -119,12 +120,17 @@ func fileSQLiteEncoding(head []byte) string {
 // fileSQLiteTables는 mode=ro와 immutable=1로 연 연결 하나로 테이블 이름을 읽는다. immutable은 잠금을 잡지 않고 -wal, -shm,
 // -journal 파일을 만들지 않으며, 다른 프로그램이 잠근 파일에서도 기다리지 않는다. 대신 아직 checkpoint하지 않은 변경은 보지 못한다.
 func fileSQLiteTables(ctx context.Context, f *fileFacts) ([]string, int, error) {
-	// 연결하기 전에 일반 파일인지, 열 때까지 바뀌지 않았는지 본다.
+	// 연결하기 전에 일반 파일인지, 열 때까지 바뀌지 않았는지 본다. 읽는 동안 이 핸들을 쥐고 있다가 끝난 뒤 경로가 같은 파일을
+	// 가리키는지 다시 보므로, 헤더 사실과 다른 파일의 테이블 목록이 섞이지 않는다.
 	guard, err := fileOpenRegular(f)
 	if err != nil {
 		return nil, 0, err
 	}
-	guard.Close()
+	defer guard.Close()
+	guardInfo, err := guard.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
 
 	uri := url.URL{Scheme: "file", Path: f.RealPath, RawQuery: "mode=ro&immutable=1"}
 	db, err := sql.Open("sqlite", uri.String())
@@ -134,23 +140,30 @@ func fileSQLiteTables(ctx context.Context, f *fileFacts) ([]string, int, error) 
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 
-	const filter = "type='table' AND name NOT LIKE 'sqlite_%'"
-	var total int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE "+filter).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT name FROM sqlite_schema WHERE %s ORDER BY name LIMIT %d", filter, fileSQLiteMaxTables))
+	// 개수와 이름을 한 문장으로 읽는다. 따로 읽으면 그 사이에 스키마가 바뀐 파일에서 둘이 맞지 않는다.
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT name, count(*) OVER () FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%%' ORDER BY name LIMIT %d", fileSQLiteMaxTables))
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 	var names []string
+	total := 0
 	for rows.Next() {
 		var name string
-		if err := rows.Scan(&name); err != nil {
+		if err := rows.Scan(&name, &total); err != nil {
 			return nil, 0, err
 		}
 		names = append(names, name)
 	}
-	return names, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	current, err := f.Src.Stat(f.RealPath)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !os.SameFile(guardInfo, current) {
+		return nil, 0, errFileChanged
+	}
+	return names, total, nil
 }

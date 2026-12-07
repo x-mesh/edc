@@ -1,0 +1,30 @@
+# file 명령 attr 검사기의 ja 메시지.
+file:
+  attr:
+    title: "属性"
+    label:
+      xattr: "xattr"
+      selinux: "SELinuxラベル"
+      quarantine: "隔離"
+      flags: "フラグ"
+      acl: "ACL"
+    none: "なし"
+    xattr: "%s (%dバイト)"
+    xattr_unreadable: "%s (サイズを読めません)"
+    xattr_error: "読めません: %s"
+    more: "ほか%d件"
+    flags_unreported: "このファイルシステムは報告しません"
+    flag:
+      immutable: "変更不可"
+      append: "追記のみ"
+      uchg: "変更不可 (ユーザーフラグ)"
+      schg: "変更不可 (システムフラグ)"
+      uappnd: "追記のみ (ユーザーフラグ)"
+      sappnd: "追記のみ (システムフラグ)"
+    acl_not_decoded: "ACLがありますが解釈できません"
+    acl_not_read: "ACLを読めません: %s"
+    quarantine:
+      detail: "フラグ %s (%s)、保存 %s、取得元 %s"
+      raw: "ありますが解釈できません"
+    warning:
+      quarantine: "隔離 (quarantine) 属性が設定されています: %s"

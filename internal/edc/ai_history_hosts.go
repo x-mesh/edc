@@ -255,16 +255,21 @@ func (run *aiHistoryRun) printGroup(rows []aiHistoryHostRow, check string) {
 func (run *aiHistoryRun) printHostState(style textStyle, row aiHistoryHostRow) {
 	parts := []string{aiHistoryIndent, style.bad("✗"), "  ", T("observe.ai.history.group.status." + row.Status)}
 	if row.EdcVersion != "" {
-		parts = append(parts, "  edc "+row.EdcVersion)
+		parts = append(parts, "  edc "+aiHistoryRecordText(row.EdcVersion))
 	}
 	if row.Detail != "" {
-		parts = append(parts, "  ", style.dim(row.Detail))
+		parts = append(parts, "  ", style.dim(aiHistoryRecordText(row.Detail)))
 	}
 	run.line(parts...)
 }
 
 // printRemote prints a host report with the same view as the local command and reports whether it could read the report.
 func (run *aiHistoryRun) printRemote(row aiHistoryHostRow, check string) bool {
+	clean, ok := aiHistoryCleanReport(row.Report)
+	if !ok {
+		return false
+	}
+	row.Report = clean
 	var probe aiHistoryRemoteReport
 	if json.Unmarshal(row.Report, &probe) != nil {
 		return false
@@ -283,4 +288,31 @@ func (run *aiHistoryRun) printRemote(row aiHistoryHostRow, check string) bool {
 	}
 	run.printList(report)
 	return true
+}
+
+// aiHistoryCleanReport runs aiHistoryRecordText over every string of a remote report before edc prints it, so a host
+// cannot paint its own colours into the terminal of the caller. The JSON output keeps the report as the host sent it.
+func aiHistoryCleanReport(raw json.RawMessage) (json.RawMessage, bool) {
+	var value any
+	if json.Unmarshal(raw, &value) != nil {
+		return nil, false
+	}
+	var clean func(any) any
+	clean = func(value any) any {
+		switch typed := value.(type) {
+		case string:
+			return aiHistoryRecordText(typed)
+		case []any:
+			for index, item := range typed {
+				typed[index] = clean(item)
+			}
+		case map[string]any:
+			for key, item := range typed {
+				typed[key] = clean(item)
+			}
+		}
+		return value
+	}
+	data, err := json.Marshal(clean(value))
+	return data, err == nil
 }

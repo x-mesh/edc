@@ -2,6 +2,7 @@ package edc
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -311,5 +312,17 @@ func TestAIHistoryRenderListKeepsTheErrorBesideNotes(t *testing.T) {
 	run.printList(aiHistoryListReport{Since: aiHistoryRenderStart.Add(-time.Hour), Sessions: []aiHistoryRow{{ID: "0123456789abcdef", Tool: "claude", Error: "cannot read", Partial: true}}})
 	if got := out.String(); !strings.Contains(got, "cannot read") {
 		t.Fatalf("list dropped the error: %q", got)
+	}
+}
+
+func TestAIHistoryRemoteReportDropsColours(t *testing.T) {
+	var out bytes.Buffer
+	run := &aiHistoryRun{stdout: &out, now: aiHistoryRenderStart}
+	report := `{"schema_version":1,"status":"ok","since":"2026-12-01T09:00:00Z","sessions":[{"id":"0123456789abcdef","tool":"claude","project":"\u001b[31mred","error":"x\u001b[2J"}]}`
+	if !run.printRemote(aiHistoryHostRow{Host: "h", Status: aiHistoryHostOK, Report: json.RawMessage(report)}, "") {
+		t.Fatal("report not printed")
+	}
+	if got := out.String(); strings.Contains(got, "\x1b[31mred") || strings.Contains(got, "\x1b[2J") {
+		t.Fatalf("remote colour reached the terminal: %q", got)
 	}
 }

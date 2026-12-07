@@ -33,7 +33,7 @@ file:
     encrypted: "暗号化あり"
     not_encrypted: "暗号化なし"
     unknown_algorithm: "不明なアルゴリズム"
-    too_large: "証明書ファイルとしては大きすぎるため (上限 %d バイト) 読みません"
+    too_large: "証明書ファイルとしては大きすぎるため (上限 1 MiB) 読みません"
     none: "証明書も鍵も見つかりません"
     unreadable: "証明書として読めません: %s"
     warning:

@@ -1,9 +1,9 @@
 # English messages of the cert inspector of edc file.
 file:
   cert:
-    heading: "certificate"
-    title_certificate: "certificate %d of %d"
-    title_keys: "keys (%d)"
+    heading: "Certificate"
+    title_certificate: "Certificate %d of %d"
+    title_keys: "Keys (%d)"
     label:
       note: "note"
       subject: "subject"
@@ -33,7 +33,7 @@ file:
     encrypted: "encrypted"
     not_encrypted: "not encrypted"
     unknown_algorithm: "unknown algorithm"
-    too_large: "too large to be a certificate file (limit %d bytes), not parsed"
+    too_large: "too large to be a certificate file (limit 1 MiB), not parsed"
     none: "no certificate or key found"
     unreadable: "cannot read the file as a certificate: %s"
     warning:

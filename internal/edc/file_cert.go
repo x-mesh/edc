@@ -73,7 +73,7 @@ func fileCertInspect(ctx context.Context, f *fileFacts) fileOutput {
 	case errors.Is(err, errFileCertTooLarge):
 		return fileOutput{
 			Metrics:  map[string]any{"cert_too_large": true},
-			Sections: []fileSection{{Title: T("file.cert.heading"), Lines: []fileLine{{Label: T("file.cert.label.note"), Value: T("file.cert.too_large", checkCertMaxSize)}}}},
+			Sections: []fileSection{{Title: T("file.cert.heading"), Lines: []fileLine{{Label: T("file.cert.label.note"), Value: T("file.cert.too_large")}}}},
 		}
 	case err != nil:
 		return fileOutput{Warnings: []string{T("file.cert.unreadable", err.Error())}}

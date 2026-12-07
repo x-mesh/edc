@@ -33,7 +33,7 @@ file:
     encrypted: "암호화됨"
     not_encrypted: "암호화되지 않음"
     unknown_algorithm: "알 수 없는 알고리즘"
-    too_large: "인증서 파일이라 하기에는 너무 커서(상한 %d바이트) 읽지 않음"
+    too_large: "인증서 파일이라 하기에는 너무 커서(상한 1 MiB) 읽지 않음"
     none: "인증서나 키를 찾지 못함"
     unreadable: "인증서로 읽지 못함: %s"
     warning:

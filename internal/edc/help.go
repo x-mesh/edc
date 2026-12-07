@@ -965,6 +965,26 @@ var commandDocs = []commandDoc{
 		examples: []string{"edc pack app.log", "edc pack app.log.gz", "edc pack logs/", "edc pack logs.tar.gz", "edc pack -x backup.bin", "edc pack -l logs.tar.gz", "edc pack -v logs/", "edc pack -o all.tar.gz app.log conf/", "edc pack --gitignore --exclude '*.log' project/"},
 	},
 	{
+		name: "agents", group: "tool",
+		usage: []string{
+			"edc agents print",
+			"edc agents install [--local | --file PATH...] [--dry-run]",
+			"edc agents check [--local | --file PATH...] [--json]",
+		},
+		subcommands: []subcommandDoc{
+			{"print", "edc agents print"},
+			{"install", "edc agents install"},
+			{"check", "edc agents check"},
+		},
+		options: []optionDoc{
+			{"--local", "command.agents.option.local"},
+			{"--file PATH", "command.agents.option.file"},
+			{"--dry-run", "command.agents.option.dry_run"},
+			{"--json", "command.agents.option.json"},
+		},
+		examples: []string{"edc agents install", "edc agents install --local --dry-run", "edc agents check --json"},
+	},
+	{
 		name: "shell", group: "tool",
 		usage:    []string{"edc shell [zsh|bash] [--no-alias]"},
 		options:  []optionDoc{{"--no-alias", "command.shell.option.no_alias"}},

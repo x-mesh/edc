@@ -179,6 +179,8 @@ func Run(args []string, version string) int {
 		return runRemote(args[1:], version)
 	case "tunnel":
 		return runTunnel(args[1:], version)
+	case "agents":
+		return runAgents(args[1:])
 	case "shell":
 		return runShell(args[1:])
 	case "completion":

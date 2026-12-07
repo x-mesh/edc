@@ -360,6 +360,9 @@ _edc() {
               ;;
           esac
           ;;
+        agents)
+          _arguments '1:subcommand:(print install check)' '--local[저장소 루트의 파일]' '*--file[지침 파일]:path:_files' '--dry-run[쓰지 않고 출력]' '--json[JSON 출력]'
+          ;;
         completion)
           _arguments '1:shell:(zsh bash groups)'
           ;;
@@ -600,6 +603,10 @@ _edc() {
         *) COMPREPLY=($(compgen -W "--poll --count --json" -- "$cur")) ;;
       esac ;;
     shell) COMPREPLY=($(compgen -W "zsh bash --no-alias" -- "$cur")) ;;
+    agents)
+      if [[ $prev == --file ]]; then COMPREPLY=($(compgen -f -- "$cur"))
+      elif [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "print install check" -- "$cur"))
+      else COMPREPLY=($(compgen -W "--local --file --dry-run --json" -- "$cur")); fi ;;
     completion) COMPREPLY=($(compgen -W "zsh bash groups" -- "$cur")) ;;
     setup)
       if [[ $prev == --inventory || $prev == --recipe ]]; then COMPREPLY=($(compgen -f -- "$cur"))

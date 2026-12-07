@@ -1,0 +1,175 @@
+package edc
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func agentsRun(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := runAgentsWithIO(args, &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func agentsRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestAgentsInstallKeepsTextOutsideTheBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "CLAUDE.md")
+	if err := os.WriteFile(path, []byte("# Mine\n\nkeep this"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := agentsRun(t, "install", "--file", path); code != 0 || !strings.HasPrefix(stdout, "installed\t") {
+		t.Fatalf("install: code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	want := "# Mine\n\nkeep this\n\n" + agentsBlock()
+	if got := agentsRead(t, path); got != want {
+		t.Fatalf("file = %q", got)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", info.Mode().Perm())
+	}
+	if code, stdout, _ := agentsRun(t, "install", "--file", path); code != 0 || !strings.HasPrefix(stdout, "unchanged\t") {
+		t.Fatalf("second install: code = %d, stdout = %q", code, stdout)
+	}
+	if code, stdout, _ := agentsRun(t, "check", "--file", path); code != 0 || !strings.HasPrefix(stdout, "ok\t") {
+		t.Fatalf("check: code = %d, stdout = %q", code, stdout)
+	}
+
+	old := strings.Replace(agentsBlock(), agentsBeginPrefix+"2 ", agentsBeginPrefix+"9 ", 1)
+	old = strings.Replace(old, "## Search and diagnosis (edc)", "## old text", 1)
+	if err := os.WriteFile(path, []byte("before\n"+old+"after\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ := agentsRun(t, "check", "--file", path)
+	if code != 1 || !strings.HasPrefix(stdout, "drift\t") || !strings.Contains(stdout, "v9, want v2") || !strings.Contains(stdout, "edc agents install --file") {
+		t.Fatalf("drift check: code = %d, stdout = %q", code, stdout)
+	}
+	if code, stdout, _ := agentsRun(t, "install", "--file", path); code != 0 || !strings.HasPrefix(stdout, "updated\t") {
+		t.Fatalf("update: code = %d, stdout = %q", code, stdout)
+	}
+	if got := agentsRead(t, path); got != "before\n"+agentsBlock()+"after\n" {
+		t.Fatalf("updated file = %q", got)
+	}
+}
+
+func TestAgentsRefusesBrokenMarkersAndDryRunWritesNothing(t *testing.T) {
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "broken.md")
+	text := agentsBlock() + agentsBlock()
+	if err := os.WriteFile(broken, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := agentsRun(t, "install", "--file", broken); code != 2 || !strings.Contains(stderr, "edc:agents") {
+		t.Fatalf("broken: code = %d, stderr = %q", code, stderr)
+	}
+	if agentsRead(t, broken) != text {
+		t.Fatal("install changed a file with broken markers")
+	}
+	missing := filepath.Join(dir, "new", "AGENTS.md")
+	if code, stdout, _ := agentsRun(t, "install", "--dry-run", "--file", missing); code != 0 || !strings.Contains(stdout, "installed") {
+		t.Fatalf("dry run: code = %d, stdout = %q", code, stdout)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("dry run wrote %s: %v", missing, err)
+	}
+}
+
+func TestAgentsDefaultsToInstalledAgentGlobalFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := agentsRun(t, "install")
+	if code != 0 || !strings.Contains(stdout, "skipped\t"+filepath.Join(home, ".codex", "AGENTS.md")) {
+		t.Fatalf("install: code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if agentsRead(t, filepath.Join(home, ".claude", "CLAUDE.md")) != agentsBlock() {
+		t.Fatal("global CLAUDE.md has no block")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codex")); !os.IsNotExist(err) {
+		t.Fatalf("install created ~/.codex: %v", err)
+	}
+	code, stdout, _ = agentsRun(t, "check", "--json")
+	var report struct {
+		SchemaVersion int            `json:"schema_version"`
+		Files         []agentsTarget `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil || code != 0 || report.SchemaVersion != 1 || len(report.Files) != 2 {
+		t.Fatalf("check json: code = %d, stdout = %q, err = %v", code, stdout, err)
+	}
+	if report.Files[0].State != "ok" || report.Files[0].Have != agentsBlockVersion || report.Files[1].State != "skipped" {
+		t.Fatalf("files = %+v", report.Files)
+	}
+}
+
+func TestAgentsLocalSkipsClaudeFileThatImportsAgents(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "CLAUDE.md"), []byte("@AGENTS.md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "internal", "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	if code, stdout, stderr := agentsRun(t, "install", "--local"); code != 0 || !strings.Contains(stdout, "skipped\t"+filepath.Join(root, "CLAUDE.md")) {
+		t.Fatalf("install: code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if agentsRead(t, filepath.Join(root, "CLAUDE.md")) != "@AGENTS.md\n" || agentsRead(t, filepath.Join(root, "AGENTS.md")) != agentsBlock() {
+		t.Fatal("local install wrote the wrong files")
+	}
+}
+
+func TestAgentsRejectsBadArguments(t *testing.T) {
+	for _, args := range [][]string{nil, {"remove"}, {"print", "--local"}, {"install", "--local", "--file", "x"}, {"check", "extra"}, {"install", "--json"}} {
+		if code, _, stderr := agentsRun(t, args...); code != 2 || stderr == "" {
+			t.Errorf("%q: code = %d, stderr = %q", args, code, stderr)
+		}
+	}
+}
+
+// 블록이 가리키는 edc 명령과 옵션이 실제 도움말에 있는지 확인한다. 명령이 바뀌면 블록이 틀린 지시를 남긴다.
+func TestAgentsBlockNamesRealCommandsAndOptions(t *testing.T) {
+	block := agentsBlock()
+	commands := regexp.MustCompile("`edc ([a-z]+)([^`]*)`").FindAllStringSubmatch(block, -1)
+	if len(commands) < 5 {
+		t.Fatalf("block names %d commands", len(commands))
+	}
+	for _, command := range commands {
+		if command[1] == "help" {
+			continue
+		}
+		doc, ok := findCommandDoc(command[1])
+		if !ok {
+			t.Errorf("block names unknown command edc %s", command[1])
+			continue
+		}
+		// --json, --timeout, -v, --redact는 모든 명령이 받는 공통 옵션이라 명령마다의 usage에 없다.
+		known := strings.Join(doc.usage, " ") + " --json --timeout -v --verbose --redact"
+		for _, option := range doc.options {
+			known += " " + option.flag
+		}
+		for _, word := range strings.Fields(command[2]) {
+			if strings.HasPrefix(word, "-") && word != "--" && !strings.Contains(known, word) {
+				t.Errorf("edc %s has no option %s", command[1], word)
+			}
+		}
+	}
+}

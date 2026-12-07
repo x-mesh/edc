@@ -115,13 +115,19 @@ func fileSkipped(path, summary string) fileEntry {
 func fileExamine(ctx context.Context, path string, src *fileSources, settings fileSettings) fileEntry {
 	started := time.Now()
 	entry := fileEntry{result: Result{Probe: fileProbeID, StartedAt: started.UTC(), Metrics: map[string]interface{}{"path": path}}}
+	fileExamineInto(ctx, &entry, src, settings)
+	entry.result.DurationMS = time.Since(started).Milliseconds()
+	return entry
+}
+
+func fileExamineInto(ctx context.Context, entry *fileEntry, src *fileSources, settings fileSettings) {
 	result := &entry.result
-	defer func() { result.DurationMS = time.Since(started).Milliseconds() }()
+	path, _ := result.Metrics["path"].(string)
 	facts, err := fileIdentify(path, src)
 	if err != nil {
 		result.Status, result.Summary = StatusFail, err.Error()
 		result.Error = &DiagnosticError{Kind: "lstat", Message: err.Error()}
-		return entry
+		return
 	}
 	facts.Single, facts.Full, facts.Hash, facts.Verbose, facts.Redact = settings.single, settings.full, settings.hash, settings.verbose, settings.redact
 	result.Metrics["kind"] = facts.Kind
@@ -135,7 +141,7 @@ func fileExamine(ctx context.Context, path string, src *fileSources, settings fi
 			result.Warnings = append(result.Warnings, problem)
 		}
 	}
-	fileExamineHead(facts, result, &entry)
+	fileExamineHead(facts, result, entry)
 	fileRunInspectors(ctx, facts, result, &entry.sections)
 	result.Summary = fileSummary(facts)
 	result.Status = StatusPass
@@ -145,7 +151,6 @@ func fileExamine(ctx context.Context, path string, src *fileSources, settings fi
 	if result.Error != nil {
 		result.Status = StatusFail
 	}
-	return entry
 }
 
 // fileIdentify는 파일을 열지 않고 경로의 정체를 읽는다. Lstat이 실패하면 그 오류다.
@@ -286,7 +291,7 @@ func printFileBlock(writer io.Writer, entry fileEntry, style textStyle) {
 		return
 	}
 	line(T("file.label.kind"), T("file.kind."+kind))
-	if real, ok := result.Metrics["real_path"].(string); ok && real != path {
+	if real, ok := result.Metrics["real_path"].(string); ok {
 		line(T("file.label.real_path"), real)
 	}
 	if chain, ok := result.Metrics["symlink_chain"].([]fileLinkHop); ok {
@@ -323,7 +328,11 @@ func printFileBlock(writer io.Writer, entry fileEntry, style textStyle) {
 	for _, warning := range result.Warnings {
 		fmt.Fprintln(writer, "  "+style.warn(T("file.label.warning")+":")+" "+viewSanitize(warning))
 	}
-	if result.Next != "" {
-		fmt.Fprintln(writer, "  "+style.kv(T("file.label.next"), style.command(viewSanitize(result.Next))))
+	next, _ := result.Metrics["next"].([]string)
+	if len(next) == 0 && result.Next != "" {
+		next = []string{result.Next}
+	}
+	for _, command := range next {
+		fmt.Fprintln(writer, "  "+style.kv(T("file.label.next"), style.command(viewSanitize(command))))
 	}
 }

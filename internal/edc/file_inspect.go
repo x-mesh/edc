@@ -3,6 +3,7 @@ package edc
 import (
 	"context"
 	"io/fs"
+	"slices"
 	"sort"
 )
 
@@ -112,7 +113,11 @@ func fileRunInspectors(ctx context.Context, f *fileFacts, result *Result, sectio
 				result.Warnings = append(result.Warnings, inspector.Name+": "+output.Fail)
 			}
 		}
-		next = append(next, output.Next...)
+		for _, command := range output.Next {
+			if !slices.Contains(next, command) {
+				next = append(next, command)
+			}
+		}
 	}
 	if len(next) > 0 {
 		result.Metrics["next"] = next

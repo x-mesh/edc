@@ -67,6 +67,7 @@ func fileTestOne(t *testing.T, report Report) Result {
 }
 
 func TestFileIdentityRegularFile(t *testing.T) {
+	fileTestInspectors(t)
 	path := fileTestWrite(t, t.TempDir(), "a.txt", []byte("hello\n"))
 	code, report := fileTestJSON(t, nil, path)
 	result := fileTestOne(t, report)
@@ -83,6 +84,7 @@ func TestFileIdentityRegularFile(t *testing.T) {
 }
 
 func TestFileIdentityDirectory(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	_, report := fileTestJSON(t, nil, dir)
 	if result := fileTestOne(t, report); result.Metrics["kind"] != "directory" || result.Status != StatusPass {
@@ -105,6 +107,7 @@ func fileTestChain(t *testing.T, result Result) []map[string]interface{} {
 }
 
 func TestFileIdentitySymlinkChainOfThreeHops(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	target := fileTestWrite(t, dir, "real.txt", []byte("x"))
 	for _, link := range [][2]string{{"real.txt", "l1"}, {"l1", "l2"}, {filepath.Join(dir, "l2"), "l3"}} {
@@ -131,6 +134,7 @@ func TestFileIdentitySymlinkChainOfThreeHops(t *testing.T) {
 }
 
 func TestFileIdentityBrokenLink(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	link := filepath.Join(dir, "broken")
 	if err := os.Symlink("missing", link); err != nil {
@@ -147,6 +151,7 @@ func TestFileIdentityBrokenLink(t *testing.T) {
 }
 
 func TestFileIdentityLinkLoop(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
 	if err := os.Symlink("b", a); err != nil {
@@ -167,6 +172,7 @@ func TestFileIdentityLinkLoop(t *testing.T) {
 }
 
 func TestFileIdentityMissingPathNextToAGoodOne(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	good := fileTestWrite(t, dir, "good", []byte("x"))
 	missing := filepath.Join(dir, "missing")
@@ -184,6 +190,7 @@ func TestFileIdentityMissingPathNextToAGoodOne(t *testing.T) {
 }
 
 func TestFileIdentityFIFOReturnsWithoutOpening(t *testing.T) {
+	fileTestInspectors(t)
 	fifo := filepath.Join(t.TempDir(), "pipe")
 	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
 		t.Skip("mkfifo:", err)
@@ -210,6 +217,7 @@ func TestFileIdentityFIFOReturnsWithoutOpening(t *testing.T) {
 }
 
 func TestFileIdentityStuckPathIsSkippedAfterTheTimeout(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	good := fileTestWrite(t, dir, "good", []byte("x"))
 	stuck, later := filepath.Join(dir, "stuck"), filepath.Join(dir, "later")
@@ -244,6 +252,7 @@ func TestFileIdentityStuckPathIsSkippedAfterTheTimeout(t *testing.T) {
 }
 
 func TestFileIdentityEscapeBytesInANameAreNotWrittenRaw(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	path := fileTestWrite(t, dir, "bad\x1b[2Jname", []byte("x"))
 	other := fileTestWrite(t, dir, "other", []byte("y"))
@@ -260,6 +269,7 @@ func TestFileIdentityEscapeBytesInANameAreNotWrittenRaw(t *testing.T) {
 }
 
 func TestFileIdentityTerminalShowsABlockForOnePathAndALineForEach(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	one := fileTestWrite(t, dir, "one.txt", []byte("1"))
 	two := filepath.Join(dir, "two")
@@ -280,6 +290,7 @@ func TestFileIdentityTerminalShowsABlockForOnePathAndALineForEach(t *testing.T) 
 }
 
 func TestFileIdentityJSONDecodesIntoTheReport(t *testing.T) {
+	fileTestInspectors(t)
 	path := fileTestWrite(t, t.TempDir(), "a", []byte("x"))
 	_, report := fileTestJSON(t, nil, path)
 	if report.SchemaVersion == "" || report.Tool.Name != "edc" || report.Summary.Pass != 1 {
@@ -288,7 +299,52 @@ func TestFileIdentityJSONDecodesIntoTheReport(t *testing.T) {
 }
 
 func TestFileIdentityNeedsAPath(t *testing.T) {
+	fileTestInspectors(t)
 	if code, _ := fileTestTerminal(t, nil); code != 2 {
 		t.Fatalf("exit %d", code)
+	}
+}
+
+func TestFileIdentityMeasuresTheDuration(t *testing.T) {
+	fileTestInspectors(t)
+	path := fileTestWrite(t, t.TempDir(), "a", []byte("x"))
+	src := defaultFileSources()
+	src.Lstat = func(name string) (os.FileInfo, error) {
+		time.Sleep(30 * time.Millisecond)
+		return os.Lstat(name)
+	}
+	_, report := fileTestJSON(t, src, path)
+	if result := fileTestOne(t, report); result.DurationMS < 20 {
+		t.Fatalf("duration_ms %d", result.DurationMS)
+	}
+}
+
+func TestFileIdentityRunsThroughTheCommandTable(t *testing.T) {
+	fileTestInspectors(t)
+	fileTestEnglish(t)
+	missing := filepath.Join(t.TempDir(), "missing")
+	if code := Run([]string{"file", "--json", filepath.Join(t.TempDir(), "r.json"), missing}, "test"); code != 1 {
+		t.Fatalf("edc file on a missing path exits %d, want 1", code)
+	}
+}
+
+func TestFileIdentityCompletionOffersPathsAndOptions(t *testing.T) {
+	for name, script := range map[string]string{"zsh": zshCompletion, "bash": bashCompletion} {
+		start := strings.Index(script, "    file)")
+		if start < 0 {
+			start = strings.Index(script, "        file)")
+		}
+		if start < 0 {
+			t.Fatalf("%s completion has no file block", name)
+		}
+		block, _, _ := strings.Cut(script[start:], ";;")
+		for _, want := range []string{"--full", "--hash"} {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s file completion misses %s: %q", name, want, block)
+			}
+		}
+		if !strings.Contains(block, "_files") && !strings.Contains(block, "compgen -f") {
+			t.Errorf("%s file completion does not complete paths: %q", name, block)
+		}
 	}
 }

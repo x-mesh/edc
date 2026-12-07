@@ -190,13 +190,31 @@ func fileDetectType(head []byte) (kind, detail string, magic fileMagic) {
 	if bytes.HasPrefix(head, []byte("#!")) {
 		return "script", fileScriptInterpreter(head), fileMagic{0, 2}
 	}
-	if index := bytes.Index(head, []byte("-----BEGIN ")); index >= 0 {
+	if index := filePEMBegin(head); index >= 0 {
 		rest := head[index+len("-----BEGIN "):]
 		if end := bytes.Index(rest, []byte("-----")); end > 0 && bytes.IndexByte(rest[:end], '\n') < 0 {
 			return "pem", string(rest[:end]), fileMagic{index, len("-----BEGIN ") + end + len("-----")}
 		}
 	}
 	return "text", "", fileMagic{}
+}
+
+// filePEMBegin은 줄 맨 앞에 있는 첫 BEGIN 표시의 위치다. JSON 문자열이나 YAML 블록 안에 든 PEM은 그 설정 파일의 값이라
+// pem으로 보지 않는다. 인증서 묶음 앞의 주석 줄은 건너뛴다.
+func filePEMBegin(head []byte) int {
+	marker := []byte("-----BEGIN ")
+	for offset := 0; offset < len(head); {
+		index := bytes.Index(head[offset:], marker)
+		if index < 0 {
+			return -1
+		}
+		index += offset
+		if index == 0 || head[index-1] == '\n' {
+			return index
+		}
+		offset = index + len(marker)
+	}
+	return -1
 }
 
 func fileELFDetail(head []byte) string {

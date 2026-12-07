@@ -74,7 +74,7 @@ func TestFileInspectorDriverRunsInOrderAndMergesOutput(t *testing.T) {
 	calls = nil
 	_, output := fileTestTerminal(t, nil, path)
 	first, second := strings.Index(output, "First section"), strings.Index(output, "Second section")
-	if first < 0 || second < first || !strings.Contains(output, "second label") || strings.Contains(output, "\x1b") {
+	if first < 0 || second < first || !strings.Contains(output, "second label") || !strings.Contains(output, "edc second") || strings.Contains(output, "\x1b") {
 		t.Fatalf("terminal output:\n%s", output)
 	}
 }
@@ -106,8 +106,8 @@ func TestFileInspectorNotMeasuredListsAreJoined(t *testing.T) {
 	if len(listed) != 2 || result.Status != StatusPass {
 		t.Fatalf("result: %+v", result)
 	}
-	if !strings.HasPrefix(result.Next, "edc file --full ") {
-		t.Fatalf("next: %q", result.Next)
+	if next, _ := result.Metrics["next"].([]interface{}); !strings.HasPrefix(result.Next, "edc file --full ") || len(next) != 1 {
+		t.Fatalf("the same command is listed once: %q %#v", result.Next, result.Metrics["next"])
 	}
 }
 

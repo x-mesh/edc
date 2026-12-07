@@ -550,6 +550,7 @@ var commandDocs = []commandDoc{
 		options: []optionDoc{
 			{"--full", "command.file.option.full"},
 			{"--hash", "command.file.option.hash"},
+			{"--timeout 10s", "option.timeout"},
 		},
 		usesCommon: true,
 		examples:   []string{"edc file /usr/bin/ssh", "edc file --hash edc_linux_amd64.tar.gz", "edc file --full /var/log/syslog", "edc file /etc/hosts /etc/resolv.conf", "edc file /etc/hosts --json -"},

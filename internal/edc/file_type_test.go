@@ -13,6 +13,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"os"
@@ -130,6 +131,7 @@ func TestFileTypeDetectsEachTypeFromContent(t *testing.T) {
 }
 
 func TestFileTypeShortAndEmptyFiles(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	for _, row := range []struct {
 		name, want string
@@ -148,6 +150,7 @@ func TestFileTypeShortAndEmptyFiles(t *testing.T) {
 }
 
 func TestFileTypeExtensionMismatchWarns(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	elf := append([]byte("\x7fELF\x02\x01\x01"), make([]byte, 57)...)
 	for _, row := range []struct {
@@ -228,6 +231,7 @@ func TestFileTypeDumpPaintsTheMagicRange(t *testing.T) {
 }
 
 func TestFileTypePrivateKeyBytesNeverLeave(t *testing.T) {
+	fileTestInspectors(t)
 	key := fileTestPrivateKey(t)
 	path := fileTestWrite(t, t.TempDir(), "server.key", key)
 	block, _ := pem.Decode(key)
@@ -237,6 +241,7 @@ func TestFileTypePrivateKeyBytesNeverLeave(t *testing.T) {
 		_, output := fileTestTerminal(t, nil, args...)
 		_, report := fileTestJSON(t, nil, args...)
 		result := fileTestOne(t, report)
+		encoded, _ := json.Marshal(report)
 		head, _ := result.Metrics["head_hex"].(string)
 		shown, _ := hex.DecodeString(head)
 		if string(shown) != "-----BEGIN PRIVATE KEY-----" || result.Metrics["type"] != "pem" {
@@ -247,7 +252,7 @@ func TestFileTypePrivateKeyBytesNeverLeave(t *testing.T) {
 		}
 		dump := strings.ToLower(output)
 		for _, secret := range secrets {
-			if strings.Contains(output, secret) || strings.Contains(dump, secret) || strings.Contains(head, secret) {
+			if strings.Contains(output, secret) || strings.Contains(dump, secret) || strings.Contains(string(encoded), secret) {
 				t.Fatalf("%v leaks %q:\n%s", args, secret, output)
 			}
 		}
@@ -255,6 +260,7 @@ func TestFileTypePrivateKeyBytesNeverLeave(t *testing.T) {
 }
 
 func TestFileTypeRedactOmitsTheDump(t *testing.T) {
+	fileTestInspectors(t)
 	path := fileTestWrite(t, t.TempDir(), ".env", []byte("TOKEN=secret-value\n"))
 	_, report := fileTestJSON(t, nil, "--redact", path)
 	if _, ok := fileTestOne(t, report).Metrics["head_hex"]; ok {
@@ -267,6 +273,7 @@ func TestFileTypeRedactOmitsTheDump(t *testing.T) {
 }
 
 func TestFileTypeFIFOSwappedAfterLstatIsNotRead(t *testing.T) {
+	fileTestInspectors(t)
 	dir := t.TempDir()
 	regular := fileTestWrite(t, dir, "regular", []byte("hello"))
 	fifo := filepath.Join(dir, "swapped")
@@ -302,5 +309,27 @@ func TestFileTypeFIFOSwappedAfterLstatIsNotRead(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("edc file blocked on the swapped FIFO")
+	}
+}
+
+func TestFileTypePEMNeedsTheMarkerAtALineStart(t *testing.T) {
+	fileTestInspectors(t)
+	dir := t.TempDir()
+	key := strings.ReplaceAll(string(fileTestPrivateKey(t)), "\n", "\\n")
+	jsonPath := fileTestWrite(t, dir, "service.json", []byte(`{"type": "service_account", "private_key": "`+key+`"}`))
+	yamlPath := fileTestWrite(t, dir, "values.yaml", []byte("tls:\n  cert: |\n    -----BEGIN CERTIFICATE-----\n    MIIB\n    -----END CERTIFICATE-----\n"))
+	bundle := fileTestWrite(t, dir, "cert.pem", []byte("# bundle\n# from the vendor\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"))
+	for path, want := range map[string]string{jsonPath: "text", yamlPath: "text", bundle: "pem"} {
+		_, report := fileTestJSON(t, nil, path)
+		result := fileTestOne(t, report)
+		if result.Metrics["type"] != want || result.Status != StatusPass {
+			t.Errorf("%s: %+v", filepath.Base(path), result)
+		}
+	}
+	_, report := fileTestJSON(t, nil, "-v", jsonPath)
+	result := fileTestOne(t, report)
+	head, _ := hex.DecodeString(result.Metrics["head_hex"].(string))
+	if result.Metrics["head_hidden"] != true || !strings.HasSuffix(string(head), "PRIVATE KEY-----") {
+		t.Fatalf("a key inside JSON is still cut: %q %+v", head, result.Metrics)
 	}
 }

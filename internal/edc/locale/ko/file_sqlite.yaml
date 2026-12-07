@@ -2,6 +2,7 @@
 file:
   sqlite:
     title: "SQLite"
+    bytes: "%d바이트"
     page_size: "페이지 크기"
     journal: "저널 모드"
     encoding: "텍스트 인코딩"

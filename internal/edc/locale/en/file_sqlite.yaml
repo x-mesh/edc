@@ -2,6 +2,7 @@
 file:
   sqlite:
     title: "SQLite"
+    bytes: "%d bytes"
     page_size: "page size"
     journal: "journal mode"
     encoding: "text encoding"

@@ -48,7 +48,7 @@ func fileSQLiteInspect(ctx context.Context, f *fileFacts) fileOutput {
 			encoding = T("file.sqlite.encoding_unknown")
 		}
 		lines = append(lines,
-			fileLine{T("file.sqlite.page_size"), fmt.Sprint(pageSize)},
+			fileLine{T("file.sqlite.page_size"), T("file.sqlite.bytes", pageSize)},
 			fileLine{T("file.sqlite.journal"), journalText},
 			fileLine{T("file.sqlite.encoding"), encoding})
 	} else {

@@ -1,7 +1,7 @@
 # English messages of the log inspector of the file command.
 file:
   log:
-    title: "log"
+    title: "Log"
     format: "format"
     first: "first timestamp"
     last: "last timestamp"

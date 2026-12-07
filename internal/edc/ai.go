@@ -46,6 +46,8 @@ func runAI(args []string, version string) int {
 			return runAISessions(args[1:])
 		case "agents":
 			return runAIAgents(args[1:])
+		case "history":
+			return runAIHistory(args[1:], version)
 		}
 	}
 	set := newFlagSet("ai")

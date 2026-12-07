@@ -226,7 +226,7 @@ The existing `edc alias [zsh|bash] [--plain]` and `edc completion <zsh|bash>` co
 
 ## AI agent instructions
 
-`edc agents install` adds a block to the instruction files of AI coding agents. The block tells the agent to search code with `edc search` and `edc grep` instead of mgrep or another semantic-search CLI. It also tells the agent to check hosts and networks with read-only commands such as `edc doctor`, `edc check`, and `edc listen`, and gives the JSON fields and exit codes. It forbids commands that change the host unless the user asks. Print the block with `edc agents print`.
+`edc agents install` adds a block to the instruction files of AI coding agents. The block tells the agent to search code with `edc search` and `edc grep` instead of mgrep or another semantic-search CLI. It also tells the agent to check hosts and networks with read-only commands such as `edc doctor`, `edc check`, and `edc listen`, and gives the JSON fields and exit codes. It forbids commands that change the host unless the user asks. The block also tells the agent to analyze past Claude Code and Codex sessions with `edc ai history` instead of parsing the session records by hand. See [AI session history](monitoring.md#ai-session-history). Print the block with `edc agents print`.
 
 ```sh
 edc agents install              # ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
@@ -235,3 +235,5 @@ edc agents check                # exit 1 when a block is missing, old, or edited
 ```
 
 Without `--local` or `--file PATH`, edc uses the global files. If the directory of an agent does not exist, edc skips its file. With `--local`, edc skips `CLAUDE.md` when it contains the line `@AGENTS.md`, because Claude Code then reads the block from `AGENTS.md`. `install` changes only the text between the `edc:agents` markers. It refuses a file with broken or repeated markers. Use `--dry-run` to see the change before edc writes it.
+
+When edc adds a section to the block, the block gets a new version. `edc agents check` reports a block of an older version as drift, for example `v2, want v3`. Run `edc agents install` to update it.

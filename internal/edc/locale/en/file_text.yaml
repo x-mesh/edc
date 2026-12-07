@@ -1,0 +1,35 @@
+# English messages of the text and hash inspectors of the file command.
+file:
+  text:
+    "title": "Text"
+    "label":
+      "encoding": "encoding"
+      "bom": "byte order mark"
+      "line_endings": "line endings"
+      "lines": "lines"
+      "final_newline": "final newline"
+      "longest_line": "longest line"
+      "syntax": "syntax"
+    "bom":
+      "none": "none"
+      "utf-8": "UTF-8"
+      "utf-16le": "UTF-16 little endian"
+      "utf-16be": "UTF-16 big endian"
+    "endings":
+      "none": "no line ending"
+      "lf": "LF"
+      "crlf": "CRLF"
+      "cr": "CR"
+      "mixed": "mixed"
+    "counts": "LF %d, CRLF %d, CR %d"
+    "final_newline":
+      "true": "yes"
+      "false": "no"
+    "longest_line": "%d bytes, line %d"
+    "timeout": "not read to the end: the time limit ran out"
+    "unreadable": "cannot read the file: %s"
+    "syntax_ok": "%s: no syntax error"
+    "syntax_error_line": "%s syntax error at line %d: %s"
+    "syntax_error": "%s syntax error: %s"
+    "syntax_too_large": "not checked: the file is larger than the syntax check limit"
+    "syntax_skipped": "syntax not checked"

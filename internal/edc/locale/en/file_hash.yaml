@@ -1,0 +1,13 @@
+# English messages of the text and hash inspectors of the file command.
+file:
+  hash:
+    "title": "Hash"
+    "label":
+      "sha256": "sha256"
+      "checksums": "checksums"
+    "skip_list": "not computed: this is the checksum list (%s) itself"
+    "not_regular": "not computed: %s is not a regular file"
+    "unreadable": "cannot compute the sha256: %s"
+    "no_entry": "no entry for this file in %s"
+    "match": "matches %s"
+    "mismatch": "%s lists a different sha256 (%s), the file has %s"

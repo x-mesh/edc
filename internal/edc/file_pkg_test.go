@@ -169,6 +169,24 @@ func TestFilePackageDpkgConffileSurvivesAnUnreadableMd5sums(t *testing.T) {
 	}
 }
 
+func TestFilePackageOwnerLookupFollowsTheDeadline(t *testing.T) {
+	root := filePkgTestRoot(t)
+	path := filePkgTestWrite(t, root, "/usr/bin/tool", "hello\n")
+	filePkgTestDpkg(t, root, "tool-pkg", "/usr/bin/tool\n", filePkgHelloMD5+"  usr/bin/tool\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f := fileTestFacts(t, path)
+	f.Single = true
+	out := filePkgInspector.Inspect(ctx, f)
+	info := filePkgTestPackage(t, out)
+	text := filePkgTestText(out)
+	listed, _ := out.Metrics[fileNotMeasuredKey].([]string)
+	if info["compared"] != false || info["name"] != "" || strings.Contains(text, "no dpkg package owns") ||
+		!strings.Contains(text, "the owner lookup did not finish within the time limit") || len(listed) != 1 || listed[0] != "package: timeout" {
+		t.Fatalf("package: %#v not_measured %v text %s", info, listed, text)
+	}
+}
+
 func TestFilePackageDpkgDivertedIsNotCompared(t *testing.T) {
 	root := filePkgTestRoot(t)
 	path := filePkgTestWrite(t, root, "/usr/bin/tool", "changed\n")

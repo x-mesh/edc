@@ -15,6 +15,7 @@ file:
     no_checksum: "%s パッケージのファイル、チェックサムの記録なし"
     diverted: "パスが付け替えられているため比較しません"
     not_compared: "比較できません: %s"
+    owner_timeout: "制限時間内に所有パッケージを特定できません"
     no_digest: "rpm がダイジェストを読めません"
     no_attribute: "rpm が属性を読めません"
     record_too_large: "dpkg の記録が読み取り上限より大きい"

@@ -15,6 +15,7 @@ file:
     no_checksum: "owned by %s, no checksum recorded"
     diverted: "diverted, not compared"
     not_compared: "not compared: %s"
+    owner_timeout: "the owner lookup did not finish within the time limit"
     no_digest: "rpm cannot read the digest"
     no_attribute: "rpm cannot read an attribute"
     record_too_large: "the dpkg record is larger than the read limit"

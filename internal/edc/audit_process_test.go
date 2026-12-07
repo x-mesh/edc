@@ -1,6 +1,8 @@
 package edc
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -250,5 +252,26 @@ func TestAuditPreloadNamesTheOwningPackage(t *testing.T) {
 	file := auditProcessPreload(auditFacts{Processes: auditProcesses{PreloadFile: []string{"/lib/libsnoopy.so"}}})
 	if file.Summary != T("audit.proc.preload_file", 1) || file.Evidence[0].Value != "/etc/ld.so.preload  /lib/libsnoopy.so" {
 		t.Fatalf("file = %+v", file)
+	}
+}
+
+func TestAuditDpkgOwnersContextStopsWhenTheContextEnds(t *testing.T) {
+	root := t.TempDir()
+	list := filepath.Join(root, "var/lib/dpkg/info/libc6.list")
+	if err := os.MkdirAll(filepath.Dir(list), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(list, []byte("/usr/lib/libc.so.6\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	owners, found, err := auditDpkgOwnersContext(ctx, auditSources{root: root}, []string{"/usr/lib/libc.so.6"})
+	if !errors.Is(err, context.Canceled) || !found || owners != nil {
+		t.Fatalf("owners %v found %v err %v", owners, found, err)
+	}
+	owners, found, err = auditDpkgOwnersContext(context.Background(), auditSources{root: root}, []string{"/usr/lib/libc.so.6"})
+	if err != nil || !found || owners["/usr/lib/libc.so.6"] != "libc6" {
+		t.Fatalf("owners %v found %v err %v", owners, found, err)
 	}
 }

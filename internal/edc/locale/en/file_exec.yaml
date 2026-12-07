@@ -1,0 +1,38 @@
+# English messages of the file exec inspector.
+file:
+  exec:
+    title: "Executable"
+    label:
+      format: "format"
+      arch: "architecture"
+      bits: "word size"
+      byte_order: "byte order"
+      kind: "object type"
+      linkage: "linkage"
+      interpreter: "interpreter"
+      needed: "needed libraries"
+      go: "Go version"
+      go_module: "Go module"
+      go_vcs: "Go revision"
+      go_target: "Go target"
+    format:
+      elf: "ELF"
+      macho: "Mach-O"
+    byte_order:
+      little: "little endian"
+      big: "big endian"
+    kind:
+      executable: "executable"
+      pie_or_shared: "position-independent executable or shared object"
+      relocatable: "relocatable object"
+      core: "core dump"
+      shared_library: "shared library"
+      bundle: "bundle"
+      other: "other"
+    linkage:
+      static: "static"
+      dynamic: "dynamic"
+    needed_all: "%s (%d)"
+    needed_more: "%s (first %d of %d)"
+    modified: "(modified)"
+    unreadable: "header found, details not readable: %s"

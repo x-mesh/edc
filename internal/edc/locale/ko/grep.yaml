@@ -1,6 +1,17 @@
 # grep 명령의 한국어 메시지.
 grep:
   failed: "edc search: %v"
+  web:
+    token_missing: "defaults.search.mesh_url이 설정됐지만 %s와 defaults.search.mesh_token 어디에도 search-mesh 게이트웨이 토큰이 없습니다"
+    tavily_limit: "Tavily를 쓰는 search-mesh는 결과를 최대 %d개까지 돌려줍니다. -m을 줄이세요"
+    unauthorized: "search-mesh가 %s의 게이트웨이 토큰을 거부했습니다 (HTTP 401)"
+    exhausted: "search-mesh: %s 계정의 크레딧이 모두 소진됐습니다. %s부터 다시 쓸 수 있습니다"
+    status: "search-mesh가 HTTP %d를 돌려줬습니다: %s"
+    failed: "search-mesh 요청 실패: %v"
+    bad_response: "search-mesh 응답을 읽지 못했습니다: %v"
+    too_large: "search-mesh 응답이 %d MiB보다 큽니다"
+    unsafe: "다른 사용자가 고칠 수 있는 설정 파일의 defaults.search.mesh_url로는 SEARCH_MESH_TOKEN을 보내지 않습니다: %v"
+    provider_without_mesh: "--provider는 defaults.search.mesh_url이 있어야 씁니다. 설정이 없으면 --web은 DuckDuckGo URL을 출력합니다"
   model:
     embedding_progress: "코드 조각 벡터화 중: %d/%d"
     preview: "%s 모델과 ONNX Runtime 약 %d MiB를 %s에 내려받습니다. 출처: Hugging Face와 Microsoft."

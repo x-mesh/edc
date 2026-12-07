@@ -333,10 +333,13 @@ command:
       limit: "結果の最大数 (1〜100)"
       json: "versioned JSON 文書を一つ出力"
       yes: "初回モデルのダウンロードを確認なしで許可"
+      web: "Web 検索: DuckDuckGo URL を出力、設定があれば search-mesh で検索"
+      provider: "この実行で使う search-mesh provider (both は Tavily と Exa の両方、defaults.search.mesh_provider より優先)"
     notes:
       - "edc search は自然言語の質問の後にファイルまたはディレクトリを 0 個以上受け取ります。"
       - "最初の positional 引数が引用した質問全体で、その後の positional 引数はすべて path です。ダッシュで始まる質問や path には -- を使います。"
-      - "edc search はローカル MiniLM index を共有し、モデルの導入後は cloud service を呼びません。"
+      - "--web がなければ edc search はローカル MiniLM index を共有し、モデルの導入後は cloud service を呼びません。"
+      - "edc search --web は質問の DuckDuckGo 検索 URL を出力します。defaults.search.mesh_url を設定すると SEARCH_MESH_TOKEN または defaults.search.mesh_token のトークン (環境変数が優先) でその search-mesh ゲートウェイを使って検索し、結果ごとにタイトル、URL、要約を出力します。defaults.search.mesh_provider で tavily (既定、最大 20 件)、exa、both から選び、--provider で一回だけ変えられます。both は Tavily と Exa に同時に問い合わせて結果を交互に並べ、同じ URL は provider 名をまとめて一度だけ表示します。片方が失敗すると、もう片方の結果を出力して終了コード 2 で終わります。tavily では defaults.search.language (既定は en、空なら無効) の言語の結果を先に並べます。"
       - "edc search index status、files、clear は directory を省略できます。共有 model と runtime は edc search model clear で削除します。status、files、clear も通常の query として検索できます。index や model だけを指定すると使い方を表示します。その単語を検索するには edc search -- model のように指定します。"
   du:
     summary: "ディレクトリ以下のディスク使用量、大きい順 (Linux と macOS)"

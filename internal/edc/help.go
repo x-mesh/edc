@@ -546,13 +546,15 @@ var commandDocs = []commandDoc{
 	},
 	{
 		name: "search", group: "observe",
-		usage: []string{"edc search [-m N|--limit N] [--json] [--yes] <query> [path...]", "edc search index init [--yes] [directory]", "edc search index status [directory]", "edc search index files [directory]", "edc search index clear [directory]", "edc search model clear"},
+		usage: []string{"edc search [-m N|--limit N] [--json] [--yes] <query> [path...]", "edc search --web [--provider tavily|exa|both] [-m N|--limit N] [--json] <query>", "edc search index init [--yes] [directory]", "edc search index status [directory]", "edc search index files [directory]", "edc search index clear [directory]", "edc search model clear"},
 		options: []optionDoc{
 			{"-m N, --limit N", "command.search.option.limit"},
 			{"--json", "command.search.option.json"},
 			{"--yes", "command.search.option.yes"},
+			{"--web", "command.search.option.web"},
+			{"--provider tavily|exa|both", "command.search.option.provider"},
 		},
-		examples: []string{"edc search -m 5 'retry budget'", "edc search 'authentication middleware' internal cmd", "edc search index init --yes", "edc search index status", "edc search status"},
+		examples: []string{"edc search -m 5 'retry budget'", "edc search 'authentication middleware' internal cmd", "edc search index init --yes", "edc search index status", "edc search status", "edc search --web 'nginx upstream timed out 504'", "edc search --web --provider exa 'kubernetes OOMKilled exit code 137'"},
 	},
 	{
 		name: "du", group: "observe",

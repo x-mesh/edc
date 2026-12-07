@@ -179,9 +179,14 @@ func runSetupWithIO(args []string, input io.Reader, output, stderr io.Writer, te
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	shown, err := marshalConfigFor(path, setupMaskSecrets(config))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	fmt.Fprintln(output, T("cli.setup.preview", path))
 	fmt.Fprintln(output, "---")
-	fmt.Fprint(output, string(data))
+	fmt.Fprint(output, string(shown))
 	fmt.Fprintln(output, "---")
 	confirmed, err := setupYesNo(reader, output, T("cli.setup.save"), false)
 	if err != nil {

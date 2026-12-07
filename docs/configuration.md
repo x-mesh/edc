@@ -166,6 +166,12 @@ timeout = "60s"
 timeout = "30s"
 server = ""
 
+[defaults.search]
+mesh_url = ""
+mesh_provider = "tavily"
+mesh_token = ""
+language = "en"
+
 [defaults.log]
 stream = "both"
 output = ""

@@ -333,10 +333,13 @@ command:
       limit: "maximum results, from 1 to 100"
       json: "emit one versioned JSON document"
       yes: "authorize the first model download without a prompt"
+      web: "search the web: print a DuckDuckGo URL, or query search-mesh when configured"
+      provider: "search-mesh provider for this run (both queries Tavily and Exa), overriding defaults.search.mesh_provider"
     notes:
       - "edc search accepts a natural-language query followed by zero or more files or directories."
       - "The first positional argument is the complete quoted query; every following positional argument is a path. Use -- when a query or path begins with a dash."
-      - "It uses a local MiniLM index and never calls a cloud service after model installation."
+      - "Without --web, it uses a local MiniLM index and never calls a cloud service after model installation."
+      - "edc search --web prints a DuckDuckGo search URL for the query. If defaults.search.mesh_url is set, it searches through that search-mesh gateway with the token in SEARCH_MESH_TOKEN or defaults.search.mesh_token (the environment variable wins) and prints the title, URL, and snippet of each result. defaults.search.mesh_provider picks tavily (default, at most 20 results), exa, or both, and --provider overrides it for one run. both queries Tavily and Exa at once, alternates their results, and shows a duplicate URL once with both names. If one provider fails, edc prints the other's results and exits 2. With tavily, defaults.search.language (default en; an empty value turns it off) ranks results in that language first."
       - "Use edc search index status, files, and clear with an optional directory. Use edc search model clear to remove the shared model and runtime. Words such as status remain ordinary queries. index or model alone prints its usage; run edc search -- model to search for that word."
   du:
     summary: "Disk usage under a directory, largest first (Linux and macOS)"

@@ -328,7 +328,7 @@ _edc() {
           if [[ $words[3] == model ]]; then
             _arguments '1:namespace:(index model)' '2:action:(clear)'
           else
-            _arguments '1:namespace:(index model)' '2:action:(init status files clear)' '(-m --limit)'{-m,--limit}'[maximum semantic results]:count' '--json[emit one JSON document]' '--yes[authorize model download]' '*:query or path:_files'
+            _arguments '1:namespace:(index model)' '2:action:(init status files clear)' '(-m --limit)'{-m,--limit}'[maximum semantic results]:count' '--json[emit one JSON document]' '--yes[authorize model download]' '--web[search the web]' '--provider[search-mesh provider]:provider:(tavily exa both)' '*:query or path:_files'
           fi
           ;;
         tunnel)
@@ -572,11 +572,12 @@ _edc() {
     search)
       case "$prev" in
         -m|--limit) COMPREPLY=(); return ;;
+        --provider) COMPREPLY=($(compgen -W "tavily exa both" -- "$cur")); return ;;
       esac
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "index model" -- "$cur"))
       elif [[ $COMP_CWORD -eq 3 && ${COMP_WORDS[2]} == index ]]; then COMPREPLY=($(compgen -W "init status files clear" -- "$cur"))
       elif [[ $COMP_CWORD -eq 3 && ${COMP_WORDS[2]} == model ]]; then COMPREPLY=($(compgen -W "clear" -- "$cur"))
-      elif [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-m --limit --json --yes" -- "$cur"))
+      elif [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-m --limit --json --yes --web --provider" -- "$cur"))
       else COMPREPLY=($(compgen -f -- "$cur")); fi ;;
     tunnel)
       case "$prev" in

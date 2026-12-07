@@ -32,6 +32,9 @@ func runLogAttempt(options logOptions, streams logStreams, file *rotatingLogFile
 	process.Stdin = streams.stdin
 	process.WaitDelay = options.killAfter
 	configureLogProcess(process)
+	if options.runLock != nil {
+		process.ExtraFiles = []*os.File{options.runLock}
+	}
 	readPipe, writePipe, startErr := os.Pipe()
 	if startErr == nil {
 		switch options.stream {

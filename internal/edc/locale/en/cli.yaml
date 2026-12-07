@@ -191,6 +191,12 @@ cli:
     wait_failed: "could not wait for command: %v"
     signal_failed: "could not forward signal: %v"
     output_path: "log file: %s"
+    lock_name: "--lock must be a name of letters, digits, '.', '_' and '-' (up to 64), or a path with /: %s"
+    lock_directory: "the lock directory is unavailable; give --lock a path"
+    run_lock_failed: "could not take lock %s: %v"
+    lock_skipped: "edc log: skipped: another run holds %s"
+    lock_queue_full: "edc log: skipped: another run holds %s and one more is waiting"
+    lock_waiting: "edc log: waiting for %s"
   setup:
     title: "edc default setup"
     path: "config file: %s"

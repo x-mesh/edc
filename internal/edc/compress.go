@@ -392,9 +392,9 @@ func codecOpenChecked(path string, checked fs.FileInfo) (*os.File, fs.FileInfo, 
 // codecCreateTemp는 target과 같은 디렉터리에 임시 파일을 만든다. 같은 파일 시스템이어야 hard link로 이름을 붙일 수 있다.
 // os.CreateTemp는 권한을 0600으로 고정하므로, stdin에서 받은 출력도 umask를 거친 mode를 받도록 직접 만든다.
 func codecCreateTemp(target string, mode fs.FileMode) (*os.File, string, error) {
-	dir, base := filepath.Split(target)
+	dir := filepath.Dir(target)
 	for range 16 {
-		temp := filepath.Join(dir, "."+base+"."+strconv.FormatUint(rand.Uint64(), 36)+".tmp")
+		temp := filepath.Join(dir, ".edc-"+strconv.FormatUint(rand.Uint64(), 36)+".tmp")
 		file, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 		if errors.Is(err, fs.ErrExist) {
 			continue
@@ -430,10 +430,8 @@ func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int6
 	if codecRemoveHook != nil {
 		codecRemoveHook("move")
 	}
-	// filepath.Split은 상대 경로 "app.log"에 빈 디렉터리를 주고, MkdirTemp는 빈 디렉터리를 시스템 임시 디렉터리로 읽는다.
-	// 그 디렉터리가 다른 파일 시스템이면 rename이 실패하므로 입력과 같은 디렉터리를 Dir로 정한다.
 	dir, base := filepath.Dir(path), filepath.Base(path)
-	hold, err := os.MkdirTemp(dir, "."+base+".*.rm")
+	hold, err := os.MkdirTemp(dir, ".edc-*.rm")
 	if err != nil {
 		return err
 	}

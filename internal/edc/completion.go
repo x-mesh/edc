@@ -324,6 +324,12 @@ _edc() {
         file)
           _arguments $common '--full[크기 상한을 넘어 전체 읽기]' '--hash[sha256 계산과 checksums.txt 비교]' '*:path:_files'
           ;;
+        compress)
+          _arguments '--zstd[zstd 압축 사용]' '-l[압축 수준]:level:(1 2 3 4 5 6 7 8 9)' '-j[병렬 작업 수]:jobs' '(-o --rm)-c[stdout으로 출력]' '(-c)-o[출력 파일]:path:_files' '(-c)--rm[변환 후 입력 삭제]' '*:path:_files'
+          ;;
+        decompress)
+          _arguments '(-o --rm)-c[stdout으로 출력]' '(-c)-o[출력 파일]:path:_files' '(-c)--rm[변환 후 입력 삭제]' '*:path:_files'
+          ;;
         grep)
           _arguments '-i[대소문자 무시]' '-E[정규식]' '-n[줄 번호]' '-l[맞는 파일 이름만]' '-C[앞뒤 N줄]:count' '--code[search code]' '(-f --files)'{-f,--files}'[search file paths]' '--hidden[include hidden files]' '--no-ignore[ignore .gitignore]' '--level[이 level 이상]:level:(trace debug info warn error fatal)' '--status[HTTP status]:codes' '--since[이 시각 이후]:time' '--until[이 시각 이전]:time' '--last[최근 N건]:count' '--ordered[로그가 시간 순서]' '--index[index를 지금 만들기]' '--no-index[index를 쓰지 않기]' '--jobs[index worker 수]:count' '--verify-index[index 결과를 전체 읽기와 비교]' '1:pattern' '*:path:_files'
           ;;
@@ -575,6 +581,25 @@ _edc() {
       if [[ $prev == --json ]]; then COMPREPLY=($(compgen -f -- "$cur")); return; fi
       if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "$common --full --hash" -- "$cur"))
       else COMPREPLY=($(compgen -f -- "$cur")); fi ;;
+    compress|decompress)
+      local codec_flags="-c -o --rm"
+      if [[ $command == compress ]]; then codec_flags+=" --zstd -j -l"; fi
+      COMPREPLY=()
+      case "$prev" in
+        -j) if [[ $command == compress ]]; then return; fi ;;
+        -l)
+          if [[ $command == compress ]]; then
+            COMPREPLY=($(compgen -W "1 2 3 4 5 6 7 8 9" -- "$cur"))
+            return
+          fi ;;
+      esac
+      if [[ $cur == -* && $prev != -o && $prev != -- ]]; then
+        COMPREPLY=($(compgen -W "$codec_flags" -- "$cur"))
+      else
+        local path
+        while IFS= read -r path; do COMPREPLY+=("$path"); done < <(compgen -f -- "$cur")
+        compopt -o filenames 2>/dev/null || :
+      fi ;;
     grep)
       case "$prev" in
         --level) COMPREPLY=($(compgen -W "trace debug info warn error fatal" -- "$cur")); return ;;

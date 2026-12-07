@@ -330,6 +330,21 @@ func TestCodecOpenRefusesAPathSwappedAfterTheCheck(t *testing.T) {
 	file.Close()
 }
 
+func TestCompressRoundTripWithLongFileName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), strings.Repeat("a", 250))
+	content := []byte("sample\n")
+	codecWrite(t, path, content, 0o600, time.Now())
+	if code, _, stderr := codecCommand(t, compressRun, nil, "--rm", path); code != 0 {
+		t.Fatalf("compress: code %d, %s", code, stderr)
+	}
+	if code, _, stderr := codecCommand(t, decompressRun, nil, "--rm", path+".gz"); code != 0 {
+		t.Fatalf("decompress: code %d, %s", code, stderr)
+	}
+	if plain, err := os.ReadFile(path); err != nil || !bytes.Equal(plain, content) {
+		t.Fatalf("restored file: %q, %v", plain, err)
+	}
+}
+
 // 변환하는 동안 출력 이름은 비어 있고, 끝나면 임시 파일이 남지 않는다. 그 사이에 출력 이름이 생기면 덮어쓰지 않는다.
 func TestCodecWritesUnderATemporaryName(t *testing.T) {
 	for _, test := range []struct {

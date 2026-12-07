@@ -332,6 +332,13 @@ command:
     option:
       full: "read past the size limits for values that need the whole file"
       hash: "print the sha256 and compare it with checksums.txt beside the file"
+    notes:
+      - "It only reads. It does not change, move, or delete a file."
+      - "It reads at most the first 4096 bytes to select the type. Values that need the whole file, such as line counts, the sha256, and the package comparison, are read only for a file of 256 MiB or less. --full reads past this limit. The JSON field not_measured lists each value that edc did not measure."
+      - "--timeout is one time limit for all paths. A path without an answer at the limit is skipped."
+      - "The process and package lookups run only for one path. To see the processes of other users, run edc as root."
+      - "For a Homebrew file, edc names the formula but does not compare the content, because Homebrew keeps no checksum for each file."
+      - "On Linux, if the kernel has no inode line in fdinfo, edc can miss processes that opened the file through another name."
   search:
     summary: "Search code by meaning with the local semantic engine"
     option:

@@ -332,6 +332,13 @@ command:
     option:
       full: "파일 전체를 읽어야 하는 값도 크기 상한을 넘어 읽기"
       hash: "sha256을 출력하고 같은 디렉터리의 checksums.txt와 비교"
+    notes:
+      - "읽기만 하며 파일을 바꾸거나 옮기거나 지우지 않습니다."
+      - "형식을 고를 때는 앞의 4096바이트까지만 읽습니다. 줄 수, sha256, 패키지 비교처럼 파일 전체가 필요한 값은 256 MiB 이하인 파일에서만 재고, --full을 주면 한도를 넘어 읽습니다. 재지 않은 값은 JSON의 not_measured에 적습니다."
+      - "--timeout은 모든 경로를 합친 제한 시간입니다. 시간이 다 되도록 답이 없는 경로는 skip이 됩니다."
+      - "process와 패키지 조회는 경로가 하나일 때만 합니다. 다른 사용자의 process까지 보려면 root로 실행합니다."
+      - "Homebrew 파일은 formula를 알려 주지만 내용은 비교하지 않습니다. Homebrew가 파일마다 checksum을 기록하지 않기 때문입니다."
+      - "Linux에서 커널이 fdinfo에 inode 줄을 주지 않으면 다른 이름으로 파일을 연 process를 놓칠 수 있습니다."
   search:
     summary: "로컬 semantic 엔진으로 코드 의미 검색"
     option:

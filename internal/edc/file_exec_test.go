@@ -3,6 +3,7 @@ package edc
 import (
 	"debug/elf"
 	"debug/macho"
+	"encoding/binary"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -155,6 +156,71 @@ func TestFileExecBrokenBinariesWarnAndKeepTheType(t *testing.T) {
 				t.Fatalf("status %s", result.Status)
 			}
 		})
+	}
+}
+
+// fileExecTestELF는 program header 하나(PT_INTERP)와 section 셋(null, dynamic, strtab)을 가진 작은 ELF64를 만든다.
+func fileExecTestELF(interpOffset, interpSize uint64, dynamicSize uint64) []byte {
+	const phoff, shoff, dynOff = 64, 120, 312
+	strtab := []byte("\x00libx.so\x00")
+	dynamic := make([]byte, 32)
+	binary.LittleEndian.PutUint64(dynamic[0:], 1) // DT_NEEDED
+	binary.LittleEndian.PutUint64(dynamic[8:], 1)
+	data := make([]byte, dynOff+len(dynamic)+len(strtab))
+	copy(data, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	le := binary.LittleEndian
+	le.PutUint16(data[16:], 2)  // ET_EXEC
+	le.PutUint16(data[18:], 62) // x86-64
+	le.PutUint32(data[20:], 1)
+	le.PutUint64(data[32:], phoff)
+	le.PutUint64(data[40:], shoff)
+	le.PutUint16(data[52:], 64)
+	le.PutUint16(data[54:], 56)
+	le.PutUint16(data[56:], 1)
+	le.PutUint16(data[58:], 64)
+	le.PutUint16(data[60:], 3)
+	le.PutUint16(data[62:], 2)
+	le.PutUint32(data[phoff:], 3) // PT_INTERP
+	le.PutUint64(data[phoff+8:], interpOffset)
+	le.PutUint64(data[phoff+32:], interpSize)
+	le.PutUint64(data[phoff+40:], interpSize)
+	section := func(index int, kind uint32, offset, size uint64, link uint32) {
+		at := shoff + index*64
+		le.PutUint32(data[at+4:], kind)
+		le.PutUint64(data[at+24:], offset)
+		le.PutUint64(data[at+32:], size)
+		le.PutUint32(data[at+40:], link)
+		le.PutUint64(data[at+56:], 16)
+	}
+	section(1, 6, dynOff, dynamicSize, 2)
+	section(2, 3, uint64(dynOff+len(dynamic)), uint64(len(strtab)), 0)
+	copy(data[dynOff:], dynamic)
+	copy(data[dynOff+len(dynamic):], strtab)
+	return data
+}
+
+func TestFileExecWarnsWhenTheInterpreterCannotBeRead(t *testing.T) {
+	path := fileTestWrite(t, t.TempDir(), "interp", fileExecTestELF(1<<20, 20, 32))
+	result, _ := fileExecRun(t, path)
+	if !fileExecHasWarning(result, "header found, details not readable") || result.Metrics["exec_format"] != "elf" {
+		t.Fatalf("warnings %v metrics %v", result.Warnings, result.Metrics)
+	}
+}
+
+func TestFileExecReadsNeededLibrariesFromASmallDynamicSection(t *testing.T) {
+	path := fileTestWrite(t, t.TempDir(), "small", fileExecTestELF(0, 0, 32))
+	result, _ := fileExecRun(t, path)
+	needed, _ := result.Metrics["exec_needed"].([]any)
+	if len(needed) != 1 || needed[0] != "libx.so" || len(result.Warnings) != 0 {
+		t.Fatalf("needed %v warnings %v", result.Metrics["exec_needed"], result.Warnings)
+	}
+}
+
+func TestFileExecSkipsAnOversizedDynamicSection(t *testing.T) {
+	path := fileTestWrite(t, t.TempDir(), "big", fileExecTestELF(0, 0, 8<<20))
+	result, _ := fileExecRun(t, path)
+	if !fileExecHasWarning(result, "header found, details not readable") || result.Metrics["exec_format"] != "elf" {
+		t.Fatalf("warnings %v metrics %v", result.Warnings, result.Metrics)
 	}
 }
 

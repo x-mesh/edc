@@ -15,6 +15,9 @@ const (
 	fileExecMaxNeeded = 50
 	// fileExecMaxText는 파일에서 읽은 문자열 하나를 화면과 JSON에 싣는 길이 상한이다.
 	fileExecMaxText = 256
+	// fileExecMaxInterpreter와 fileExecMaxDynamic은 파일이 정하는 크기를 메모리에 올리기 전의 상한이다.
+	fileExecMaxInterpreter = 4096
+	fileExecMaxDynamic     = 1 << 20
 )
 
 var fileExecInspector = fileInspector{
@@ -34,6 +37,8 @@ type fileExecInfo struct {
 	arches                                              []string
 	bits                                                int
 	needed                                              []string
+	// notes는 형식은 읽었지만 일부 값을 읽지 못한 이유다. 경고로 올린다.
+	notes []string
 }
 
 // fileExecClean은 파일에서 나온 문자열의 제어 문자를 지우고 길이를 줄인다.
@@ -132,7 +137,11 @@ func fileExecInspect(ctx context.Context, f *fileFacts) fileOutput {
 			lines = append(lines, fileExecGoLines(goInfo)...)
 		}
 	}
-	return fileOutput{Metrics: metrics, Sections: []fileSection{{Title: T("file.exec.title"), Lines: lines}}}
+	output := fileOutput{Metrics: metrics, Sections: []fileSection{{Title: T("file.exec.title"), Lines: lines}}}
+	for _, note := range info.notes {
+		output.Warnings = append(output.Warnings, T("file.exec.unreadable", fileExecClean(note)))
+	}
+	return output
 }
 
 // fileExecUnreadable은 형식 표지는 맞지만 세부를 읽지 못한 경우다. 형식 판정은 그대로 둔다.
@@ -170,18 +179,36 @@ func fileExecParseELF(r io.ReaderAt, info *fileExecInfo) error {
 		switch prog.Type {
 		case elf.PT_INTERP:
 			info.linkage = "dynamic"
-			if prog.Filesz > 0 && prog.Filesz <= 4096 {
-				buffer := make([]byte, prog.Filesz)
-				if n, _ := prog.ReadAt(buffer, 0); n > 0 {
-					info.interpreter = strings.TrimRight(string(buffer[:n]), "\x00")
-				}
+			if prog.Filesz == 0 {
+				break
+			}
+			if prog.Filesz > fileExecMaxInterpreter {
+				info.notes = append(info.notes, "interpreter segment is too large")
+				break
+			}
+			buffer := make([]byte, prog.Filesz)
+			if n, err := io.ReadFull(prog.Open(), buffer); err != nil {
+				info.notes = append(info.notes, fmt.Sprintf("interpreter segment is cut short (%d of %d bytes)", n, prog.Filesz))
+			} else {
+				info.interpreter = strings.TrimRight(string(buffer), "\x00")
 			}
 		case elf.PT_DYNAMIC:
 			info.linkage = "dynamic"
 		}
 	}
-	// 동적 section이 없거나 읽을 수 없으면 라이브러리 목록은 비운다. 위 판정은 program header만 쓴다.
-	if libraries, err := reader.ImportedLibraries(); err == nil {
+	// ImportedLibraries는 동적 section과 문자열 표를 통째로 읽으므로, 크기를 먼저 보고 큰 파일은 읽지 않는다.
+	for _, section := range reader.Sections {
+		if section.Type != elf.SHT_DYNAMIC {
+			continue
+		}
+		if section.Size > fileExecMaxDynamic || (int(section.Link) < len(reader.Sections) && reader.Sections[section.Link].Size > fileExecMaxDynamic) {
+			info.notes = append(info.notes, "dynamic section is too large to read")
+			return nil
+		}
+	}
+	if libraries, err := reader.ImportedLibraries(); err != nil {
+		info.notes = append(info.notes, "needed libraries: "+err.Error())
+	} else {
 		info.needed = libraries
 	}
 	return nil

@@ -1,7 +1,7 @@
 # English messages of the directory summary of the file command.
 file:
   dir:
-    title: "directory contents"
+    title: "Directory"
     entries: "entries"
     summary: "%d entries"
     summary_first: "first %d entries"

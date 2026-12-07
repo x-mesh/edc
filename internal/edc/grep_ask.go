@@ -519,7 +519,7 @@ func grepSemanticSearch(options searchOptions, input io.Reader, terminal bool, s
 	}
 	for i := range all {
 		all[i].Path = sanitizeSearchText(grepSearchDisplayPath(all[i].Path, scopes))
-		all[i].Snippet = sanitizeSearchText(all[i].Snippet)
+		all[i].Snippet = sanitizeSearchSnippet(all[i].Snippet)
 	}
 	if options.json {
 		output := grepSearchOutput{SchemaVersion: 1, Method: "semantic+keyword", Query: options.query, Complete: complete, SkippedFiles: skipped, Results: all}
@@ -537,7 +537,7 @@ func grepSemanticSearch(options searchOptions, input io.Reader, terminal bool, s
 				return 2
 			}
 			for _, line := range strings.Split(result.Snippet, "\n") {
-				if _, err := fmt.Fprintf(stdout, "  %s\n", sanitizeSearchText(line)); err != nil {
+				if _, err := fmt.Fprintf(stdout, "  %s\n", line); err != nil {
 					fmt.Fprintln(stderr, err)
 					return 2
 				}
@@ -551,6 +551,19 @@ func grepSemanticSearch(options searchOptions, input io.Reader, terminal bool, s
 		return 1
 	}
 	return 0
+}
+
+// sanitizeSearchSnippet은 코드 줄 구조인 줄바꿈과 탭을 남기고 나머지 제어 문자만 바꾼다.
+func sanitizeSearchSnippet(value string) string {
+	lines := strings.Split(strings.ReplaceAll(value, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		fields := strings.Split(line, "\t")
+		for j, field := range fields {
+			fields[j] = sanitizeSearchText(field)
+		}
+		lines[i] = strings.Join(fields, "\t")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func sanitizeSearchText(value string) string {

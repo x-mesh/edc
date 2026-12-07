@@ -333,10 +333,13 @@ command:
       limit: "結果の最大数 (1〜100)"
       json: "versioned JSON 文書を一つ出力"
       yes: "初回モデルのダウンロードを確認なしで許可"
+      web: "Web 検索: DuckDuckGo URL を出力、設定があれば search-mesh で検索"
+      provider: "この実行で使う search-mesh provider (both は Tavily と Exa の両方、defaults.search.mesh_provider より優先)"
     notes:
       - "edc search は自然言語の質問の後にファイルまたはディレクトリを 0 個以上受け取ります。"
       - "最初の positional 引数が引用した質問全体で、その後の positional 引数はすべて path です。ダッシュで始まる質問や path には -- を使います。"
-      - "edc search はローカル MiniLM index を共有し、モデルの導入後は cloud service を呼びません。"
+      - "--web がなければ edc search はローカル MiniLM index を共有し、モデルの導入後は cloud service を呼びません。"
+      - "edc search --web は質問の DuckDuckGo 検索 URL を出力します。defaults.search.mesh_url を設定すると SEARCH_MESH_TOKEN または defaults.search.mesh_token のトークン (環境変数が優先) でその search-mesh ゲートウェイを使って検索し、結果ごとにタイトル、URL、要約を出力します。defaults.search.mesh_provider で tavily (既定、最大 20 件)、exa、both から選び、--provider で一回だけ変えられます。both は Tavily と Exa に同時に問い合わせて結果を交互に並べ、同じ URL は provider 名をまとめて一度だけ表示します。片方が失敗すると、もう片方の結果を出力して終了コード 2 で終わります。tavily では defaults.search.language (既定は en、空なら無効) の言語の結果を先に並べます。"
       - "edc search index status、files、clear は directory を省略できます。共有 model と runtime は edc search model clear で削除します。status、files、clear も通常の query として検索できます。index や model だけを指定すると使い方を表示します。その単語を検索するには edc search -- model のように指定します。"
   du:
     summary: "ディレクトリ以下のディスク使用量、大きい順 (Linux と macOS)"
@@ -844,6 +847,36 @@ command:
       - "test はローカルポート、SSH ログイン、ホストから見た宛先を確認します。リバーストンネルではリモートポートとローカル対象を確認します。トンネルは開始しません。"
       - "ターミナルで名前なしの up を実行すると、新しいトンネルのフォームを開きます。フォームはトンネルを1つ開始し、保存を選ばない限り保存しません。"
       - "--ttl を指定すると、ターミナルから切り離した edc プロセスが終了時刻にトンネルを停止します。一覧に残り時間を表示します。"
+  agents:
+    summary: "AI エージェントの指示ファイルに edc 検索と診断の指針を設置"
+    sub:
+      print: "指針ブロックを出力"
+      install: "CLAUDE.md と AGENTS.md にブロックを追加または更新"
+      check: "各ファイルに現在のブロックがあるか確認"
+    option:
+      local: "グローバルファイルの代わりにリポジトリルートの CLAUDE.md と AGENTS.md を使用"
+      file: "代わりにこのファイルを使用 (複数指定可)"
+      dry_run: "書き込まずに install の変更内容だけを出力"
+      json: "バージョン付き JSON 文書を 1 つ出力"
+    notes:
+      - "ブロックは AI コーディングエージェントに、mgrep などの意味検索 CLI ではなく edc search と edc grep でコードを探し、edc doctor や edc check などの読み取り専用コマンドでホストとネットワークを確認するよう指示し、JSON 出力の読み方を伝えます。"
+      - "--local も --file もなければ ~/.claude/CLAUDE.md と ~/.codex/AGENTS.md を使います。エージェントのディレクトリがないファイルは飛ばします。"
+      - "--local では CLAUDE.md が @AGENTS.md を読み込む場合、ブロックが二重に読まれないよう CLAUDE.md を飛ばします。"
+      - "install は edc:agents マーカーの間だけを変え、残りはそのままにします。マーカーが壊れているか複数あるファイルは拒否します。"
+      - "check はすべてのファイルに現在のブロックがあれば 0、ブロックがない・古い・編集された場合は 1 で終わります。"
+    imports_agents: "@AGENTS.md を読み込む"
+    no_agent_dir: "%s がありません"
+    malformed: "edc:agents マーカーが壊れているか複数あります。手で直してください"
+    file_missing: "ファイルがありません"
+    block_missing: "edc:agents ブロックがありません"
+    edited: "ブロックが編集されています"
+    versions: "v%d、必要 v%d"
+    fix: "更新するには %s を実行"
+    failed: "%s: %v"
+    unchanged: "変更なし"
+    updated: "更新"
+    installed: "設置"
+    would: "%s 予定"
   shell:
     summary: "シェル補完と短いエイリアスを出力"
     option:

@@ -26,7 +26,7 @@ const legacyRecommendedLogOutput = "/var/log/job.log"
 var configScalarTypes = map[string]string{
 	"defaults.listen.browse": "!!str", "lang": "!!str", "defaults.common.json": "!!str", "defaults.doctor.profile": "!!str",
 	"defaults.top.json": "!!str", "defaults.top.split": "!!str", "defaults.top.interface": "!!str",
-	"defaults.top.view": "!!str", "defaults.top.panels": "!!str", "defaults.top.process_sort": "!!str", "defaults.top.columns": "!!str", "defaults.top.retain": "!!str", "defaults.where.provider": "!!str",
+	"defaults.top.view": "!!str", "defaults.top.panels": "!!str", "defaults.top.process_sort": "!!str", "defaults.top.columns": "!!str", "defaults.top.retain": "!!str", "defaults.where.provider": "!!str", "defaults.search.mesh_url": "!!str", "defaults.search.mesh_provider": "!!str", "defaults.search.mesh_token": "!!str", "defaults.search.language": "!!str",
 	"defaults.capture.interface": "!!str", "defaults.capture.filter": "!!str", "defaults.capture.output": "!!str",
 	"defaults.remote.inventory": "!!str", "defaults.remote.recipe": "!!str",
 	"defaults.log.stream": "!!str", "defaults.log.output": "!!str", "defaults.log.command_display": "!!str", "defaults.log.restart": "!!str",
@@ -156,6 +156,7 @@ type configDefaults struct {
 	Changes  changesConfig  `yaml:"changes,omitempty" toml:"changes,omitempty"`
 	Snapshot snapshotConfig `yaml:"snapshot,omitempty" toml:"snapshot,omitempty"`
 	Events   eventsConfig   `yaml:"events,omitempty" toml:"events,omitempty"`
+	Search   searchConfig   `yaml:"search,omitempty" toml:"search,omitempty"`
 }
 
 type listenConfig struct {
@@ -242,6 +243,17 @@ type snapshotConfig struct {
 }
 type eventsConfig struct {
 	Since *configDuration `yaml:"since,omitempty" toml:"since,omitempty"`
+}
+
+// searchConfig의 MeshURL이 있으면 edc search --web은 DuckDuckGo URL 대신 그 search-mesh 게이트웨이로 검색한다.
+// 게이트웨이 토큰은 SEARCH_MESH_TOKEN이 MeshToken보다 앞선다. MeshToken은 edc setup이 화면에 보이지 않는다.
+type searchConfig struct {
+	MeshURL      *string `yaml:"mesh_url,omitempty" toml:"mesh_url,omitempty"`
+	MeshProvider *string `yaml:"mesh_provider,omitempty" toml:"mesh_provider,omitempty"`
+	MeshToken    *string `yaml:"mesh_token,omitempty" toml:"mesh_token,omitempty"`
+	// Language는 Tavily가 순위를 올릴 결과 언어다(en, ko, zh-cn 같은 ISO 639-1 코드). 다른 언어 결과를 빼지는 않는다.
+	// 키가 없으면 en이고, 빈 값이면 언어를 보내지 않는다. Exa 요청에는 보내지 않는다.
+	Language *string `yaml:"language,omitempty" toml:"language,omitempty"`
 }
 type qualityConfig struct {
 	Timeout *configDuration `yaml:"timeout,omitempty" toml:"timeout,omitempty"`
@@ -645,6 +657,17 @@ func validateConfig(config edcConfig) error {
 	}
 	if d.Quality.Server != nil && *d.Quality.Server != "" && validateQualityServer(*d.Quality.Server) != nil {
 		return invalidConfig("defaults.quality.server", "must be empty or an absolute http or https URL with a host and no user info")
+	}
+	if d.Search.MeshURL != nil && *d.Search.MeshURL != "" && validateSearchMeshURL(*d.Search.MeshURL) != nil {
+		return invalidConfig("defaults.search.mesh_url", "must be empty or an absolute http or https URL with a host, no user info, no query, and no fragment")
+	}
+	if d.Search.MeshProvider != nil && !slices.Contains(searchMeshProviders, *d.Search.MeshProvider) {
+		return invalidConfig("defaults.search.mesh_provider", "must be tavily, exa, or both")
+	}
+	if d.Search.Language != nil && *d.Search.Language != "" {
+		if !searchLanguagePattern.MatchString(*d.Search.Language) {
+			return invalidConfig("defaults.search.language", "must be an ISO 639-1 code such as en, ko, or zh-cn")
+		}
 	}
 	if d.Log.Stream != nil && *d.Log.Stream != "" && *d.Log.Stream != "stdout" && *d.Log.Stream != "stderr" && *d.Log.Stream != "both" {
 		return invalidConfig("defaults.log.stream", "must be stdout, stderr, or both")

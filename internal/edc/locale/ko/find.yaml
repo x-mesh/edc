@@ -29,6 +29,9 @@ find:
     mount_error: "마운트 표를 읽지 못해(%s) /proc, /sys, /dev, /run만 건너뜁니다"
     skipped_short: "건너뜀 %s"
   picker:
+    ignore_on: "제외 규칙 적용"
+    ignore_off: "제외 규칙 무시"
+    ignore_hint: "ctrl+r 제외 규칙 전환"
     reading: "읽는 중"
     unreadable: "읽지 못함 %d"
     stalled: "응답 없음 %d: %s"

@@ -163,6 +163,44 @@ func TestGrepSearchJSONSanitizesControlCharacterPaths(t *testing.T) {
 	}
 }
 
+func TestGrepSearchKeepsSnippetLines(t *testing.T) {
+	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
+	defer func() { grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache }()
+	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticCacheRoot = t.TempDir()
+	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+		vectors := make([][]float32, len(texts))
+		for i := range vectors {
+			vectors[i] = make([]float32, grepSemanticDimensions)
+			vectors[i][0] = 1
+		}
+		return grepSemanticEncoded{Revision: "snippet-lines", Vectors: vectors}, nil
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n\nfunc Searchable() {\n\tprintln(\"\x1b[31m\")\n}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := grepSemanticSearch(searchOptions{query: "searchable", limit: 1, json: true, paths: []string{root}}, strings.NewReader(""), false, &stdout, &stderr); code != 0 {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	var output grepSearchOutput
+	if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
+		t.Fatal(err)
+	}
+	snippet := output.Results[0].Snippet
+	if !strings.Contains(snippet, "{\n\tprintln") || strings.ContainsRune(snippet, '\x1b') {
+		t.Fatalf("json snippet=%q", snippet)
+	}
+	stdout.Reset()
+	if code := grepSemanticSearch(searchOptions{query: "searchable", limit: 1, paths: []string{root}}, strings.NewReader(""), false, &stdout, &stderr); code != 0 {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "  func Searchable() {\n  \tprintln(\"\uFFFD[31m\")\n") {
+		t.Fatalf("text=%q", stdout.String())
+	}
+}
+
 func TestGrepSearchParsesQuotedQueryAndBarePaths(t *testing.T) {
 	left, right := t.TempDir(), t.TempDir()
 	for _, dir := range []string{left, right} {

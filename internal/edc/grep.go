@@ -120,6 +120,9 @@ func runSearch(args []string) int {
 }
 
 func runSearchWithInput(args []string, input io.Reader, terminal bool, stdout, stderr io.Writer) int {
+	if searchWebRequested(args) {
+		return runSearchWebArgs(args, stdout, stderr)
+	}
 	if action, lifecycleArgs, ok := searchLifecycleArgs(args); ok {
 		return grepSemanticSearchLifecycleWithInput(action, lifecycleArgs, input, terminal, stdout, stderr)
 	}

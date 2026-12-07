@@ -328,7 +328,7 @@ _edc() {
           if [[ $words[3] == model ]]; then
             _arguments '1:namespace:(index model)' '2:action:(clear)'
           else
-            _arguments '1:namespace:(index model)' '2:action:(init status files clear)' '(-m --limit)'{-m,--limit}'[maximum semantic results]:count' '--json[emit one JSON document]' '--yes[authorize model download]' '*:query or path:_files'
+            _arguments '1:namespace:(index model)' '2:action:(init status files clear)' '(-m --limit)'{-m,--limit}'[maximum semantic results]:count' '--json[emit one JSON document]' '--yes[authorize model download]' '--web[search the web]' '--provider[search-mesh provider]:provider:(tavily exa both)' '*:query or path:_files'
           fi
           ;;
         tunnel)
@@ -359,6 +359,9 @@ _edc() {
               _arguments '1:subcommand:(sessions agents hooks statusline)' '--poll[한도 조회 간격]:duration' '--count[출력할 표본 수]:count' '--json[JSON 출력 경로, stdout은 -]:path:_files'
               ;;
           esac
+          ;;
+        agents)
+          _arguments '1:subcommand:(print install check)' '--local[저장소 루트의 파일]' '*--file[지침 파일]:path:_files' '--dry-run[쓰지 않고 출력]' '--json[JSON 출력]'
           ;;
         completion)
           _arguments '1:shell:(zsh bash groups)'
@@ -572,11 +575,12 @@ _edc() {
     search)
       case "$prev" in
         -m|--limit) COMPREPLY=(); return ;;
+        --provider) COMPREPLY=($(compgen -W "tavily exa both" -- "$cur")); return ;;
       esac
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "index model" -- "$cur"))
       elif [[ $COMP_CWORD -eq 3 && ${COMP_WORDS[2]} == index ]]; then COMPREPLY=($(compgen -W "init status files clear" -- "$cur"))
       elif [[ $COMP_CWORD -eq 3 && ${COMP_WORDS[2]} == model ]]; then COMPREPLY=($(compgen -W "clear" -- "$cur"))
-      elif [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-m --limit --json --yes" -- "$cur"))
+      elif [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-m --limit --json --yes --web --provider" -- "$cur"))
       else COMPREPLY=($(compgen -f -- "$cur")); fi ;;
     tunnel)
       case "$prev" in
@@ -599,6 +603,10 @@ _edc() {
         *) COMPREPLY=($(compgen -W "--poll --count --json" -- "$cur")) ;;
       esac ;;
     shell) COMPREPLY=($(compgen -W "zsh bash --no-alias" -- "$cur")) ;;
+    agents)
+      if [[ $prev == --file ]]; then COMPREPLY=($(compgen -f -- "$cur"))
+      elif [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "print install check" -- "$cur"))
+      else COMPREPLY=($(compgen -W "--local --file --dry-run --json" -- "$cur")); fi ;;
     completion) COMPREPLY=($(compgen -W "zsh bash groups" -- "$cur")) ;;
     setup)
       if [[ $prev == --inventory || $prev == --recipe ]]; then COMPREPLY=($(compgen -f -- "$cur"))

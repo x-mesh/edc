@@ -191,6 +191,12 @@ cli:
     wait_failed: "command の終了を待てませんでした: %v"
     signal_failed: "signal を転送できませんでした: %v"
     output_path: "ログファイル: %s"
+    lock_name: "--lock は英数字、'.'、'_'、'-' からなる 64 文字以内の名前か、/ を含むパスにしてください: %s"
+    lock_directory: "lock ディレクトリを使えません。--lock にパスを指定してください"
+    run_lock_failed: "lock %s を取得できませんでした: %v"
+    lock_skipped: "edc log: スキップ: 別の実行が %s を保持しています"
+    lock_queue_full: "edc log: スキップ: 別の実行が %s を保持し、1 つが既に待っています"
+    lock_waiting: "edc log: %s を待っています"
   setup:
     title: "edc デフォルト設定"
     path: "config file: %s"

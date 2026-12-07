@@ -212,6 +212,18 @@ An explicit `--output` appends to that file. `--stream stdout` or `stderr` recor
 
 Commands with the same explicit output file wait for its `.lock` file. The lock remains stable across file rotation.
 
+Use `--lock` to run one command at a time, for example a cron job that can outlast its interval. While a run holds the lock, one more run waits. A run that arrives while another run waits skips. So a stuck job leaves at most one run and one waiter, and no queue of processes. With `--no-overlap`, a run skips instead of waiting.
+
+```cron
+* * * * * /usr/local/bin/edc log --lock edc-poc --no-overlap -- /usr/local/bin/edc top --interval 10s --count 5 --write /app/edc_data/edc-poc.db
+```
+
+A skipped run prints one line to stderr and exits 0. It writes no log record, so it does not show in `edc log history --failed`.
+
+A `--lock` name is a file in `${XDG_STATE_HOME:-~/.local/state}/edc/locks/` on Linux and `~/Library/Logs/edc-locks/` on macOS. A value with `/` is the path of the lock file, so a job can share a lock file with `flock(1)` or with a job of another user. `--no-overlap` without `--lock` uses the command and its arguments as the lock. The work directory is not part of that lock.
+
+The command gets the lock as file descriptor 3, as with `flock(1)`. If `edc log` stops while the command runs on, the lock stays held until the command ends. `--timeout` limits each attempt, not the wait.
+
 New files use mode `0600`. Existing log files retain their mode. Automatic command directories use mode `0700`.
 
 ### Command history

@@ -201,6 +201,18 @@ Linux는 `${XDG_STATE_HOME:-~/.local/state}/edc/log/<command>/`, macOS는 `~/Lib
 
 `--output`을 지정하면 해당 파일에 이어 쓰며, `--stream stdout` 또는 `stderr`로 기록할 출력을 한쪽으로 제한할 수 있습니다. 선택하지 않은 출력과 stdin은 호출한 환경에 그대로 연결합니다. 같은 저장 파일을 지정한 실행은 `.lock` 파일로 순서대로 실행하므로 회전 중에도 잠금이 유지됩니다.
 
+주기보다 오래 걸릴 수 있는 cron 작업처럼 명령을 한 번에 하나만 실행하려면 `--lock`을 씁니다. 한 실행이 lock을 잡고 있으면 다음 실행 하나만 기다리고, 이미 기다리는 실행이 있으면 새 실행은 건너뜁니다. 그래서 작업이 멈춰도 실행 하나와 대기 하나만 남고 프로세스가 쌓이지 않습니다. `--no-overlap`을 함께 주면 기다리지 않고 건너뜁니다.
+
+```cron
+* * * * * /usr/local/bin/edc log --lock edc-poc --no-overlap -- /usr/local/bin/edc top --interval 10s --count 5 --write /app/edc_data/edc-poc.db
+```
+
+건너뛴 실행은 stderr에 한 줄을 출력하고 종료 코드 0으로 끝납니다. 로그 기록을 남기지 않으므로 `edc log history --failed`에도 나오지 않습니다.
+
+`--lock` 이름은 Linux에서는 `${XDG_STATE_HOME:-~/.local/state}/edc/locks/`, macOS에서는 `~/Library/Logs/edc-locks/` 아래 파일입니다. `/`가 든 값은 lock 파일 경로로 쓰므로 `flock(1)`이나 다른 사용자의 작업과 같은 lock 파일을 공유할 수 있습니다. `--lock` 없이 `--no-overlap`만 주면 명령과 인자 전체를 lock으로 씁니다. 작업 디렉터리는 이 lock에 들어가지 않습니다.
+
+명령은 `flock(1)`처럼 lock을 파일 디스크립터 3으로 물려받습니다. `edc log`가 먼저 멈추고 명령이 계속 실행되면 lock은 명령이 끝날 때까지 유지됩니다. `--timeout`은 각 실행 시도만 제한하고 대기 시간은 제한하지 않습니다.
+
 새 로그 파일은 mode `0600`, 자동 생성한 명령 디렉터리는 `0700`입니다. 기존 로그 파일의 권한은 유지합니다.
 
 ### 명령 실행 이력

@@ -237,11 +237,16 @@ func fileMachODetail(head []byte) (string, bool) {
 		return "32-bit", true
 	case 0xfeedfacf, 0xcffaedfe:
 		return "64-bit", true
-	case 0xcafebabe, 0xcafebabf:
+	case 0xcafebabe, 0xcafebabf, 0xbebafeca, 0xbfbafeca:
 		if len(head) < 8 {
 			return "", false
 		}
-		if count := binary.BigEndian.Uint32(head[4:]); count > 0 && count < 45 {
+		// 바이트 순서가 뒤집힌 fat 헤더(FAT_CIGAM, FAT_CIGAM_64)는 개수도 little endian이다.
+		count := binary.BigEndian.Uint32(head[4:])
+		if head[0] == 0xbe || head[0] == 0xbf {
+			count = binary.LittleEndian.Uint32(head[4:])
+		}
+		if count > 0 && count < 45 {
 			return fmt.Sprintf("fat, %d architectures", count), true
 		}
 	}

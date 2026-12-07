@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -22,7 +23,9 @@ var filePkgRoot = ""
 var filePkgBrewPrefixes = []string{"/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"}
 
 // filePkgRecordLimit는 dpkg의 md5sums, status, diversions를 읽는 상한이다. 기록이 이보다 크면 읽다 만 채로 판정하지 않는다.
-const filePkgRecordLimit = 64 << 20
+var filePkgRecordLimit int64 = 64 << 20
+
+var errFilePkgRecordTooLarge = &messageError{"file.pkg.record_too_large"}
 
 func init() {
 	registerFileInspector(filePkgInspector)
@@ -139,7 +142,10 @@ func filePkgHomebrew(real string) (filePkgResult, bool) {
 // filePkgDpkg는 owner 패키지의 md5sums와 파일의 md5를 비교한다. owner가 비면 어느 패키지도 이 파일을 갖지 않는다.
 func filePkgDpkg(ctx context.Context, f *fileFacts, logical, owner string) filePkgResult {
 	result := filePkgResult{Manager: "dpkg", Name: owner, Owned: owner != ""}
-	diverted := filePkgDiverted(logical)
+	diverted, err := filePkgDiverted(logical)
+	if err != nil {
+		return filePkgNotCompared(result, err.Error())
+	}
 	if owner == "" {
 		if diverted {
 			result.Comparison = T("file.pkg.diverted")
@@ -202,23 +208,31 @@ func filePkgRecord(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer handle.Close()
-	return io.ReadAll(io.LimitReader(handle, filePkgRecordLimit))
+	data, err := io.ReadAll(io.LimitReader(handle, filePkgRecordLimit+1))
+	// 잘린 기록으로 소속이나 checksum을 판정하면 틀린 결과가 나오므로 상한을 넘으면 오류로 돌려준다.
+	if err == nil && int64(len(data)) > filePkgRecordLimit {
+		return nil, errFilePkgRecordTooLarge
+	}
+	return data, err
 }
 
 // filePkgDiverted는 dpkg-divert가 옮긴 경로인지다. diversions는 원래 경로, 옮긴 경로, 패키지 이름의 세 줄씩이다.
-func filePkgDiverted(logical string) bool {
+func filePkgDiverted(logical string) (bool, error) {
 	data, err := filePkgRecord("/var/lib/dpkg/diversions")
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	candidates := []string{logical, auditUsrMergePath(logical)}
 	lines := strings.Split(string(data), "\n")
 	for index := 0; index+1 < len(lines); index += 3 {
 		if slices.Contains(candidates, lines[index]) || slices.Contains(candidates, lines[index+1]) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // filePkgDpkgVersion은 status 기록의 패키지 version이다. 읽지 못하면 비어 있다.
@@ -302,7 +316,10 @@ func filePkgRPM(ctx context.Context, f *fileFacts, logical string) filePkgResult
 	if err != nil && errors.Is(err, context.DeadlineExceeded) {
 		return filePkgNotCompared(result, err.Error())
 	}
-	// 다른 파일이 달라도 rpm -V는 0이 아닌 값으로 끝난다. 줄이 없는 채로 오류이면 비교하지 못한 것이다.
+	// 다른 파일이 달라도 rpm -V는 0이 아닌 값으로 끝난다. 그 종료는 ExitError이고 검증 줄이 있을 때만 믿는다.
+	// 그 밖의 오류는 출력이 중간에 끊겼을 수 있어 다른 줄이 읽혀도 비교하지 못한 것이다.
+	var exit *exec.ExitError
+	finished := err == nil || errors.As(err, &exit)
 	candidates := []string{logical, auditUsrMergePath(logical)}
 	parsed := false
 	for _, line := range strings.Split(string(output), "\n") {
@@ -316,7 +333,7 @@ func filePkgRPM(ctx context.Context, f *fileFacts, logical string) filePkgResult
 		}
 		return filePkgRPMLine(result, match[1], match[2] == "c")
 	}
-	if err != nil && !parsed {
+	if err != nil && (!finished || !parsed) {
 		return filePkgNotCompared(result, err.Error())
 	}
 	result.Compared = true
@@ -328,14 +345,19 @@ func filePkgRPMLine(result filePkgResult, flags string, config bool) filePkgResu
 	switch {
 	case flags == "missing":
 		return filePkgNotCompared(result, T("file.pkg.missing"))
-	case flags[2] == '?':
-		return filePkgNotCompared(result, T("file.pkg.no_digest"))
 	case flags[2] == '5':
 		result.Compared, result.Modified = true, true
 		result.Comparison = T("file.pkg.content_differs")
-		result.Warning = result.Comparison
-		result.Next = "rpm -V " + cleanShellQuote(result.Name)
+		// 설정 파일은 관리자가 고치는 것이 보통이라 내용이 달라도 경고하지 않는다.
+		if !config {
+			result.Warning = result.Comparison
+			result.Next = "rpm -V " + cleanShellQuote(result.Name)
+		}
 		return result
+	case flags[2] == '?':
+		return filePkgNotCompared(result, T("file.pkg.no_digest"))
+	case strings.Contains(flags, "?"):
+		return filePkgNotCompared(result, T("file.pkg.no_attribute"))
 	}
 	result.Compared = true
 	var changed []string

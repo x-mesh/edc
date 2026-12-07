@@ -192,11 +192,15 @@ func TestFilePackageRPM(t *testing.T) {
 		attributes string
 	}{
 		{name: "unchanged", compared: true},
-		{name: "digest differs", verify: "S.5....T.    " + file + "\n", verifyErr: errors.New("exit status 1"), compared: true, modified: true, warn: "content differs from the package"},
-		{name: "digest unreadable", verify: "..?......    " + file + "\n", verifyErr: errors.New("exit status 1"), reason: "not compared: rpm cannot read the digest"},
-		{name: "config attributes only", verify: "......G..  c " + file + "\n", verifyErr: errors.New("exit status 1"), compared: true, attributes: "G"},
-		{name: "other file of the package", verify: "S.5....T.  c /etc/other.conf\n", verifyErr: errors.New("exit status 1"), compared: true},
-		{name: "missing", verify: "missing     " + file + "\n", verifyErr: errors.New("exit status 1"), reason: "not compared: the package lists the file but it is missing"},
+		{name: "digest differs", verify: "S.5....T.    " + file + "\n", verifyErr: &exec.ExitError{}, compared: true, modified: true, warn: "content differs from the package"},
+		{name: "digest unreadable", verify: "..?......    " + file + "\n", verifyErr: &exec.ExitError{}, reason: "not compared: rpm cannot read the digest"},
+		{name: "config attributes only", verify: "......G..  c " + file + "\n", verifyErr: &exec.ExitError{}, compared: true, attributes: "G"},
+		{name: "other file of the package", verify: "S.5....T.  c /etc/other.conf\n", verifyErr: &exec.ExitError{}, compared: true},
+		{name: "missing", verify: "missing     " + file + "\n", verifyErr: &exec.ExitError{}, reason: "not compared: the package lists the file but it is missing"},
+		{name: "config file digest differs", verify: "S.5....T.  c " + file + "\n", verifyErr: &exec.ExitError{}, compared: true, modified: true},
+		{name: "digest differs with an unreadable attribute", verify: "S.5..?...    " + file + "\n", verifyErr: &exec.ExitError{}, compared: true, modified: true, warn: "content differs from the package"},
+		{name: "unreadable attribute", verify: ".....?...    " + file + "\n", verifyErr: &exec.ExitError{}, reason: "not compared: rpm cannot read an attribute"},
+		{name: "unrelated line and a run error", verify: "S.5....T.  c /etc/other.conf\n", verifyErr: errors.New("exit status 1"), reason: "not compared: exit status 1"},
 		{name: "timeout", verify: "", verifyErr: timeout, reason: "not compared: rpm: context deadline exceeded"},
 		{name: "run error", verify: "", verifyErr: errors.New("exit status 2"), reason: "not compared: exit status 2"},
 	}
@@ -376,4 +380,52 @@ func TestFilePackageSizeLimitIsListedAsNotMeasured(t *testing.T) {
 	if len(out.Next) != 1 || out.Next[0] != "edc file --full "+cleanShellQuote(path) {
 		t.Fatalf("next %v", out.Next)
 	}
+}
+
+func TestFilePackageRPMConfigDigestChangeHasNoNext(t *testing.T) {
+	root := filePkgTestRoot(t)
+	path := filePkgTestWrite(t, root, "/etc/tool.conf", "hello\n")
+	if err := os.MkdirAll(filepath.Join(root, "/var/lib/rpm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := defaultFileSources()
+	src.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "-qf" {
+			return []byte("tool-pkg\n1.2-3\n"), nil
+		}
+		return []byte("S.5....T.  c /etc/tool.conf\n"), &exec.ExitError{}
+	}
+	f := fileTestFacts(t, path)
+	f.Src = src
+	out := filePkgTestRun(t, f)
+	if len(out.Warnings) != 0 || len(out.Next) != 0 || !strings.Contains(filePkgTestText(out), "content differs from the package") {
+		t.Fatalf("warnings %v next %v text %s", out.Warnings, out.Next, filePkgTestText(out))
+	}
+}
+
+func TestFilePackageDpkgRecordOverTheLimitIsNotCompared(t *testing.T) {
+	saved := filePkgRecordLimit
+	filePkgRecordLimit = 64
+	t.Cleanup(func() { filePkgRecordLimit = saved })
+	padding := strings.Repeat("0", 100) + "  usr/bin/pad\n"
+	t.Run("md5sums", func(t *testing.T) {
+		root := filePkgTestRoot(t)
+		path := filePkgTestWrite(t, root, "/usr/bin/tool", "changed\n")
+		filePkgTestDpkg(t, root, "tool-pkg", "/usr/bin/tool\n", padding+filePkgHelloMD5+"  usr/bin/tool\n")
+		out := filePkgTestRun(t, fileTestFacts(t, path))
+		info := filePkgTestPackage(t, out)
+		if info["compared"] != false || info["modified"] != false || len(out.Warnings) != 0 || !strings.Contains(info["reason"].(string), "not compared") {
+			t.Fatalf("package: %#v warnings %v", info, out.Warnings)
+		}
+	})
+	t.Run("diversions", func(t *testing.T) {
+		root := filePkgTestRoot(t)
+		path := filePkgTestWrite(t, root, "/usr/bin/tool", "hello\n")
+		filePkgTestDpkg(t, root, "tool-pkg", "/usr/bin/tool\n", filePkgHelloMD5+"  usr/bin/tool\n")
+		filePkgTestWrite(t, root, "/var/lib/dpkg/diversions", strings.Repeat("/usr/bin/x\n/usr/bin/y\nz\n", 10)+"/usr/bin/tool\n/usr/bin/tool.real\nother\n")
+		info := filePkgTestPackage(t, filePkgTestRun(t, fileTestFacts(t, path)))
+		if info["compared"] != false || !strings.Contains(info["reason"].(string), "not compared") {
+			t.Fatalf("package: %#v", info)
+		}
+	})
 }

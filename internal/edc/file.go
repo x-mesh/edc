@@ -125,6 +125,9 @@ func fileExamineInto(ctx context.Context, entry *fileEntry, src *fileSources, se
 	path, _ := result.Metrics["path"].(string)
 	facts, err := fileIdentify(path, src)
 	if err != nil {
+		if fileOpenMissing(ctx, entry, path, src, settings, err) {
+			return
+		}
 		result.Status, result.Summary = StatusFail, err.Error()
 		result.Error = &DiagnosticError{Kind: "lstat", Message: err.Error()}
 		return
@@ -288,6 +291,8 @@ func printFileBlock(writer io.Writer, entry fileEntry, style textStyle) {
 	kind, known := result.Metrics["kind"].(string)
 	if !known {
 		line(T("file.label.result"), result.Summary)
+		printFileSections(writer, entry.sections, style)
+		printFileNotes(writer, result, style)
 		return
 	}
 	line(T("file.label.kind"), T("file.kind."+kind))
@@ -312,7 +317,15 @@ func printFileBlock(writer io.Writer, entry fileEntry, style textStyle) {
 			fmt.Fprintln(writer, "    "+style.dim(T("file.head_hidden")))
 		}
 	}
-	for _, section := range entry.sections {
+	printFileSections(writer, entry.sections, style)
+	if result.Error != nil {
+		fmt.Fprintln(writer, "  "+style.bad(T("file.label.error")+":")+" "+viewSanitize(result.Error.Message))
+	}
+	printFileNotes(writer, result, style)
+}
+
+func printFileSections(writer io.Writer, sections []fileSection, style textStyle) {
+	for _, section := range sections {
 		indent := "  "
 		if section.Title != "" {
 			fmt.Fprintln(writer, "  "+style.heading(viewSanitize(section.Title)))
@@ -322,9 +335,10 @@ func printFileBlock(writer io.Writer, entry fileEntry, style textStyle) {
 			fmt.Fprintln(writer, indent+style.kv(viewSanitize(item.Label), viewSanitize(item.Value)))
 		}
 	}
-	if result.Error != nil {
-		fmt.Fprintln(writer, "  "+style.bad(T("file.label.error")+":")+" "+viewSanitize(result.Error.Message))
-	}
+}
+
+// printFileNotes는 경고와 다음 명령을 쓴다.
+func printFileNotes(writer io.Writer, result Result, style textStyle) {
 	for _, warning := range result.Warnings {
 		fmt.Fprintln(writer, "  "+style.warn(T("file.label.warning")+":")+" "+viewSanitize(warning))
 	}

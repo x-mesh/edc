@@ -30,6 +30,11 @@ func fileOpenRegular(f *fileFacts) (*os.File, error) {
 	if f.RealPath == "" || reference == nil || !reference.Mode().IsRegular() {
 		return nil, errFileNotRegular
 	}
+	// 식별한 뒤 경로가 FIFO나 장치로 바뀌었으면 open 자체가 장치에 영향을 줄 수 있으므로 열기 전에 다시 확인한다.
+	// 이 확인과 open 사이의 짧은 틈은 아래 Fstat 확인이 막는다.
+	if now, err := f.Src.Lstat(f.RealPath); err != nil || !now.Mode().IsRegular() || !os.SameFile(now, reference) {
+		return nil, errFileChanged
+	}
 	file, err := f.Src.Open(f.RealPath, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err

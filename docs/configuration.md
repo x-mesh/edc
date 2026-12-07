@@ -221,3 +221,17 @@ For completion only, use `source <(edc shell zsh --no-alias)`. Completion sugges
 Aliases include `eg` for `edc grep`, `ev` for `edc view`, and `etop` for `edc top`. The script preserves existing aliases, functions, and commands and reports skipped names. There are no aliases for `route`, `disk`, or `change`, to avoid accidental host changes. Later options override earlier ones: `ege --last 50 app.log` prints 50 errors. zsh completes edc options through aliases.
 
 The existing `edc alias [zsh|bash] [--plain]` and `edc completion <zsh|bash>` commands remain supported. `--plain` prints bare alias lines for editing. The scripts still use `edc completion groups` internally.
+
+<a id="agents"></a>
+
+## AI agent instructions
+
+`edc agents install` adds a block to the instruction files of AI coding agents. The block tells the agent to search code with `edc search` and `edc grep` instead of mgrep or another semantic-search CLI. It also tells the agent to check hosts and networks with read-only commands such as `edc doctor`, `edc check`, and `edc listen`, and gives the JSON fields and exit codes. It forbids commands that change the host unless the user asks. Print the block with `edc agents print`.
+
+```sh
+edc agents install              # ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
+edc agents install --local      # CLAUDE.md and AGENTS.md at the repository root
+edc agents check                # exit 1 when a block is missing, old, or edited
+```
+
+Without `--local` or `--file PATH`, edc uses the global files. If the directory of an agent does not exist, edc skips its file. With `--local`, edc skips `CLAUDE.md` when it contains the line `@AGENTS.md`, because Claude Code then reads the block from `AGENTS.md`. `install` changes only the text between the `edc:agents` markers. It refuses a file with broken or repeated markers. Use `--dry-run` to see the change before edc writes it.

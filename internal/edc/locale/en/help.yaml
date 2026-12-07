@@ -847,6 +847,36 @@ command:
       - "test checks the local port, the SSH login, and the destination as the host sees it. For a reverse tunnel, it checks the remote port and the local target. It starts no tunnel."
       - "In a terminal, up without a name opens the new tunnel form. The form starts one tunnel and does not save it unless you choose to."
       - "With --ttl, a detached edc process stops the tunnel at the end time. The list shows the time that remains."
+  agents:
+    summary: "Add edc search and diagnosis rules to AI agent instruction files"
+    sub:
+      print: "print the guidance block"
+      install: "insert or refresh the block in CLAUDE.md and AGENTS.md"
+      check: "report whether each file has the current block"
+    option:
+      local: "use CLAUDE.md and AGENTS.md at the repository root instead of the global files"
+      file: "use this file instead; repeat for more files"
+      dry_run: "print what install would change without writing"
+      json: "emit one versioned JSON document"
+    notes:
+      - "The block tells AI coding agents to search code with edc search and edc grep instead of mgrep or another semantic-search CLI, to check hosts and networks with read-only commands such as edc doctor and edc check, and how to read the JSON output."
+      - "Without --local or --file, edc uses ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md. A file whose agent directory is missing is skipped."
+      - "With --local, CLAUDE.md is skipped when it imports @AGENTS.md, so the block is not loaded twice."
+      - "install changes only the text between the edc:agents markers and keeps the rest of the file. It refuses a file with broken or repeated markers."
+      - "check exits 0 when every file has the current block and 1 when a block is missing, old, or edited."
+    imports_agents: "imports @AGENTS.md"
+    no_agent_dir: "%s does not exist"
+    malformed: "the edc:agents markers are broken or repeated; fix them by hand"
+    file_missing: "file does not exist"
+    block_missing: "no edc:agents block"
+    edited: "the block was edited"
+    versions: "v%d, want v%d"
+    fix: "run %s to update"
+    failed: "%s: %v"
+    unchanged: "unchanged"
+    updated: "updated"
+    installed: "installed"
+    would: "would be %s"
   shell:
     summary: "Print shell completion and short aliases"
     option:

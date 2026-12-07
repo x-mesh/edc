@@ -847,6 +847,36 @@ command:
       - "test는 로컬 포트, SSH 로그인, 호스트에서 본 목적지를 확인합니다. 역방향 터널은 원격 포트와 로컬 대상을 확인합니다. 터널은 시작하지 않습니다."
       - "터미널에서 이름 없이 up을 실행하면 새 터널 폼을 엽니다. 폼은 터널 하나를 시작하고, 저장을 고르지 않으면 저장하지 않습니다."
       - "--ttl을 주면 터미널에서 분리된 edc 프로세스가 종료 시각에 터널을 끝냅니다. 목록에 남은 시간이 보입니다."
+  agents:
+    summary: "AI 에이전트 지침 파일에 edc 검색·진단 지침 설치"
+    sub:
+      print: "지침 블록 출력"
+      install: "CLAUDE.md와 AGENTS.md에 블록을 넣거나 갱신"
+      check: "파일마다 현재 블록이 있는지 확인"
+    option:
+      local: "전역 파일 대신 저장소 루트의 CLAUDE.md와 AGENTS.md 사용"
+      file: "이 파일을 대신 사용, 여러 번 지정 가능"
+      dry_run: "쓰지 않고 install이 바꿀 내용만 출력"
+      json: "버전이 있는 JSON 문서 하나로 출력"
+    notes:
+      - "블록은 AI 코딩 에이전트가 mgrep 같은 의미 검색 CLI 대신 edc search와 edc grep으로 코드를 찾고, edc doctor나 edc check 같은 읽기 전용 명령으로 호스트와 네트워크를 확인하게 합니다. JSON 출력을 읽는 법도 알려 줍니다."
+      - "--local이나 --file이 없으면 ~/.claude/CLAUDE.md와 ~/.codex/AGENTS.md를 씁니다. 에이전트 디렉터리가 없는 파일은 건너뜁니다."
+      - "--local에서는 CLAUDE.md가 @AGENTS.md를 가져오면 블록이 두 번 읽히지 않도록 CLAUDE.md를 건너뜁니다."
+      - "install은 edc:agents 표시 사이의 글만 바꾸고 나머지는 그대로 둡니다. 표시가 깨졌거나 여러 개인 파일은 거부합니다."
+      - "check는 모든 파일에 현재 블록이 있으면 0, 블록이 없거나 예전 것이거나 고쳐졌으면 1로 끝납니다."
+    imports_agents: "@AGENTS.md를 가져옴"
+    no_agent_dir: "%s가 없음"
+    malformed: "edc:agents 표시가 깨졌거나 여러 개입니다. 직접 고쳐 주세요"
+    file_missing: "파일이 없음"
+    block_missing: "edc:agents 블록이 없음"
+    edited: "블록이 수정됨"
+    versions: "v%d, 필요 v%d"
+    fix: "갱신하려면 %s 실행"
+    failed: "%s: %v"
+    unchanged: "변경 없음"
+    updated: "갱신"
+    installed: "설치"
+    would: "%s 예정"
   shell:
     summary: "셸 자동완성과 단축 명령 출력"
     option:

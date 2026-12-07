@@ -211,3 +211,17 @@ edc는 시작 파일을 수정하지 않습니다. 직접 실행한 `source`는 
 alias는 `eg` → `edc grep`, `ev` → `edc view`, `etop` → `edc top` 같은 단축 명령입니다. 기존 alias, 함수, 명령과 겹치는 이름은 건너뛰고 안내합니다. `route`, `disk`, `change`는 호스트 변경 실수를 줄이기 위해 alias를 제공하지 않습니다. 옵션은 뒤에서 덮어쓸 수 있으므로 `ege --last 50 app.log`는 오류 50건을 출력합니다. zsh는 alias에서도 edc 옵션을 완성합니다.
 
 기존 `edc alias [zsh|bash] [--plain]`과 `edc completion <zsh|bash>`도 계속 동작합니다. `--plain`은 직접 편집할 alias 줄만 출력합니다. completion 스크립트가 사용하는 `edc completion groups`도 유지됩니다.
+
+<a id="agents"></a>
+
+## AI 에이전트 지침
+
+`edc agents install`은 AI 코딩 에이전트의 지침 파일에 블록을 추가합니다. 블록은 에이전트가 mgrep 같은 의미 검색 CLI 대신 `edc search`와 `edc grep`으로 코드를 찾고, `edc doctor`, `edc check`, `edc listen` 같은 읽기 전용 명령으로 호스트와 네트워크를 확인하게 합니다. JSON 필드와 종료 코드도 알려 주며, 사용자가 요청하지 않으면 호스트를 바꾸는 명령은 쓰지 않게 합니다. 블록 내용은 `edc agents print`로 볼 수 있습니다.
+
+```sh
+edc agents install              # ~/.claude/CLAUDE.md와 ~/.codex/AGENTS.md
+edc agents install --local      # 저장소 루트의 CLAUDE.md와 AGENTS.md
+edc agents check                # 블록이 없거나 예전 것이거나 고쳐졌으면 종료 코드 1
+```
+
+`--local`이나 `--file PATH`가 없으면 전역 파일을 씁니다. 에이전트의 디렉터리가 없으면 그 파일은 건너뜁니다. `--local`에서 `CLAUDE.md`에 `@AGENTS.md` 줄이 있으면, Claude Code가 `AGENTS.md`에서 블록을 읽으므로 `CLAUDE.md`는 건너뜁니다. `install`은 `edc:agents` 표시 사이의 글만 바꾸며, 표시가 깨졌거나 여러 개인 파일은 거부합니다. 쓰기 전에 바뀔 내용을 보려면 `--dry-run`을 붙입니다.

@@ -847,6 +847,36 @@ command:
       - "test はローカルポート、SSH ログイン、ホストから見た宛先を確認します。リバーストンネルではリモートポートとローカル対象を確認します。トンネルは開始しません。"
       - "ターミナルで名前なしの up を実行すると、新しいトンネルのフォームを開きます。フォームはトンネルを1つ開始し、保存を選ばない限り保存しません。"
       - "--ttl を指定すると、ターミナルから切り離した edc プロセスが終了時刻にトンネルを停止します。一覧に残り時間を表示します。"
+  agents:
+    summary: "AI エージェントの指示ファイルに edc 検索と診断の指針を設置"
+    sub:
+      print: "指針ブロックを出力"
+      install: "CLAUDE.md と AGENTS.md にブロックを追加または更新"
+      check: "各ファイルに現在のブロックがあるか確認"
+    option:
+      local: "グローバルファイルの代わりにリポジトリルートの CLAUDE.md と AGENTS.md を使用"
+      file: "代わりにこのファイルを使用 (複数指定可)"
+      dry_run: "書き込まずに install の変更内容だけを出力"
+      json: "バージョン付き JSON 文書を 1 つ出力"
+    notes:
+      - "ブロックは AI コーディングエージェントに、mgrep などの意味検索 CLI ではなく edc search と edc grep でコードを探し、edc doctor や edc check などの読み取り専用コマンドでホストとネットワークを確認するよう指示し、JSON 出力の読み方を伝えます。"
+      - "--local も --file もなければ ~/.claude/CLAUDE.md と ~/.codex/AGENTS.md を使います。エージェントのディレクトリがないファイルは飛ばします。"
+      - "--local では CLAUDE.md が @AGENTS.md を読み込む場合、ブロックが二重に読まれないよう CLAUDE.md を飛ばします。"
+      - "install は edc:agents マーカーの間だけを変え、残りはそのままにします。マーカーが壊れているか複数あるファイルは拒否します。"
+      - "check はすべてのファイルに現在のブロックがあれば 0、ブロックがない・古い・編集された場合は 1 で終わります。"
+    imports_agents: "@AGENTS.md を読み込む"
+    no_agent_dir: "%s がありません"
+    malformed: "edc:agents マーカーが壊れているか複数あります。手で直してください"
+    file_missing: "ファイルがありません"
+    block_missing: "edc:agents ブロックがありません"
+    edited: "ブロックが編集されています"
+    versions: "v%d、必要 v%d"
+    fix: "更新するには %s を実行"
+    failed: "%s: %v"
+    unchanged: "変更なし"
+    updated: "更新"
+    installed: "設置"
+    would: "%s 予定"
   shell:
     summary: "シェル補完と短いエイリアスを出力"
     option:

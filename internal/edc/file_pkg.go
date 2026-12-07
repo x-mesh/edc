@@ -52,6 +52,8 @@ type filePkgResult struct {
 	Comparison string
 	// Reason은 비교하지 못한 까닭이다.
 	Reason string
+	// NotMeasured는 상한 때문에 재지 않은 값이다. "<무엇>: <까닭>" 모양으로 metrics의 not_measured에 들어간다.
+	NotMeasured string
 	// Warning이 있으면 Result가 warn이 된다.
 	Warning string
 	Next    string
@@ -106,6 +108,9 @@ func filePkgOutput(result filePkgResult) fileOutput {
 		section.Lines = append(section.Lines, fileLine{Label: T("file.pkg.label.comparison"), Value: result.Comparison})
 	}
 	output := fileOutput{Metrics: map[string]any{"pkg_package": info}, Sections: []fileSection{section}}
+	if result.NotMeasured != "" {
+		output.Metrics[fileNotMeasuredKey] = []string{result.NotMeasured}
+	}
 	if result.Warning != "" {
 		output.Warnings = []string{result.Warning}
 	}
@@ -166,8 +171,9 @@ func filePkgDpkg(ctx context.Context, f *fileFacts, logical, owner string) fileP
 		return filePkgNotCompared(result, err.Error())
 	}
 	if !measured {
-		result = filePkgNotCompared(result, T("file.not_measured", T("file.pkg.what")))
-		result.Next = "edc file --full " + cleanShellQuote(f.Path)
+		result = filePkgNotCompared(result, T("file.pkg.size_limit"))
+		result.NotMeasured = "package: size_limit"
+		result.Next = fileNotMeasured(f, result.NotMeasured).Next[0]
 		return result
 	}
 	result.Compared = true

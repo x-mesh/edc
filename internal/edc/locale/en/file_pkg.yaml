@@ -1,13 +1,13 @@
 # English messages of the package inspector of the file command.
 file:
   pkg:
-    title: "package"
+    title: "Package"
     label:
       owner: "package"
       comparison: "comparison"
     owner: "%s: %s"
     unowned: "no %s package owns this file"
-    what: "comparison with the package"
+    size_limit: "the file is larger than the read limit"
     same: "same as the package"
     modified: "modified since the package was installed"
     content_differs: "content differs from the package"

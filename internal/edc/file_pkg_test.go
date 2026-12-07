@@ -333,3 +333,47 @@ func TestFilePackageCancelledContextIsNotCompared(t *testing.T) {
 		t.Fatalf("package: %#v warnings %v", info, out.Warnings)
 	}
 }
+
+func TestFilePackageDirectoryGetsNoPackageLineOrMetrics(t *testing.T) {
+	root := filePkgTestRoot(t)
+	filePkgTestWrite(t, root, "/usr/bin/tool", "hello\n")
+	filePkgTestDpkg(t, root, "tool-pkg", "/usr/bin/tool\n", filePkgHelloMD5+"  usr/bin/tool\n")
+	fileTestInspectors(t, filePkgInspector)
+	code, report := fileTestJSON(t, nil, filepath.Join(root, "usr/bin"))
+	result := fileTestOne(t, report)
+	for key := range result.Metrics {
+		if strings.HasPrefix(key, "pkg_") {
+			t.Errorf("directory has metric %s (exit %d)", key, code)
+		}
+	}
+	if result.Next != "" {
+		t.Errorf("next %q", result.Next)
+	}
+	_, text := fileTestTerminal(t, nil, filepath.Join(root, "usr/bin"))
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "Package" || strings.HasPrefix(strings.TrimSpace(line), "package:") {
+			t.Errorf("package section on a directory:\n%s", text)
+		}
+	}
+}
+
+func TestFilePackageSizeLimitIsListedAsNotMeasured(t *testing.T) {
+	root := filePkgTestRoot(t)
+	path := filePkgTestWrite(t, root, "/usr/bin/big", "")
+	if err := os.Truncate(path, fileWholeLimit+1); err != nil {
+		t.Fatal(err)
+	}
+	filePkgTestDpkg(t, root, "big-pkg", "/usr/bin/big\n", filePkgHelloMD5+"  usr/bin/big\n")
+	out := filePkgTestRun(t, fileTestFacts(t, path))
+	info := filePkgTestPackage(t, out)
+	if info["compared"] != false || len(out.Warnings) != 0 {
+		t.Fatalf("package: %#v warnings %v", info, out.Warnings)
+	}
+	listed, _ := out.Metrics[fileNotMeasuredKey].([]string)
+	if len(listed) != 1 || listed[0] != "package: size_limit" {
+		t.Fatalf("not_measured %v", listed)
+	}
+	if len(out.Next) != 1 || out.Next[0] != "edc file --full "+cleanShellQuote(path) {
+		t.Fatalf("next %v", out.Next)
+	}
+}

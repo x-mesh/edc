@@ -7,7 +7,7 @@ file:
       comparison: "比較"
     owner: "%s: %s"
     unowned: "このファイルを持つ %s パッケージはありません"
-    what: "パッケージとの比較"
+    size_limit: "ファイルが読み取り上限より大きい"
     same: "パッケージと同じ"
     modified: "パッケージのインストール後に変更されています"
     content_differs: "内容がパッケージと異なります"

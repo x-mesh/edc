@@ -7,7 +7,7 @@ file:
       comparison: "비교"
     owner: "%s: %s"
     unowned: "이 파일을 가진 %s 패키지 없음"
-    what: "패키지와의 비교"
+    size_limit: "파일이 읽기 상한보다 큼"
     same: "패키지와 같음"
     modified: "패키지를 설치한 뒤 바뀜"
     content_differs: "내용이 패키지와 다름"

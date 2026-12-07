@@ -327,6 +327,11 @@ command:
       - "A directory that does not answer for 5 seconds is named on stderr and not read."
       - "If stdin is a pipe and you give no path, its lines are the candidates."
       - "edc grep searches file contents. Exit codes: 0 found or picked, 1 none, 2 error, 130 cancelled."
+  file:
+    summary: "Identify a file from its content, metadata, and type details"
+    option:
+      full: "read past the size limits for values that need the whole file"
+      hash: "print the sha256 and compare it with checksums.txt beside the file"
   search:
     summary: "Search code by meaning with the local semantic engine"
     option:

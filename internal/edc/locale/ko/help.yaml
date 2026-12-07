@@ -327,6 +327,11 @@ command:
       - "5초 동안 응답하지 않는 디렉터리는 stderr에 이름을 알리고 읽지 않습니다."
       - "stdin이 파이프이고 경로를 주지 않으면 stdin의 줄을 후보로 씁니다."
       - "파일 내용은 edc grep으로 찾습니다. 종료 코드: 0 찾음 또는 고름, 1 없음, 2 오류, 130 취소."
+  file:
+    summary: "내용, 메타데이터, 형식별 정보로 파일 확인"
+    option:
+      full: "파일 전체를 읽어야 하는 값도 크기 상한을 넘어 읽기"
+      hash: "sha256을 출력하고 같은 디렉터리의 checksums.txt와 비교"
   search:
     summary: "로컬 semantic 엔진으로 코드 의미 검색"
     option:

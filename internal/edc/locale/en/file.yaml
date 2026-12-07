@@ -1,0 +1,38 @@
+# English messages of the file command. Each inspector keeps its own messages in file_<name>.yaml.
+file:
+  kind:
+    regular: "regular file"
+    directory: "directory"
+    symlink: "symbolic link"
+    fifo: "FIFO"
+    socket: "socket"
+    char_device: "character device"
+    block_device: "block device"
+    other: "other file type"
+  label:
+    kind: "kind"
+    real_path: "real path"
+    link: "link"
+    result: "result"
+    type: "type"
+    head: "first bytes"
+    error: "error"
+    warning: "warning"
+    next: "next"
+    not_measured: "not measured"
+  no_answer: "no answer within %s"
+  not_started: "not started, the time limit %s ran out"
+  head_hidden: "the rest is hidden: the file holds a private key"
+  inspector_failed: "%s: internal error"
+  not_measured: "%s: the file is larger than the read limit"
+  error:
+    not_regular: "not a regular file"
+  warning:
+    broken_link: "broken link: %s does not exist"
+    link_unreadable: "cannot read the link %s: %s"
+    link_loop: "the links form a loop at %s"
+    link_hops: "more than %d links in a row, edc stopped following them as a loop"
+    changed: "the file changed while edc examined it, so edc did not read it"
+    no_data: "no data available now"
+    extension: "the name ends in %s but the content is %s"
+    head_unreadable: "cannot read the first bytes: %s"

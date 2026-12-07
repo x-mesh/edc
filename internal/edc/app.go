@@ -616,9 +616,9 @@ func parseInterspersed(set *flag.FlagSet, args []string) ([]string, error) {
 // -report.json처럼 -로 시작해도 .이나 /가 들어 있으면 파일 이름으로 본다(jsonNextIsOption).
 // flag package는 문자열 옵션의 다음 인자를 무엇이든 값으로 가져가서, 이 두 경우는 오류가 나거나 -v 같은 옵션을 파일 이름으로 썼다.
 // --json report.json과 --json=report.json은 그대로다. -- 뒤는 edc log처럼 다른 프로그램에 넘기는 인자라 건드리지 않는다.
-// grep의 --json은 값이 없는 불리언이라 뒤에 -를 붙이면 검색 대상이 된다.
+// grep과 search의 --json은 값이 없는 불리언이라 뒤에 -를 붙이면 검색 대상이나 질의가 된다.
 func normalizeJSONFlag(args []string) []string {
-	if len(args) == 0 || args[0] == "grep" {
+	if len(args) == 0 || args[0] == "grep" || args[0] == "search" {
 		return args
 	}
 	normalized := make([]string, 0, len(args)+1)

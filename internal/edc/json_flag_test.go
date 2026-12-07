@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// 값 없이 쓴 --json은 맨 끝이거나 다른 옵션 앞일 때만 stdout이다. 경로를 띄어 쓴 형식과 -- 뒤의 인자, grep의 불리언 --json은 그대로다.
+// 값 없이 쓴 --json은 맨 끝이거나 다른 옵션 앞일 때만 stdout이다. 경로를 띄어 쓴 형식과 -- 뒤의 인자, grep과 search의 불리언 --json은 그대로다.
 func TestNormalizeJSONFlag(t *testing.T) {
 	for _, test := range []struct{ in, want []string }{
 		{[]string{"audit", "--json"}, []string{"audit", "--json", "-"}},
@@ -26,6 +26,8 @@ func TestNormalizeJSONFlag(t *testing.T) {
 		{[]string{"log", "--", "jq", "--json"}, []string{"log", "--", "jq", "--json"}},
 		{[]string{"log", "--json", "--", "jq", "--json"}, []string{"log", "--json", "-", "--", "jq", "--json"}},
 		{[]string{"grep", "--json", "-n", "pattern"}, []string{"grep", "--json", "-n", "pattern"}},
+		{[]string{"search", "--web", "--json", "-m", "5", "q"}, []string{"search", "--web", "--json", "-m", "5", "q"}},
+		{[]string{"search", "q", "--json"}, []string{"search", "q", "--json"}},
 		{nil, nil},
 	} {
 		if got := normalizeJSONFlag(test.in); !slices.Equal(got, test.want) {

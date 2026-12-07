@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,6 +72,12 @@ func searchWebRequested(args []string) bool {
 			i++
 		case "--web", "-web":
 			return true
+		default:
+			// --web=false는 flag 패키지가 거짓으로 읽으므로 로컬 검색이다. 읽을 수 없는 값은 웹 검색 파서가 사용법 오류로 알린다.
+			if name, value, ok := strings.Cut(args[i], "="); ok && (name == "--web" || name == "-web") {
+				enabled, err := strconv.ParseBool(value)
+				return err != nil || enabled
+			}
 		}
 	}
 	return false
@@ -172,6 +179,9 @@ func runSearchWeb(options searchWebOptions, stdout, stderr io.Writer, getenv fun
 		return 2
 	}
 	results := succeeded[0]
+	if len(results) > options.limit {
+		results = results[:options.limit]
+	}
 	if provider == "both" {
 		results = searchWebMerge(providers, lists, errs, options.limit)
 	}
@@ -210,7 +220,8 @@ func runSearchWeb(options searchWebOptions, stdout, stderr io.Writer, getenv fun
 func searchWebMerge(providers []string, lists [][]searchWebResult, errs []error, limit int) []searchWebResult {
 	merged := []searchWebResult{}
 	seen := map[string]int{}
-	for rank := 0; len(merged) < limit; rank++ {
+	// 개수가 limit에 닿은 뒤에도 끝까지 돌아, 이미 고른 결과와 같은 뒤 순위 URL의 provider를 모은다.
+	for rank := 0; ; rank++ {
 		more := false
 		for index, list := range lists {
 			if errs[index] != nil || rank >= len(list) {

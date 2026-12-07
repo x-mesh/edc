@@ -136,9 +136,13 @@ func fileReadHead(f *fileFacts) ([]byte, error) {
 	return buffer[:n], err
 }
 
-// fileHeadShown은 dump에 보일 바이트다. 개인 키가 있으면 BEGIN 줄 끝에서 자른다. 키 본문은 화면에도 JSON에도 내지 않는다.
+// fileHeadShown은 dump에 보일 바이트다. PEM 개인 키는 BEGIN 줄 끝에서 자르고, DER 개인 키는 하나도 보이지 않는다.
+// 키 본문은 화면에도 JSON에도 내지 않는다.
 func fileHeadShown(head []byte, limit int) ([]byte, bool) {
 	shown := head[:min(len(head), limit)]
+	if fileLooksDERPrivateKey(head) {
+		return shown[:0], true
+	}
 	index := bytes.Index(head, fileKeyMarker)
 	if index < 0 {
 		return shown, false
@@ -296,6 +300,52 @@ func fileDERSequence(data []byte) (header, length int, ok bool) {
 		return 4, int(binary.BigEndian.Uint16(data[2:])), true
 	}
 	return 0, 0, false
+}
+
+// fileDERKeyVersions는 개인 키를 담는 DER 구조가 SEQUENCE 바로 다음에 두는 version INTEGER다.
+// PKCS#1 RSA와 PKCS#8은 0, SEC1 EC는 1, PKCS#12는 3이다.
+var fileDERKeyVersions = [][]byte{{0x02, 0x01, 0x00}, {0x02, 0x01, 0x01}, {0x02, 0x01, 0x03}}
+
+// fileDEREncryptedKeyOIDs는 암호화된 PKCS#8의 알고리즘 OID 앞부분이다: PKCS#5(1.2.840.113549.1.5)와 PKCS#12 PBE(1.2.840.113549.1.12.1).
+var fileDEREncryptedKeyOIDs = [][]byte{{0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05}, {0x06, 0x0a, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x0c, 0x01}}
+
+// fileLooksDERPrivateKey는 앞부분이 DER로 쓴 개인 키 구조로 보이는지다. 인증서와 공개 키는 첫 원소가 version INTEGER나
+// 암호 알고리즘 SEQUENCE가 아니라서 걸리지 않는다. 잘못 걸리면 dump를 숨길 뿐이므로 넓게 잡는다.
+func fileLooksDERPrivateKey(head []byte) bool {
+	header, ok := fileDERHeader(head)
+	if !ok {
+		return false
+	}
+	body := head[header:]
+	for _, version := range fileDERKeyVersions {
+		if bytes.HasPrefix(body, version) {
+			return true
+		}
+	}
+	inner, ok := fileDERHeader(body)
+	if !ok {
+		return false
+	}
+	for _, oid := range fileDEREncryptedKeyOIDs {
+		if bytes.HasPrefix(body[inner:], oid) {
+			return true
+		}
+	}
+	return false
+}
+
+// fileDERHeader는 data가 SEQUENCE로 시작하면 그 header 길이다. 짧은 길이 형식과 1-4바이트 긴 길이 형식을 받는다.
+func fileDERHeader(data []byte) (int, bool) {
+	if len(data) < 2 || data[0] != 0x30 {
+		return 0, false
+	}
+	switch first := data[1]; {
+	case first < 0x80:
+		return 2, true
+	case first >= 0x81 && first <= 0x84:
+		return 2 + int(first&0x7f), len(data) >= 2+int(first&0x7f)
+	}
+	return 0, false
 }
 
 // fileScriptInterpreter는 shebang의 해석기다. /usr/bin/env는 그 뒤의 첫 명령 이름을 쓴다.

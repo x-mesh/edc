@@ -163,6 +163,17 @@ func TestFileTextSyntaxJSON(t *testing.T) {
 	if extra.Status != StatusWarn {
 		t.Fatalf("two top-level values in a .json file: %+v", extra)
 	}
+	for _, content := range []string{"{} {}", "1 2", "[] []\n", "{}\n[]\n"} {
+		if got := fileTextRun(t, "d.json", []byte(content)); got.Status != StatusWarn || got.Metrics["text_syntax_ok"] != false {
+			t.Fatalf("%q: more than one top-level value in a .json file: %+v", content, got)
+		}
+	}
+	for _, content := range []string{"{\"a\":1} {\"a\":2}\n", "1 2\n", "{\"a\":1}\n{\"a\":2} x\n"} {
+		got := fileTextRun(t, "e.jsonl", []byte(content))
+		if got.Status != StatusWarn || fileTextNumber(t, got, "text_syntax_line") != map[bool]int{true: 2, false: 1}[strings.Contains(content, "} x")] {
+			t.Fatalf("%q: two values on one line of a .jsonl file: %+v", content, got)
+		}
+	}
 	lines := fileTextRun(t, "c.jsonl", []byte("{\"a\":1}\n{\"a\":2}\n"))
 	if lines.Status != StatusPass {
 		t.Fatalf("json lines: %+v", lines)

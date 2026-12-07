@@ -353,6 +353,16 @@ func fileTextParse(format string, data []byte) (line int, message string, panick
 				return fileTextOffsetLine(data, offset), strings.TrimPrefix(err.Error(), "json: "), false
 			}
 			values++
+			// jsonl은 값 하나가 한 줄을 차지한다. 같은 줄에 값이 더 있으면 decoder는 받아들이므로 따로 막는다.
+			if format == "jsonl" {
+				end := int(decoder.InputOffset())
+				for end < len(data) && (data[end] == ' ' || data[end] == '\t' || data[end] == '\r') {
+					end++
+				}
+				if end < len(data) && data[end] != '\n' {
+					return fileTextOffsetLine(data, int64(end)), "unexpected data after a value on the same line", false
+				}
+			}
 			if format == "json" && decoder.More() {
 				return fileTextOffsetLine(data, decoder.InputOffset()), "unexpected data after the top-level value", false
 			}

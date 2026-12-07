@@ -1,0 +1,9 @@
+# file コマンドのログ検査器の日本語メッセージ。
+file:
+  log:
+    title: "ログ"
+    format: "形式"
+    first: "最初の時刻"
+    last: "最後の時刻"
+    order: "順序"
+    unordered: "時刻順ではありません"

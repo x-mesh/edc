@@ -1,0 +1,17 @@
+# file 명령 SQLite 검사기의 한국어 메시지.
+file:
+  sqlite:
+    title: "SQLite"
+    page_size: "페이지 크기"
+    journal: "저널 모드"
+    encoding: "텍스트 인코딩"
+    tables: "테이블"
+    tables_none: "없음"
+    tables_shown: "%s (%d개 중 %d개 표시)"
+    journal_rollback: "롤백 저널"
+    journal_wal: "wal"
+    journal_unknown: "알 수 없음"
+    encoding_unknown: "알 수 없음"
+    header_short: "sqlite: 헤더가 100바이트보다 짧아 페이지 크기와 저널 모드를 읽지 않았습니다"
+    tables_unreadable: "테이블을 읽을 수 없음: %s"
+    wal_pending: "-wal 파일이 비어 있지 않아 테이블 목록이 마지막 체크포인트보다 오래됐을 수 있습니다"

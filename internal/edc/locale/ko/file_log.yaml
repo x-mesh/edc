@@ -1,0 +1,9 @@
+# file 명령 로그 검사기의 한국어 메시지.
+file:
+  log:
+    title: "로그"
+    format: "형식"
+    first: "첫 시각"
+    last: "마지막 시각"
+    order: "순서"
+    unordered: "시간 순서가 아님"

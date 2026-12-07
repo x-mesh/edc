@@ -1,0 +1,17 @@
+# English messages of the SQLite inspector of the file command.
+file:
+  sqlite:
+    title: "SQLite"
+    page_size: "page size"
+    journal: "journal mode"
+    encoding: "text encoding"
+    tables: "tables"
+    tables_none: "none"
+    tables_shown: "%s (%d of %d shown)"
+    journal_rollback: "rollback journal"
+    journal_wal: "wal"
+    journal_unknown: "unknown"
+    encoding_unknown: "unknown"
+    header_short: "sqlite: the header is shorter than 100 bytes, so edc did not read the page size or journal mode"
+    tables_unreadable: "tables not readable: %s"
+    wal_pending: "the -wal file is not empty, so the table list can be older than the last checkpoint"

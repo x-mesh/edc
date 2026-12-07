@@ -1,0 +1,17 @@
+# file コマンドの SQLite 検査器の日本語メッセージ。
+file:
+  sqlite:
+    title: "SQLite"
+    page_size: "ページサイズ"
+    journal: "ジャーナルモード"
+    encoding: "テキストエンコーディング"
+    tables: "テーブル"
+    tables_none: "なし"
+    tables_shown: "%s (%d 件中 %d 件を表示)"
+    journal_rollback: "ロールバックジャーナル"
+    journal_wal: "wal"
+    journal_unknown: "不明"
+    encoding_unknown: "不明"
+    header_short: "sqlite: ヘッダーが 100 バイトより短いため、ページサイズとジャーナルモードは読みませんでした"
+    tables_unreadable: "テーブルを読めません: %s"
+    wal_pending: "-wal ファイルが空でないため、テーブル一覧が最後のチェックポイントより古い可能性があります"

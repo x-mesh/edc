@@ -1,0 +1,15 @@
+# file 명령의 디렉터리 요약 한국어 메시지.
+file:
+  dir:
+    title: "디렉터리 내용"
+    entries: "항목"
+    summary: "항목 %d개"
+    summary_first: "처음 %d개 항목"
+    type_value: "파일 %d개, %s"
+    kinds: "그 밖의 종류"
+    mismatches: "이름과 내용이 다른 파일"
+    unreadable: "읽을 수 없는 파일"
+    error: "디렉터리를 읽을 수 없습니다: %s"
+    warning:
+      stopped: "제한 시간이 끝나 %d개 항목에서 검사를 멈췄습니다"
+      readdir: "%d개 항목을 읽은 뒤 목록 읽기가 멈췄습니다: %s"

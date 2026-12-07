@@ -1,0 +1,15 @@
+# English messages of the directory summary of the file command.
+file:
+  dir:
+    title: "Directory"
+    entries: "entries"
+    summary: "%d entries"
+    summary_first: "first %d entries"
+    type_value: "%d files, %s"
+    kinds: "other kinds"
+    mismatches: "name and content differ"
+    unreadable: "files that cannot be read"
+    error: "cannot read the directory: %s"
+    warning:
+      stopped: "the scan stopped early: the time limit ran out after %d entries"
+      readdir: "the listing stopped after %d entries: %s"

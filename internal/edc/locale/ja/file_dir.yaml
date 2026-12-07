@@ -1,0 +1,15 @@
+# file コマンドのディレクトリ要約の日本語メッセージ。
+file:
+  dir:
+    title: "ディレクトリの内容"
+    entries: "項目"
+    summary: "%d 件の項目"
+    summary_first: "先頭の %d 件の項目"
+    type_value: "%d ファイル、%s"
+    kinds: "その他の種類"
+    mismatches: "名前と内容が異なるファイル"
+    unreadable: "読めないファイル"
+    error: "ディレクトリを読めません: %s"
+    warning:
+      stopped: "制限時間が切れたため %d 件の項目で検査を止めました"
+      readdir: "%d 件の項目を読んだ後、一覧の読み取りが止まりました: %s"

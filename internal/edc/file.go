@@ -39,6 +39,15 @@ type fileEntry struct {
 	// head는 화면에 그릴 앞부분이다. 읽지 않았거나 --redact면 nil이다.
 	head  *fileHeadView
 	magic fileMagic
+	// size는 여러 경로 화면의 크기 칸이다. 일반 파일(또는 일반 파일을 가리키는 link)만 hasSize다.
+	size    int64
+	hasSize bool
+	// column은 여러 경로 화면의 종류 칸, finding은 그 줄에 붙는 가장 중요한 사실이다.
+	column  string
+	finding string
+	// dirSummary와 dirFinding은 디렉터리 요약이다. 디렉터리가 아니면 비어 있다.
+	dirSummary string
+	dirFinding string
 }
 
 func runFile(args []string, version string) int {
@@ -144,9 +153,30 @@ func fileExamineInto(ctx context.Context, entry *fileEntry, src *fileSources, se
 			result.Warnings = append(result.Warnings, problem)
 		}
 	}
+	switch {
+	case facts.Kind == "regular":
+		entry.size, entry.hasSize = facts.Info.Size(), true
+	case facts.Kind == "symlink" && facts.Target != nil && facts.Target.Mode().IsRegular():
+		entry.size, entry.hasSize = facts.Target.Size(), true
+	}
 	fileExamineHead(facts, result, entry)
 	fileRunInspectors(ctx, facts, result, &entry.sections)
-	result.Summary = fileSummary(facts)
+	if facts.Kind == "directory" {
+		fileDirSummarize(ctx, facts, result, entry)
+	}
+	entry.column = fileSummary(facts)
+	result.Summary = entry.column
+	if entry.dirSummary != "" {
+		result.Summary += " · " + entry.dirSummary
+	}
+	switch {
+	case len(result.Warnings) > 0:
+		entry.finding = firstLine(result.Warnings[0])
+	case entry.dirFinding != "":
+		entry.finding = strings.TrimSpace(entry.dirSummary + " · " + entry.dirFinding)
+	default:
+		entry.finding = facts.TypeDetail
+	}
 	result.Status = StatusPass
 	if len(result.Warnings) > 0 {
 		result.Status = StatusWarn
@@ -256,27 +286,39 @@ func printFileTerminal(writer io.Writer, entries []fileEntry, style textStyle) {
 		printFileBlock(writer, entries[0], style)
 		return
 	}
-	width := 0
-	for _, entry := range entries {
-		width = max(width, liveWidth(fileEntryKind(entry.result)))
+	// 경로마다 한 줄이다. 상태, 종류와 형식, 크기, 경로, 가장 중요한 사실 순이다.
+	kinds, sizes := make([]string, len(entries)), make([]string, len(entries))
+	kindWidth, sizeWidth := 0, 0
+	for index, entry := range entries {
+		kinds[index] = viewSanitize(fileEntryKind(entry))
+		sizes[index] = "-"
+		if entry.hasSize {
+			sizes[index] = formatCtrBytes(uint64(entry.size))
+		}
+		kindWidth, sizeWidth = max(kindWidth, liveWidth(kinds[index])), max(sizeWidth, liveWidth(sizes[index]))
 	}
-	for _, entry := range entries {
+	for index, entry := range entries {
 		result := entry.result
 		path, _ := result.Metrics["path"].(string)
-		kind := fileEntryKind(result)
-		line := fmt.Sprintf("%s  %s%s  %s", terminalStatus(result.Status, style.color), kind, strings.Repeat(" ", width-liveWidth(kind)), viewSanitize(path))
-		// 종류를 모르는 결과(Lstat 실패, skip)는 이유를 경로 뒤에 둔다. 종류 칸에 두면 긴 오류가 다른 줄의 정렬을 민다.
-		if kind == "" {
-			line += "  " + style.dim(viewSanitize(firstLine(result.Summary)))
+		line := fmt.Sprintf("%s  %s%s  %s%s  %s", terminalStatus(result.Status, style.color),
+			kinds[index], strings.Repeat(" ", kindWidth-liveWidth(kinds[index])),
+			strings.Repeat(" ", sizeWidth-liveWidth(sizes[index])), sizes[index], viewSanitize(path))
+		finding := entry.finding
+		// 종류를 모르는 결과(Lstat 실패, skip)는 이유가 가장 중요한 사실이다.
+		if kinds[index] == "" {
+			finding = firstLine(result.Summary)
+		}
+		if finding != "" {
+			line += "  " + style.dim(viewSanitize(finding))
 		}
 		fmt.Fprintln(writer, line)
 	}
 }
 
 // fileEntryKind는 여러 경로 화면의 종류 칸이다. 종류를 모르는 결과는 빈 문자열이다.
-func fileEntryKind(result Result) string {
-	if kind, ok := result.Metrics["kind"].(string); ok && result.Status != StatusSkip {
-		return T("file.kind." + kind)
+func fileEntryKind(entry fileEntry) string {
+	if _, ok := entry.result.Metrics["kind"].(string); ok && entry.result.Status != StatusSkip {
+		return entry.column
 	}
 	return ""
 }

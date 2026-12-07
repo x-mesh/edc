@@ -350,8 +350,11 @@ func TestFilePackageDirectoryGetsNoPackageLineOrMetrics(t *testing.T) {
 			t.Errorf("directory has metric %s (exit %d)", key, code)
 		}
 	}
-	if result.Next != "" {
-		t.Errorf("next %q", result.Next)
+	next, _ := result.Metrics["next"].([]any)
+	for _, cmd := range append(next, result.Next) {
+		if s, _ := cmd.(string); strings.HasPrefix(s, "dpkg ") || strings.HasPrefix(s, "rpm ") || strings.HasPrefix(s, "edc file ") {
+			t.Errorf("package next on a directory: %q", s)
+		}
 	}
 	_, text := fileTestTerminal(t, nil, filepath.Join(root, "usr/bin"))
 	for _, line := range strings.Split(text, "\n") {

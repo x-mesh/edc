@@ -137,7 +137,7 @@ func fileArchiveNotMeasuredOutput(f *fileFacts, reason string, metrics map[strin
 		line = T("file.archive.not_measured_stream_limit", fileSizeText(fileArchiveStreamLimit))
 	}
 	output := fileOutput{Metrics: metrics, Sections: []fileSection{{Title: T("file.archive.title"), Lines: []fileLine{{Label: T("file.label.not_measured"), Value: line}}}}}
-	if reason != "timeout" {
+	if reason == "size_limit" {
 		output.Next = []string{"edc file --full " + cleanShellQuote(f.Path)}
 	}
 	return output
@@ -193,7 +193,6 @@ func fileArchiveOutput(f *fileFacts, stats *fileArchiveStats, compressedSize int
 	if stats.atLeast {
 		metrics[fileNotMeasuredKey] = []string{"archive: stream_limit"}
 		lines = append(lines, fileLine{Label: T("file.label.not_measured"), Value: T("file.archive.not_measured_stream_limit", fileSizeText(fileArchiveStreamLimit))})
-		output.Next = append(output.Next, "edc file --full "+cleanShellQuote(f.Path))
 	}
 	output.Metrics = metrics
 	output.Sections = []fileSection{{Title: T("file.archive.title"), Lines: lines}}

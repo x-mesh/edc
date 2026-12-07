@@ -305,8 +305,12 @@ func TestFileArchiveStreamLimitGivesAtLeastValues(t *testing.T) {
 	if result.Metrics["archive_uncompressed_bytes"] != float64(100<<10) || result.Metrics["archive_at_least"] != true || !fileArchiveNotMeasured(result, "stream_limit") {
 		t.Fatalf("result: %+v", result.Metrics)
 	}
-	if !strings.HasPrefix(result.Next, "edc file --full ") && result.Next != "" {
-		t.Fatalf("next: %q", result.Next)
+	// --full은 풀린 데이터 상한을 넘지 않으므로 권하지 않는다.
+	next, _ := result.Metrics["next"].([]interface{})
+	for _, command := range append(next, result.Next) {
+		if command, _ := command.(string); strings.Contains(command, "--full") {
+			t.Fatalf("next: %q %v", result.Next, next)
+		}
 	}
 }
 

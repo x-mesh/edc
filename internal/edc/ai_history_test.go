@@ -344,3 +344,9 @@ func TestAIHistoryCommandJSONFileKeepsOldReportOnError(t *testing.T) {
 		t.Fatalf("report = %q, want the old report", data)
 	}
 }
+
+func TestAIHistoryJSONArgTakesTheLastValue(t *testing.T) {
+	if got := aiHistoryJSONArg([]string{"--json", "a.json", "--json=-", "--nope"}); got != "-" {
+		t.Fatalf("got %q, want -", got)
+	}
+}

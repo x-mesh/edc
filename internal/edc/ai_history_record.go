@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // aiHistoryRecord는 끝난 세션 기록 하나를 턴, 단계, 도구 호출로 풀어 낸 것이다.
@@ -194,6 +195,20 @@ func parseAIHistoryRecord(tool, path string, partial bool) (aiHistoryRecord, err
 	return builder.result(), nil
 }
 
+// aiHistoryRecordText replaces every control character in text from a record, escape included, so a record cannot
+// paint its own colours or move the cursor when edc prints it. Newlines and tabs become spaces.
+func aiHistoryRecordText(text string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return '\uFFFD'
+		}
+		return r
+	}, text)
+}
+
 var errAIHistoryLongLine = errors.New("line longer than the limit")
 
 // aiHistoryReadLine reads one line like ReadBytes('\n') but stops at aiHistoryMaxLine.
@@ -358,7 +373,7 @@ func (builder *aiHistoryBuilder) addClaudeAssistant(number int, at time.Time, en
 		loc := builder.addCall(step, aiHistoryCall{
 			Line:       number,
 			Tool:       block.Name,
-			Detail:     aiHookToolDetail(block.Name, block.Input),
+			Detail:     aiHistoryRecordText(aiHookToolDetail(block.Name, block.Input)),
 			Started:    at,
 			Background: input.Background,
 			REPL:       block.Name == "REPL",
@@ -382,7 +397,7 @@ func (builder *aiHistoryBuilder) addClaudeUser(number int, at time.Time, line []
 			}
 			failure := ""
 			if block.IsError {
-				failure = aiHookClip(aiClaudeResultText(block.Content), false)
+				failure = aiHistoryRecordText(aiHookClip(aiClaudeResultText(block.Content), false))
 			}
 			if entry.IsVirtual {
 				if block.IsError {
@@ -415,7 +430,7 @@ func (builder *aiHistoryBuilder) addClaudeUser(number int, at time.Time, line []
 	if strings.Contains(text, "<task-notification>") && len(aiNotifications(line)) > 0 {
 		return
 	}
-	builder.startTurn(number, at, aiHookClip(aiPromptText(text), false))
+	builder.startTurn(number, at, aiHistoryRecordText(aiHookClip(aiPromptText(text), false)))
 }
 
 type aiHistoryCodexLine struct {
@@ -461,7 +476,7 @@ func (builder *aiHistoryBuilder) addCodex(number int, line []byte) {
 			builder.startTurn(number, at, "")
 		case "user_message":
 			if turn := builder.turns[builder.current()]; turn.Prompt == "" {
-				turn.Prompt = aiHookClip(payload.Message, false)
+				turn.Prompt = aiHistoryRecordText(aiHookClip(payload.Message, false))
 			}
 		}
 	case "response_item":
@@ -477,7 +492,7 @@ func (builder *aiHistoryBuilder) addCodex(number int, line []byte) {
 			builder.addCall(builder.open, aiHistoryCall{
 				Line:    number,
 				Tool:    payload.Name,
-				Detail:  aiCodexToolDetail(payload.Name, input),
+				Detail:  aiHistoryRecordText(aiCodexToolDetail(payload.Name, input)),
 				Started: at,
 			}, payload.CallID)
 		case "custom_tool_call_output", "function_call_output":
@@ -487,7 +502,7 @@ func (builder *aiHistoryBuilder) addCodex(number int, line []byte) {
 			}
 			builder.open = -1
 			if failure, failed := aiCodexFailure(payload.Output); failed {
-				call.Failed, call.Error = true, failure
+				call.Failed, call.Error = true, aiHistoryRecordText(failure)
 			}
 		}
 	}

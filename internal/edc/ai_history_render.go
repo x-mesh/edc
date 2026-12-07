@@ -239,7 +239,7 @@ func (run *aiHistoryRun) printList(report aiHistoryListReport) {
 			notes = append(notes, T("observe.ai.history.list.partial"))
 		}
 		if len(notes) > 0 {
-			tag = style.dim(strings.Join(notes, ", "))
+			tag = strings.TrimSpace(tag + " " + style.dim(strings.Join(notes, ", ")))
 		}
 		tags = append(tags, tag)
 		rows = append(rows, cells)

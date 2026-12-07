@@ -304,3 +304,12 @@ func TestAIHistoryLineDropsTerminalControls(t *testing.T) {
 		t.Fatalf("line dropped the edc colour: %q", got)
 	}
 }
+
+func TestAIHistoryRenderListKeepsTheErrorBesideNotes(t *testing.T) {
+	var out bytes.Buffer
+	run := &aiHistoryRun{stdout: &out, now: aiHistoryRenderStart}
+	run.printList(aiHistoryListReport{Since: aiHistoryRenderStart.Add(-time.Hour), Sessions: []aiHistoryRow{{ID: "0123456789abcdef", Tool: "claude", Error: "cannot read", Partial: true}}})
+	if got := out.String(); !strings.Contains(got, "cannot read") {
+		t.Fatalf("list dropped the error: %q", got)
+	}
+}

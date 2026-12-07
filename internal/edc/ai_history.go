@@ -211,22 +211,23 @@ func runAIHistoryWithIO(args []string, stdout, stderr io.Writer, claudeDir, code
 	return run.session(options)
 }
 
-// aiHistoryJSONArg returns the --json value in args, so a flag error can still answer in JSON.
+// aiHistoryJSONArg returns the last --json value in args, the one the flag package keeps, so a flag error can still answer in JSON.
 func aiHistoryJSONArg(args []string) string {
+	path := ""
 	for index, arg := range args {
 		if arg == "--" {
 			break
 		}
 		for _, name := range []string{"--json", "-json"} {
 			if arg == name && index+1 < len(args) {
-				return args[index+1]
+				path = args[index+1]
 			}
 			if value, ok := strings.CutPrefix(arg, name+"="); ok {
-				return value
+				path = value
 			}
 		}
 	}
-	return ""
+	return path
 }
 
 func (run *aiHistoryRun) tool() aiHistoryToolInfo {

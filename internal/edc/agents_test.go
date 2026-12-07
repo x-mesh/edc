@@ -48,13 +48,13 @@ func TestAgentsInstallKeepsTextOutsideTheBlock(t *testing.T) {
 		t.Fatalf("check: code = %d, stdout = %q", code, stdout)
 	}
 
-	old := strings.Replace(agentsBlock(), agentsBeginPrefix+"2 ", agentsBeginPrefix+"9 ", 1)
+	old := strings.Replace(agentsBlock(), agentsBeginPrefix+"3 ", agentsBeginPrefix+"9 ", 1)
 	old = strings.Replace(old, "## Search and diagnosis (edc)", "## old text", 1)
 	if err := os.WriteFile(path, []byte("before\n"+old+"after\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, stdout, _ := agentsRun(t, "check", "--file", path)
-	if code != 1 || !strings.HasPrefix(stdout, "drift\t") || !strings.Contains(stdout, "v9, want v2") || !strings.Contains(stdout, "edc agents install --file") {
+	if code != 1 || !strings.HasPrefix(stdout, "drift\t") || !strings.Contains(stdout, "v9, want v3") || !strings.Contains(stdout, "edc agents install --file") {
 		t.Fatalf("drift check: code = %d, stdout = %q", code, stdout)
 	}
 	if code, stdout, _ := agentsRun(t, "install", "--file", path); code != 0 || !strings.HasPrefix(stdout, "updated\t") {
@@ -111,7 +111,7 @@ func TestAgentsWritesThroughSymlinkAndRefusesBadVersion(t *testing.T) {
 	}
 
 	bad := filepath.Join(dir, "bad.md")
-	text := strings.Replace(agentsBlock(), agentsBeginPrefix+"2 ", agentsBeginPrefix+"x ", 1)
+	text := strings.Replace(agentsBlock(), agentsBeginPrefix+"3 ", agentsBeginPrefix+"x ", 1)
 	if err := os.WriteFile(bad, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}

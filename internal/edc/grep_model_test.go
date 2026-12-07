@@ -191,7 +191,7 @@ func TestGrepModelAssetsCoverReleasePlatforms(t *testing.T) {
 		{"linux", "arm64", "onnxruntime-linux-aarch64-1.23.2.tgz"},
 	} {
 		model, vocab, rt, err := grepModelAssetsFor(platform.os, platform.arch)
-		if err != nil || rt.archive.name != platform.archive || len(model.sha) != 64 || len(vocab.sha) != 64 || len(rt.archive.sha) != 64 || len(rt.libSHA) != 64 {
+		if err != nil || rt.archive.name != platform.archive || rt.archive.url != "https://github.com/x-mesh/edc/releases/download/onnxruntime-1.23.2/"+platform.archive || len(model.sha) != 64 || len(vocab.sha) != 64 || len(rt.archive.sha) != 64 || len(rt.libSHA) != 64 {
 			t.Errorf("%s/%s: %+v %v", platform.os, platform.arch, rt, err)
 		}
 	}

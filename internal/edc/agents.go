@@ -15,7 +15,7 @@ import (
 
 const (
 	agentsUsage        = "edc agents <print|install|check> [--local] [--file PATH] [--dry-run] [--json]"
-	agentsBlockVersion = 2
+	agentsBlockVersion = 3
 	agentsBeginPrefix  = "<!-- edc:agents:begin v"
 	agentsEnd          = "<!-- edc:agents:end -->"
 )

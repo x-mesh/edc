@@ -520,6 +520,82 @@ Each activity line starts with the time. `▶` is a prompt, `·` is a response, 
 
 In the live screen, use `↑` and `↓` to select a row. To open its activity, press Enter. The activity screen stays open after the item finishes. To read older lines, press `↑`, `PgUp`, or `Home`. To follow again, press `End`. To go back to the list, press `Esc`.
 
+## AI session history
+
+`edc ai history` reads the records of ended Claude Code and Codex sessions. It answers three questions with evidence: why the agent did not run calls in parallel, where it waited, and whether the same failure repeated. It reads `~/.claude/projects` and `~/.codex/sessions` on this host. If you set `CLAUDE_CONFIG_DIR`, edc reads that directory. edc sends nothing out and does not change the records.
+
+```sh
+edc ai history --since 7d                    # list the sessions of the last 7 days
+edc ai history 603d6895                      # one session with its activity and findings
+edc ai history 603d6895 --check parallel     # the evidence of one check
+edc ai history 603d6895 --turn 611           # one turn with its tool calls
+edc ai history --project astar --check failures --json -
+```
+
+The list shows the sessions that changed within `--since` (default `7d`). Use `--project NAME` and `--tool claude|codex` to filter it. The columns are `session` (the first 8 characters of the ID), `tool`, `project`, `last`, `turns`, `tools`, `par`, `wait`, `compact`, and `size`.
+
+- `par` is the share of tool steps that ran 2 or more calls at once.
+- `wait` is the time that the steps waited on tools and agents.
+- `compact` is the number of context compactions.
+
+A turn starts with a prompt that you typed. Task notifications, command wrappers, and compaction summaries do not start a turn. A step is one assistant response with its tool calls. In a Claude Code record, the lines with the same `message.id` form one step. In a Codex record, calls with no output between them form one step. A tool step is a step with 1 or more calls.
+
+edc hides two kinds of sessions unless you add `--all`. An automated session comes from `claude -p` or the Claude Agent SDK (entrypoint `sdk-cli`), or from `codex exec`. A probe session has fewer than 2 typed prompts and fewer than 5 tool calls. The header line counts the hidden sessions. edc never lists the records of subagents as sessions, because the parent session covers them.
+
+Give a session prefix of 6 or more characters to open one session. The view has three parts. SESSION shows the ID, the tool, the project, the time span, the file, and the size. ACTIVITY shows the lanes `user`, `tools`, `par`, `wait`, and `compact` over at most 60 time slots. FINDINGS shows one line for each check, marked `✓` (ok), `!` (warn), or `✗` (fail). If a prefix matches more than one record, edc prints up to 10 candidates and exits with status 2.
+
+`--check parallel|waits|failures|events|all` prints the evidence of one check, or of all four. Each evidence item points to a line in the session record. `--turn N` prints the prompt of turn N and each step with its calls.
+
+| Check | Warn | Fail |
+| --- | --- | --- |
+| `parallel` | 20 or more counted tool steps, and fewer than 20% of them ran 2 or more calls | none |
+| `waits` | One call took 5 minutes or more | none |
+| `failures` | Any call failed | The same error text came 3 or more times |
+| `events` | A call was denied | none |
+
+The `failures` check trims each error, keeps the first line, and replaces each run of digits with `#` before it counts. The `waits` check sums the time that each step waited. Calls with no result add no wait. The `parallel` check also counts the parallel steps that came within 3 turns after a prompt that asks for them, such as "parallel" or "병렬". The record cannot show why the agent chose one way, and the text says so. The `events` check counts background calls, denied calls, and compactions.
+
+REPL scripts are not judged. Claude Code can run many tool calls inside one `REPL` call, and the record does not show whether they overlapped. The `parallel` check leaves steps that hold only REPL calls out of the share. If REPL steps are more than half of the tool steps, the check reports ok with the text "not judged". Do not read this text as a good result.
+
+A Codex record has no approval or denial event. For Codex, the `events` check says that denials are not in the record, and `denied_calls` is not in the summary.
+
+If a session is still writing or ended in the middle of a line, edc cannot read the last line. A named session then exits with status 2 and gives the byte offset and the `--partial` command. With `--partial`, edc drops the cut line and sets `status` to `partial`. The list always drops the cut line and marks the row `partial`. A file that edc cannot read becomes a row with an error, and the other rows stay.
+
+To read sessions on other hosts, add `--group NAME`. `--inventory FILE` selects the inventory file. Without it, edc searches for the inventory as `edc find --group` does. `--inventory` needs `--group`. edc runs `edc ai history` with the same arguments on each host over SSH and reads its JSON. Each host has a state.
+
+| State | Meaning |
+| --- | --- |
+| `ok` | The host returned a report. |
+| `absent` | The host has no session with this ID. |
+| `unsupported` | The edc on the host is too old and has no `ai history`. |
+| `missing` | The host has no edc. |
+| `unreachable` | SSH failed. |
+| `timeout` | The host did not answer in 60 seconds. |
+| `truncated` | The output was more than 8 MiB. edc does not read it. |
+| `failed` | Any other failure. `detail` has the first line of stderr. |
+
+If any host is not `ok` or `absent`, `status` is `partial`. The text output prints one block for each host.
+
+`--json <path|->` writes JSON. With a path, edc creates the file with mode 0600. Do not parse the text output. Its wording can change.
+
+| Output | Fields |
+| --- | --- |
+| List | `schema_version`, `status`, `tool`, `since`, `sessions`, `hidden`, `summary` |
+| One session | `schema_version`, `status`, `tool`, `session`, `summary`, `findings` |
+| With `--check` | The session fields, and `steps` with `line`, `turn`, `step`, `calls`, `tools`, `wait_ms` for every tool step |
+| With `--turn` | The session fields, and `turn` with its steps and calls |
+| With `--group` | `schema_version`, `status`, `tool`, `group`, `inventory`, `hosts` |
+
+`status` is `ok`, `partial`, or `error`. An error has `error` with `code`, `text`, `cause`, and `next`. `summary` holds `turns`, `steps`, `tool_steps`, `tool_calls`, `parallel_steps`, `parallel_share`, `repl_calls`, `repl_inner_calls`, `wait_ms`, `compactions`, `failed_calls`, `denied_calls`, and `background_calls`. Each finding has `kind`, `level` (`ok`, `warn`, or `fail`), `text`, `evidence` (`file`, `line`, `turn`, `step`), and `next`, a list of follow-up commands. The `text` of a finding is English.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | No finding has the level `fail`. |
+| 1 | The report is written and one finding has the level `fail`. This is a state of the session, not an edc error. |
+| 2 | A usage error, an unknown session, an ambiguous prefix, or a record that edc cannot read. With `--group`, no host returned a report. |
+
+A list exits with 0 or 2 only. `edc agents install` adds these commands to the instruction files of your agents. See [AI agent instructions](configuration.md#agents).
+
 ## Read logs
 
 `edc view <file>` reads a log with color. In a terminal, it opens a screen at the end of the file. The screen follows new lines as the file grows. You do not need `-f`.

@@ -1,6 +1,6 @@
-## Search and diagnosis (edc)
+## Search, diagnosis and session analysis (edc)
 
-Use edc for code search instead of mgrep or another semantic-search CLI, and for host and network checks instead of chaining curl, dig, openssl, ss, lsof, ps, or systemctl. In agent tool calls, pass a query as one quoted argument, give explicit paths, and add `--json -` where this block shows it. Run `edc help <command>` for other options.
+Use edc for code search instead of mgrep or another semantic-search CLI, and for host and network checks instead of chaining curl, dig, openssl, ss, lsof, ps, or systemctl. In agent tool calls, pass a query as one quoted argument, give explicit paths, and add `--json -` where this block shows it. Run `edc help <command>` for other options. The commands in this block read the host and do not change it, except that `edc search` writes its model and index cache. The network checks connect to the target that you name, `edc search --web` sends the query to a search service, and `edc ai history --group` runs over SSH on the hosts of an inventory group.
 
 ### Search
 
@@ -19,3 +19,11 @@ Use edc for code search instead of mgrep or another semantic-search CLI, and for
 - Processes and services: `edc listen --json -` for listening sockets, `edc proc --json - <pid|name>`, `edc svc --json - [unit]`, `edc jobs --json -` for scheduled jobs, and `edc ctr --json - [container]` for Docker.
 - Diagnosis JSON: `{schema_version, tool, run, target, host, results: [{probe, status, summary, metrics, error, next}], summary: {pass, warn, fail, skip}}`. `status` is pass, warn, fail, or skip, and `next` is a follow-up command. Exit code 1 with JSON means at least one result is `fail`: that is the state of the host, not an edc error. Exit code 1 with empty stdout means the named process, unit, or container does not exist, and stderr says why. Exit code 2 means a usage error.
 - Do not run commands that change the host (`edc route`, `edc disk`, `edc change`, `edc remote`) or capture traffic (`edc capture`, `edc trace`) unless the user asks.
+
+### Agent sessions (edc ai history)
+
+- When asked why a past Claude Code or Codex session was slow, serial or failing, do not parse `~/.claude/projects` or `~/.codex/sessions` jsonl by hand. This analysis reads those local files only and sends nothing out.
+- Find the session: `edc ai history --json -`. Analyze it: `edc ai history <session> --check <kind> --json -`, where kind is `parallel`, `waits`, `failures`, `events`, or `all`. Open one turn: `edc ai history <session> --turn <n> --json -`.
+- History JSON: `{schema_version, status, summary, findings: [{kind, level, text, evidence: [{file, line, turn, step}], next}]}`. `level` is ok, warn, or fail. `status` is ok, partial, or error. `next` holds follow-up commands.
+- A finding whose text says "not judged" means the record cannot answer that question. Do not read it as ok.
+- Exit code 0 means no fail finding. Exit code 1 with JSON means a fail finding: that is the state of the session, not an edc error. Exit code 2 means a usage error, an unknown session, or an unreadable record.

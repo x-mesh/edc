@@ -20,7 +20,7 @@ const (
 	agentsEnd          = "<!-- edc:agents:end -->"
 )
 
-// agentsBlockBody는 AI 에이전트가 읽을 지침이다. 각 문장은 edc search와 edc grep의 도움말과 동작을 따른다.
+// agentsBlockBody는 AI 에이전트가 읽을 지침이다. 검색, 진단, 에이전트 세션 분석(edc ai history) 세 절의 문장은 각 명령의 도움말과 동작을 따른다.
 // 내용을 바꾸면 agentsBlockVersion을 올려 check가 예전 블록을 drift로 알리게 한다.
 //
 //go:embed agents_block.md

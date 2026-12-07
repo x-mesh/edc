@@ -49,7 +49,7 @@ func TestAgentsInstallKeepsTextOutsideTheBlock(t *testing.T) {
 	}
 
 	old := strings.Replace(agentsBlock(), agentsBeginPrefix+"3 ", agentsBeginPrefix+"9 ", 1)
-	old = strings.Replace(old, "## Search and diagnosis (edc)", "## old text", 1)
+	old = strings.Replace(old, "## Search, diagnosis and session analysis (edc)", "## old text", 1)
 	if err := os.WriteFile(path, []byte("before\n"+old+"after\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +62,38 @@ func TestAgentsInstallKeepsTextOutsideTheBlock(t *testing.T) {
 	}
 	if got := agentsRead(t, path); got != "before\n"+agentsBlock()+"after\n" {
 		t.Fatalf("updated file = %q", got)
+	}
+}
+
+func TestAgentsBlockDescribesAIHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "AGENTS.md")
+	old := strings.Replace(agentsBlock(), agentsBeginPrefix+"3 ", agentsBeginPrefix+"2 ", 1)
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ := agentsRun(t, "check", "--file", path)
+	if code != 1 || !strings.HasPrefix(stdout, "drift\t") || !strings.Contains(stdout, "v2, want v3") {
+		t.Fatalf("text check: code = %d, stdout = %q", code, stdout)
+	}
+	code, stdout, _ = agentsRun(t, "check", "--json", "--file", path)
+	var report struct {
+		Files []struct {
+			State string `json:"state"`
+			Have  int    `json:"version"`
+			Want  int    `json:"want"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("json: %v: %q", err, stdout)
+	}
+	if code != 1 || len(report.Files) != 1 || report.Files[0].State != "drift" || report.Files[0].Have != 2 || report.Files[0].Want != 3 {
+		t.Fatalf("json check: code = %d, report = %+v", code, report)
+	}
+	block := agentsBlock()
+	for _, want := range []string{"### Agent sessions (edc ai history)", "edc ai history --json -", "--check", "--turn", "sends nothing out"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("block lacks %q", want)
+		}
 	}
 }
 

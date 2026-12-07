@@ -124,7 +124,7 @@ func fileOpenMissing(ctx context.Context, entry *fileEntry, path string, src *fi
 	entry.sections = append(entry.sections, output.Sections...)
 	result.Warnings = append(result.Warnings, output.Warnings...)
 	result.Status = StatusWarn
-	result.Summary = T("file.open.deleted_summary", count, fileSizeText(size))
+	result.Summary = T(fileOpenCountKey("file.open.deleted_summary", count), count, fileSizeText(size))
 	if len(output.Next) > 0 {
 		result.Next = output.Next[0]
 		result.Metrics["next"] = output.Next
@@ -199,6 +199,7 @@ func fileOpenScanProc(ctx context.Context, src *fileSources, target fileOpenTarg
 		}
 		var live, deleted int
 		var size int64
+		denied := false
 		for index, fd := range fds {
 			if index%fileOpenCtxEvery == fileOpenCtxEvery-1 && ctx.Err() != nil {
 				scan.Stopped = true
@@ -207,6 +208,8 @@ func fileOpenScanProc(ctx context.Context, src *fileSources, target fileOpenTarg
 			link := filepath.Join(fdDir, fd.Name())
 			text, err := src.Readlink(link)
 			if err != nil {
+				// 목록은 읽혀도 링크 읽기가 막힌 process가 있다. 닫힌 fd가 아니면 조회를 끝냈다고 하지 않는다.
+				denied = denied || !fileOpenGone(err)
 				continue
 			}
 			switch {
@@ -227,6 +230,9 @@ func fileOpenScanProc(ctx context.Context, src *fileSources, target fileOpenTarg
 					live++
 				}
 			}
+		}
+		if denied {
+			scan.Unreadable++
 		}
 		if live+deleted > 0 {
 			command := fileOpenComm(src.ProcRoot, entry.Name())
@@ -382,7 +388,7 @@ func fileOpenOutput(scan fileOpenScan, target fileOpenTarget) fileOutput {
 		title := T("file.open.title")
 		if target.Exists {
 			title = T("file.open.title_deleted")
-			out.Warnings = append(out.Warnings, T("file.open.rotated", fileOpenCountDeleted(scan.Holders)))
+			out.Warnings = append(out.Warnings, T(fileOpenCountKey("file.open.rotated", fileOpenCountDeleted(scan.Holders)), fileOpenCountDeleted(scan.Holders)))
 		}
 		out.Sections = append(out.Sections, fileOpenSection(title, deleted, false))
 	}
@@ -405,7 +411,7 @@ func fileOpenOutput(scan fileOpenScan, target fileOpenTarget) fileOutput {
 		}
 	}
 	if scan.Unreadable > 0 {
-		out.Warnings = append(out.Warnings, T("file.open.unreadable", scan.Unreadable))
+		out.Warnings = append(out.Warnings, T(fileOpenCountKey("file.open.unreadable", scan.Unreadable), scan.Unreadable))
 	}
 	if scan.Stopped {
 		out.Warnings = append(out.Warnings, T("file.open.stopped"))
@@ -436,4 +442,12 @@ func fileOpenSection(title string, holders []fileOpenHolder, noneLine bool) file
 		section.Lines = append(section.Lines, fileLine{Label: T("file.open.pid", holder.PID), Value: value})
 	}
 	return section
+}
+
+// fileOpenCountKey는 프로세스 수가 하나일 때 단수 문구 키를 고른다.
+func fileOpenCountKey(key string, count int) string {
+	if count == 1 {
+		return key + "_one"
+	}
+	return key
 }

@@ -149,7 +149,7 @@ func filePermText(perm uint16) string {
 var fileQuarantineBits = []struct {
 	bit  uint32
 	name string
-}{{0x1, "download"}, {0x2, "sandbox"}, {0x4, "hard"}, {0x40, "user_approved"}}
+}{{0x1, "download"}, {0x2, "sandbox"}}
 
 // fileDecodeQuarantine은 "flags;time;agent;uuid" 모양의 com.apple.quarantine 값을 읽는다. flags와 time은 16진수다.
 func fileDecodeQuarantine(value string) (fileQuarantine, bool) {

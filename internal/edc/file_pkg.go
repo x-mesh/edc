@@ -153,7 +153,8 @@ func filePkgDpkg(ctx context.Context, f *fileFacts, logical, owner string) fileP
 		}
 		return result
 	}
-	result.Version = filePkgDpkgVersion(owner)
+	var conffile string
+	result.Version, conffile = filePkgDpkgStatus(owner, logical)
 	if diverted {
 		result.Comparison = T("file.pkg.diverted")
 		result.Reason = result.Comparison
@@ -162,11 +163,18 @@ func filePkgDpkg(ctx context.Context, f *fileFacts, logical, owner string) fileP
 	want, state := filePkgDpkgChecksum(owner, logical)
 	switch state {
 	case "none":
-		result.Comparison = T("file.pkg.no_checksum", owner)
-		result.Reason = result.Comparison
-		return result
+		if conffile == "" {
+			result.Comparison = T("file.pkg.no_checksum", owner)
+			result.Reason = result.Comparison
+			return result
+		}
+		want = conffile
 	case "unreadable":
-		return filePkgNotCompared(result, want)
+		// 설정 파일은 md5sums에 줄이 없으므로 Conffiles 값만으로 비교할 수 있다.
+		if conffile == "" {
+			return filePkgNotCompared(result, want)
+		}
+		want, state = conffile, "none"
 	}
 	digest := md5.New() // #nosec G401 -- 위 import와 같은 까닭이다.
 	measured, err := fileReadWhole(ctx, f, 0, func(chunk []byte) error {
@@ -188,6 +196,11 @@ func filePkgDpkg(ctx context.Context, f *fileFacts, logical, owner string) fileP
 		return result
 	}
 	result.Modified = true
+	// 설정 파일은 관리자가 고치는 것이 보통이라 rpm과 같이 경고하지 않는다.
+	if state == "none" {
+		result.Comparison = T("file.pkg.content_differs")
+		return result
+	}
 	result.Comparison = T("file.pkg.modified")
 	result.Warning = result.Comparison
 	result.Next = "dpkg --verify " + cleanShellQuote(owner)
@@ -235,28 +248,44 @@ func filePkgDiverted(logical string) (bool, error) {
 	return false, nil
 }
 
-// filePkgDpkgVersion은 status 기록의 패키지 version이다. 읽지 못하면 비어 있다.
-func filePkgDpkgVersion(owner string) string {
+// filePkgDpkgStatus는 status 기록에서 패키지 version과, 경로가 설정 파일이면 Conffiles에 적힌 md5를 읽는다.
+// Conffiles 줄은 " <경로> <md5>"이고 뒤에 obsolete 같은 표시가 붙을 수 있다. md5 자리가 newconffile처럼 32자 16진수가 아니면 비교할 값이 없다.
+func filePkgDpkgStatus(owner, logical string) (version, conffile string) {
 	data, err := filePkgRecord("/var/lib/dpkg/status")
 	if err != nil {
-		return ""
+		return "", ""
 	}
+	wanted := []string{logical, auditUsrMergePath(logical)}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(nil, 1<<20)
-	inside := false
+	inside, conffiles := false, false
 	for scanner.Scan() {
 		line := scanner.Text()
+		if conffiles && strings.HasPrefix(line, " ") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && slices.Contains(wanted, fields[0]) && filePkgMD5Text.MatchString(fields[1]) {
+				conffile = fields[1]
+			}
+			continue
+		}
+		conffiles = false
 		switch {
 		case line == "":
-			inside = false
+			if inside {
+				return version, conffile
+			}
 		case strings.HasPrefix(line, "Package: "):
 			inside = strings.TrimPrefix(line, "Package: ") == owner
 		case inside && strings.HasPrefix(line, "Version: "):
-			return strings.TrimPrefix(line, "Version: ")
+			version = strings.TrimPrefix(line, "Version: ")
+		case inside && line == "Conffiles:":
+			conffiles = true
 		}
 	}
-	return ""
+	return version, conffile
 }
+
+var filePkgMD5Text = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // filePkgDpkgChecksum은 패키지의 md5sums에서 경로의 줄을 찾는다. state는 found, none(줄 없음), unreadable이다.
 // 설정 파일(conffile)은 md5sums에 줄이 없다.

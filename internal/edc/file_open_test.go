@@ -98,6 +98,16 @@ func TestFileOpenTwoHolders(t *testing.T) {
 	}
 }
 
+func TestFileOpenCountKeyPicksTheSingular(t *testing.T) {
+	fileTestEnglish(t)
+	if got := T(fileOpenCountKey("file.open.unreadable", 1), 1); got != "1 process not readable, run as root to see all" {
+		t.Errorf("one: %q", got)
+	}
+	if got := T(fileOpenCountKey("file.open.unreadable", 2), 2); got != "2 processes not readable, run as root to see all" {
+		t.Errorf("two: %q", got)
+	}
+}
+
 func TestFileOpenDeletedHolderForMissingPath(t *testing.T) {
 	fileOpenTestMode(t, "proc")
 	dir := fileOpenTestDir(t)
@@ -107,7 +117,7 @@ func TestFileOpenDeletedHolderForMissingPath(t *testing.T) {
 	fileOpenFakeProc(t, root, 77, "app", map[string]string{"4": path + " (deleted)"})
 	code, report := fileTestJSON(t, fileOpenTestSources(root), path)
 	result := fileTestOne(t, report)
-	if code != 0 || result.Status != StatusWarn || result.Error != nil || result.Summary != "deleted, but still open by 1 processes (5 B)" || result.Next != "edc proc 77" {
+	if code != 0 || result.Status != StatusWarn || result.Error != nil || result.Summary != "deleted, but still open by 1 process (5 B)" || result.Next != "edc proc 77" {
 		t.Fatalf("code %d result %+v", code, result)
 	}
 	holders := fileOpenTestHolders(t, result)
@@ -152,6 +162,29 @@ func TestFileOpenRotatedLog(t *testing.T) {
 	}
 }
 
+func TestFileOpenDeniedLinkReadIsNotComplete(t *testing.T) {
+	fileOpenTestMode(t, "proc")
+	dir := fileOpenTestDir(t)
+	path := fileTestWrite(t, dir, "a.txt", []byte("x"))
+	root := t.TempDir()
+	fileOpenFakeProc(t, root, 10, "mine", map[string]string{"3": path})
+	fileOpenFakeProc(t, root, 11, "other", map[string]string{"3": path})
+	src := fileOpenTestSources(root)
+	readlink := src.Readlink
+	src.Readlink = func(name string) (string, error) {
+		if strings.HasPrefix(name, filepath.Join(root, "11")) {
+			return "", fs.ErrPermission
+		}
+		return readlink(name)
+	}
+	_, report := fileTestJSON(t, src, path)
+	result := fileTestOne(t, report)
+	if result.Metrics["open_complete"] != false || result.Metrics["open_total"] != float64(1) ||
+		strings.Join(result.Warnings, "|") != "1 process not readable, run as root to see all" {
+		t.Fatalf("result %+v", result)
+	}
+}
+
 func TestFileOpenUnreadableProcess(t *testing.T) {
 	fileOpenTestMode(t, "proc")
 	dir := fileOpenTestDir(t)
@@ -170,7 +203,7 @@ func TestFileOpenUnreadableProcess(t *testing.T) {
 	_, report := fileTestJSON(t, fileOpenTestSources(root), path)
 	result := fileTestOne(t, report)
 	if result.Status != StatusWarn || result.Metrics["open_complete"] != false || result.Metrics["open_total"] != float64(1) ||
-		strings.Join(result.Warnings, "|") != "1 processes not readable, run as root to see all" {
+		strings.Join(result.Warnings, "|") != "1 process not readable, run as root to see all" {
 		t.Fatalf("result %+v", result)
 	}
 }
@@ -400,7 +433,7 @@ func TestFileOpenLsofDeletedKeepsOnlyThisName(t *testing.T) {
 	code, report := fileTestJSON(t, src, path)
 	result := fileTestOne(t, report)
 	holders := fileOpenTestHolders(t, result)
-	if code != 0 || result.Status != StatusWarn || result.Summary != "deleted, but still open by 1 processes (4.0 KiB)" || len(holders) != 1 ||
+	if code != 0 || result.Status != StatusWarn || result.Summary != "deleted, but still open by 1 process (4.0 KiB)" || len(holders) != 1 ||
 		holders[0]["pid"] != float64(300) || holders[0]["deleted"] != true || result.Next != "edc proc 300" {
 		t.Fatalf("code %d result %+v", code, result)
 	}

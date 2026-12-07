@@ -214,6 +214,18 @@ func TestFileDirSeveralPathsPrintOneLineEach(t *testing.T) {
 	}
 }
 
+func TestFileDirOneLineShowsTheTypeDetailOnce(t *testing.T) {
+	fileTestInspectors(t)
+	dir := t.TempDir()
+	one := fileTestWrite(t, dir, "run", []byte("#!/bin/sh\necho\n"))
+	two := fileTestWrite(t, dir, "note.txt", []byte("hello\n"))
+	_, output := fileTestTerminal(t, nil, one, two)
+	rows := strings.Split(strings.TrimRight(output, "\n"), "\n")
+	if len(rows) != 2 || strings.Count(rows[0], "/bin/sh") != 1 {
+		t.Fatalf("rows: %q", rows)
+	}
+}
+
 func TestFileDirMixedWithFilesPrintsTheDirectorySummaryLine(t *testing.T) {
 	fileTestInspectors(t)
 	dir := t.TempDir()

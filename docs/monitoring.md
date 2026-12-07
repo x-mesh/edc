@@ -782,7 +782,7 @@ A warning sets the status of the path to warn. These facts give a warning:
 - A JSON, YAML, or TOML file has a syntax error.
 - A certificate expired, expires within 30 days, or is not valid yet. A PEM block does not parse.
 - The sha256 is different from the entry in `checksums.txt`.
-- The file is different from its dpkg or rpm record. rpm config files do not give a warning.
+- The file is different from its dpkg or rpm record. Config files of dpkg and rpm do not give a warning.
 - The macOS quarantine attribute is set.
 - A process holds a deleted file of the same name, for example after a log rotation.
 - A SQLite `-wal` file is not empty, so the table list can be old.
@@ -794,7 +794,7 @@ If edc cannot read a path, the path fails. A path that does not exist also fails
 
 ### Platform notes
 
-- Package: on Linux, edc compares the file with the dpkg md5sums or with `rpm -V`. For a file under the Homebrew `Cellar`, edc names the formula and the version, but it does not compare the content. Homebrew keeps no checksum for each file.
+- Package: on Linux, edc compares the file with the dpkg md5sums or with `rpm -V`. For a dpkg config file, edc uses the checksum in the `Conffiles` field of the dpkg status file. For a file under the Homebrew `Cellar`, edc names the formula and the version, but it does not compare the content. Homebrew keeps no checksum for each file.
 - Processes: on Linux, edc reads `/proc`. On macOS, it runs `lsof`. To see the processes of other users, run edc as root. Without root, Linux gives a warning, and on macOS the Open by section says that `lsof` shows only your processes.
 - On Linux, edc also finds a holder by the inode in `/proc/<pid>/fdinfo`. If the kernel has no inode line in fdinfo, edc can miss holders that opened the file through another name. The Open by section then says so.
 

@@ -141,7 +141,11 @@ func agentsTargets(options agentsOptions) ([]agentsTarget, error) {
 		}
 		for _, path := range []string{filepath.Join(home, ".claude", "CLAUDE.md"), filepath.Join(home, ".codex", "AGENTS.md")} {
 			target := agentsTarget{Path: path}
-			if info, err := os.Stat(filepath.Dir(path)); err != nil || !info.IsDir() {
+			info, err := os.Stat(filepath.Dir(path))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+			if err != nil || !info.IsDir() {
 				target.State, target.Reason = "skipped", T("command.agents.no_agent_dir", filepath.Dir(path))
 			}
 			targets = append(targets, target)
@@ -199,7 +203,10 @@ func agentsFindBlock(text string) (start, end, version int, found bool, err erro
 	if cut := strings.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' }); cut >= 0 {
 		digits = digits[:cut]
 	}
-	version, _ = strconv.Atoi(digits)
+	version, err = strconv.Atoi(digits)
+	if err != nil {
+		return 0, 0, 0, false, errors.New(T("command.agents.malformed"))
+	}
 	end = endMarker + len(agentsEnd)
 	if end < len(text) && text[end] == '\n' {
 		end++
@@ -346,14 +353,21 @@ func agentsInstallFile(target agentsTarget, dryRun bool) (string, error) {
 	if dryRun {
 		return T("command.agents.would", state), nil
 	}
+	// 지침 파일을 dotfiles 저장소에 심볼릭 링크로 두는 경우가 있다. 링크를 일반 파일로 바꾸지 않도록 링크 대상에 쓴다.
+	path := target.Path
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if path, err = filepath.EvalSymlinks(path); err != nil {
+			return "", err
+		}
+	}
 	mode := os.FileMode(0o644)
-	if info, err := os.Stat(target.Path); err == nil {
+	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
-	if err := os.MkdirAll(filepath.Dir(target.Path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(target.Path), "."+filepath.Base(target.Path)+".edc-*")
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".edc-*")
 	if err != nil {
 		return "", err
 	}
@@ -369,7 +383,7 @@ func agentsInstallFile(target agentsTarget, dryRun bool) (string, error) {
 	if err := temp.Close(); err != nil {
 		return "", err
 	}
-	if err := os.Rename(temp.Name(), target.Path); err != nil {
+	if err := os.Rename(temp.Name(), path); err != nil {
 		return "", err
 	}
 	return state, nil

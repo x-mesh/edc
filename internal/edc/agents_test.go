@@ -87,6 +87,54 @@ func TestAgentsRefusesBrokenMarkersAndDryRunWritesNothing(t *testing.T) {
 	}
 }
 
+func TestAgentsWritesThroughSymlinkAndRefusesBadVersion(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "CLAUDE.md")
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "CLAUDE.md")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := agentsRun(t, "install", "--file", link); code != 0 {
+		t.Fatalf("install: code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("install replaced the symlink: %v", err)
+	}
+	if agentsRead(t, real) != "mine\n\n"+agentsBlock() {
+		t.Fatalf("link target = %q", agentsRead(t, real))
+	}
+
+	bad := filepath.Join(dir, "bad.md")
+	text := strings.Replace(agentsBlock(), agentsBeginPrefix+"2 ", agentsBeginPrefix+"x ", 1)
+	if err := os.WriteFile(bad, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := agentsRun(t, "install", "--file", bad); code != 2 || agentsRead(t, bad) != text {
+		t.Fatalf("bad version: code = %d, stderr = %q", code, stderr)
+	}
+}
+
+func TestAgentsReportsUnreadableAgentDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory without permission")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Chmod(home, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
+	if code, stdout, stderr := agentsRun(t, "check"); code != 2 || stderr == "" {
+		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+}
+
 func TestAgentsDefaultsToInstalledAgentGlobalFiles(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

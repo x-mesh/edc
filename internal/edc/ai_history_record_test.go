@@ -317,16 +317,20 @@ func TestAIHistoryRecordRejectsLineOverTheLimit(t *testing.T) {
 func TestAIHistoryRecordDropsControlsFromRecordText(t *testing.T) {
 	path := writeAIHistoryFixture(t,
 		claudePrompt("2026-12-01T00:00:00Z", `"red \u001b[31mtext\u001b]0;title\u0007"`),
-		claudeUse("2026-12-01T00:00:01Z", "m1", "t1", "Bash", `{"command":"echo \u001b[2J"}`),
+		strings.Replace(claudeUse("2026-12-01T00:00:01Z", "m1", "t1", `Ba\u001b[1msh`, `{"command":"echo \u001b[2J"}`), `"cwd":"/work"`, `"cwd":"/work/\u001b[31mred"`, 1),
 	)
 	record, err := parseAIHistoryRecord("claude", path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	turn := record.Turns[0]
-	for _, text := range []string{turn.Prompt, turn.Steps[0].Calls[0].Detail} {
+	call := turn.Steps[0].Calls[0]
+	for _, text := range []string{record.Cwd, turn.Prompt, call.Tool, call.Detail} {
 		if strings.ContainsAny(text, "\x1b\x07") {
 			t.Fatalf("record text kept a control: %q", text)
 		}
+	}
+	if !strings.Contains(turn.Prompt, "text") || !strings.Contains(record.Cwd, "red") || !strings.Contains(call.Detail, "echo") {
+		t.Fatalf("cleaning lost the text: cwd %q prompt %q detail %q", record.Cwd, turn.Prompt, call.Detail)
 	}
 }

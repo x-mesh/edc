@@ -232,7 +232,35 @@ func (builder *aiHistoryBuilder) result() aiHistoryRecord {
 	for _, turn := range builder.turns[1:] {
 		record.Turns = append(record.Turns, *turn)
 	}
+	record.clean()
 	return record
+}
+
+// clean passes every string that came from the record through aiHistoryRecordText. Every view prints the record
+// through here, so the colour codes that reach the terminal are the ones that edc paints.
+func (record *aiHistoryRecord) clean() {
+	for _, text := range []*string{&record.ID, &record.Cwd, &record.Entrypoint, &record.Originator, &record.ThreadSource} {
+		*text = aiHistoryRecordText(*text)
+	}
+	for index := range record.Compactions {
+		record.Compactions[index].Trigger = aiHistoryRecordText(record.Compactions[index].Trigger)
+	}
+	turns := append([]*aiHistoryTurn{&record.Preamble}, make([]*aiHistoryTurn, 0, len(record.Turns))...)
+	for index := range record.Turns {
+		turns = append(turns, &record.Turns[index])
+	}
+	for _, turn := range turns {
+		turn.Prompt = aiHistoryRecordText(turn.Prompt)
+		for index := range turn.InnerFailures {
+			turn.InnerFailures[index].Error = aiHistoryRecordText(turn.InnerFailures[index].Error)
+		}
+		for _, step := range turn.Steps {
+			for index := range step.Calls {
+				call := &step.Calls[index]
+				call.Tool, call.Detail, call.Error = aiHistoryRecordText(call.Tool), aiHistoryRecordText(call.Detail), aiHistoryRecordText(call.Error)
+			}
+		}
+	}
 }
 
 func (builder *aiHistoryBuilder) seen(at time.Time) {
@@ -373,7 +401,7 @@ func (builder *aiHistoryBuilder) addClaudeAssistant(number int, at time.Time, en
 		loc := builder.addCall(step, aiHistoryCall{
 			Line:       number,
 			Tool:       block.Name,
-			Detail:     aiHistoryRecordText(aiHookToolDetail(block.Name, block.Input)),
+			Detail:     aiHookToolDetail(block.Name, block.Input),
 			Started:    at,
 			Background: input.Background,
 			REPL:       block.Name == "REPL",
@@ -397,7 +425,7 @@ func (builder *aiHistoryBuilder) addClaudeUser(number int, at time.Time, line []
 			}
 			failure := ""
 			if block.IsError {
-				failure = aiHistoryRecordText(aiHookClip(aiClaudeResultText(block.Content), false))
+				failure = aiHookClip(aiClaudeResultText(block.Content), false)
 			}
 			if entry.IsVirtual {
 				if block.IsError {
@@ -430,7 +458,7 @@ func (builder *aiHistoryBuilder) addClaudeUser(number int, at time.Time, line []
 	if strings.Contains(text, "<task-notification>") && len(aiNotifications(line)) > 0 {
 		return
 	}
-	builder.startTurn(number, at, aiHistoryRecordText(aiHookClip(aiPromptText(text), false)))
+	builder.startTurn(number, at, aiHookClip(aiPromptText(text), false))
 }
 
 type aiHistoryCodexLine struct {
@@ -476,7 +504,7 @@ func (builder *aiHistoryBuilder) addCodex(number int, line []byte) {
 			builder.startTurn(number, at, "")
 		case "user_message":
 			if turn := builder.turns[builder.current()]; turn.Prompt == "" {
-				turn.Prompt = aiHistoryRecordText(aiHookClip(payload.Message, false))
+				turn.Prompt = aiHookClip(payload.Message, false)
 			}
 		}
 	case "response_item":
@@ -492,7 +520,7 @@ func (builder *aiHistoryBuilder) addCodex(number int, line []byte) {
 			builder.addCall(builder.open, aiHistoryCall{
 				Line:    number,
 				Tool:    payload.Name,
-				Detail:  aiHistoryRecordText(aiCodexToolDetail(payload.Name, input)),
+				Detail:  aiCodexToolDetail(payload.Name, input),
 				Started: at,
 			}, payload.CallID)
 		case "custom_tool_call_output", "function_call_output":
@@ -502,7 +530,7 @@ func (builder *aiHistoryBuilder) addCodex(number int, line []byte) {
 			}
 			builder.open = -1
 			if failure, failed := aiCodexFailure(payload.Output); failed {
-				call.Failed, call.Error = true, aiHistoryRecordText(failure)
+				call.Failed, call.Error = true, failure
 			}
 		}
 	}

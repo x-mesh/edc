@@ -334,7 +334,8 @@ func fileLooksDERPrivateKey(head []byte) bool {
 	return false
 }
 
-// fileDERHeader는 data가 SEQUENCE로 시작하면 그 header 길이다. 짧은 길이 형식과 1-4바이트 긴 길이 형식을 받는다.
+// fileDERHeader는 data가 SEQUENCE로 시작하면 그 header 길이다. 짧은 길이 형식과 1-8바이트 긴 길이 형식을 받는다.
+// 길이 값은 읽지 않고 header를 건너뛰는 데만 쓰므로, 4GiB를 넘는 길이(5바이트 이상)도 받아야 키 판별이 빠지지 않는다.
 func fileDERHeader(data []byte) (int, bool) {
 	if len(data) < 2 || data[0] != 0x30 {
 		return 0, false
@@ -342,7 +343,7 @@ func fileDERHeader(data []byte) (int, bool) {
 	switch first := data[1]; {
 	case first < 0x80:
 		return 2, true
-	case first >= 0x81 && first <= 0x84:
+	case first >= 0x81 && first <= 0x88:
 		return 2 + int(first&0x7f), len(data) >= 2+int(first&0x7f)
 	}
 	return 0, false

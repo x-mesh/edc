@@ -78,6 +78,9 @@ func TestFileAttrQuarantineDecoder(t *testing.T) {
 	if !reflect.DeepEqual(got.Names, []string{"download", "sandbox"}) {
 		t.Errorf("names: %v", got.Names)
 	}
+	if got, ok := fileDecodeQuarantine("0044;6a040055;Chrome;UUID"); !ok || len(got.Names) != 0 || got.FlagsHex != "0044" {
+		t.Errorf("bits without a documented name keep only the hex flags: %+v %v", got, ok)
+	}
 	if got, ok := fileDecodeQuarantine("0001;5f000000;;"); !ok || got.Agent != "" {
 		t.Errorf("an empty agent is valid: %+v %v", got, ok)
 	}

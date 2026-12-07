@@ -716,7 +716,7 @@ JSON의 `not_measured` 필드는 재지 않은 값을 `<값>: <이유>` 모양�
 - JSON, YAML, TOML 파일에 문법 오류가 있습니다.
 - 인증서가 만료됐거나, 30일 안에 만료되거나, 아직 유효하지 않습니다. PEM 블록을 해석하지 못한 경우도 경고입니다.
 - sha256이 `checksums.txt`에 적힌 값과 다릅니다.
-- 파일이 dpkg나 rpm 기록과 다릅니다. rpm의 설정 파일은 경고하지 않습니다.
+- 파일이 dpkg나 rpm 기록과 다릅니다. dpkg와 rpm의 설정 파일은 경고하지 않습니다.
 - macOS quarantine 속성이 붙어 있습니다.
 - 로그 회전 뒤처럼 process가 같은 이름의 지워진 파일을 열고 있습니다.
 - SQLite의 `-wal` 파일이 비어 있지 않아 table 목록이 오래됐을 수 있습니다.
@@ -728,7 +728,7 @@ JSON의 `not_measured` 필드는 재지 않은 값을 `<값>: <이유>` 모양�
 
 ### 플랫폼별 참고
 
-- 패키지: Linux에서는 dpkg md5sums나 `rpm -V`로 파일을 비교합니다. Homebrew `Cellar` 아래의 파일은 formula와 버전을 알려 주지만 내용은 비교하지 않습니다. Homebrew가 파일마다 checksum을 기록하지 않기 때문입니다.
+- 패키지: Linux에서는 dpkg md5sums나 `rpm -V`로 파일을 비교합니다. dpkg 설정 파일은 dpkg status 파일의 `Conffiles` 항목에 적힌 checksum과 비교합니다. Homebrew `Cellar` 아래의 파일은 formula와 버전을 알려 주지만 내용은 비교하지 않습니다. Homebrew가 파일마다 checksum을 기록하지 않기 때문입니다.
 - process: Linux에서는 `/proc`을 읽고 macOS에서는 `lsof`를 실행합니다. 다른 사용자의 process까지 보려면 root로 실행합니다. root가 아니면 Linux는 경고를 내고, macOS는 Open by 구역에 `lsof`가 내 process만 보여 준다고 적습니다.
 - Linux에서는 `/proc/<pid>/fdinfo`의 inode로도 파일을 연 process를 찾습니다. 커널이 fdinfo에 inode 줄을 주지 않으면 다른 이름으로 파일을 연 process를 놓칠 수 있고, Open by 구역에 그 사실을 적습니다.
 

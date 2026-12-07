@@ -124,6 +124,36 @@ func TestFilePackageDpkgConffileHasNoChecksum(t *testing.T) {
 	}
 }
 
+func TestFilePackageDpkgConffileComparesWithStatus(t *testing.T) {
+	cases := []struct {
+		name, content, checksum string
+		compared, modified      bool
+		text                    string
+	}{
+		{name: "unchanged", content: "hello\n", checksum: filePkgHelloMD5, compared: true, text: "same as the package"},
+		{name: "edited", content: "edited\n", checksum: filePkgHelloMD5, compared: true, modified: true, text: "content differs from the package"},
+		{name: "obsolete mark", content: "hello\n", checksum: filePkgHelloMD5 + " obsolete", compared: true, text: "same as the package"},
+		{name: "new conffile", content: "hello\n", checksum: "newconffile", text: "owned by tool-pkg, no checksum recorded"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filePkgTestRoot(t)
+			path := filePkgTestWrite(t, root, "/etc/tool.conf", tc.content)
+			filePkgTestDpkg(t, root, "tool-pkg", "/etc/tool.conf\n", filePkgHelloMD5+"  usr/bin/tool\n")
+			filePkgTestWrite(t, root, "/var/lib/dpkg/status", "Package: other\nConffiles:\n /etc/tool.conf 00000000000000000000000000000000\n\n"+
+				"Package: tool-pkg\nStatus: install ok installed\nVersion: 1.2-3\nConffiles:\n /etc/tool.conf "+tc.checksum+"\n /etc/other.conf "+filePkgHelloMD5+"\nDescription: x\n")
+			out := filePkgTestRun(t, fileTestFacts(t, path))
+			info := filePkgTestPackage(t, out)
+			if info["compared"] != tc.compared || info["modified"] != tc.modified || len(out.Warnings) != 0 || out.Next != nil && len(out.Next) != 0 {
+				t.Fatalf("package: %#v warnings %v next %v", info, out.Warnings, out.Next)
+			}
+			if text := filePkgTestText(out); !strings.Contains(text, tc.text) || !strings.Contains(text, "1.2-3") {
+				t.Fatalf("text: %s", text)
+			}
+		})
+	}
+}
+
 func TestFilePackageDpkgDivertedIsNotCompared(t *testing.T) {
 	root := filePkgTestRoot(t)
 	path := filePkgTestWrite(t, root, "/usr/bin/tool", "changed\n")

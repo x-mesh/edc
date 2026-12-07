@@ -174,8 +174,6 @@ func fileExamineInto(ctx context.Context, entry *fileEntry, src *fileSources, se
 		entry.finding = firstLine(result.Warnings[0])
 	case entry.dirFinding != "":
 		entry.finding = strings.TrimSpace(entry.dirSummary + " · " + entry.dirFinding)
-	default:
-		entry.finding = facts.TypeDetail
 	}
 	result.Status = StatusPass
 	if len(result.Warnings) > 0 {

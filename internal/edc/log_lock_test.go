@@ -107,6 +107,55 @@ func TestLogLockWaitsAndAThirdRunSkips(t *testing.T) {
 	}
 }
 
+func TestLogLockRunDoesNotPassAWaiter(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "job.lock")
+	waiter := logLockTestHold(t, lock+logLockWaitSuffix)
+	defer waiter.Close()
+	for _, args := range [][]string{{"--lock", lock}, {"--lock", lock, "--no-overlap"}} {
+		marker := filepath.Join(dir, "ran")
+		code, stderr := logLockTestRun(t, dir, append(args, "--", "touch", marker)...)
+		if code != 0 || !strings.Contains(stderr, "one more is waiting") {
+			t.Fatalf("%v: code %d stderr %q", args, code, stderr)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatalf("%v ran ahead of the waiter", args)
+		}
+	}
+}
+
+func TestLogNoOverlapAloneLocksTheCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	command := []string{"touch", marker}
+	path, err := logLockPath(logOptions{command: command}, logLockDirectory())
+	if err != nil || !strings.HasPrefix(path, home) {
+		t.Fatalf("path %s err %v", path, err)
+	}
+	holder := logLockTestHold(t, path)
+	code, stderr := logLockTestRun(t, dir, append([]string{"--no-overlap", "--"}, command...)...)
+	if code != 0 || !strings.Contains(stderr, "skipped: another run holds "+path) {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the same argv ran while its lock was held")
+	}
+	other := filepath.Join(dir, "other")
+	if code, stderr := logLockTestRun(t, dir, "--no-overlap", "--", "touch", other); code != 0 || stderr != "" {
+		t.Fatalf("another argv: code %d stderr %q", code, stderr)
+	}
+	holder.Close()
+	if code, _ := logLockTestRun(t, dir, append([]string{"--no-overlap", "--"}, command...)...); code != 0 {
+		t.Fatalf("after release: code %d", code)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the command did not run after the release")
+	}
+}
+
 func TestLogLockSignalWhileWaitingExits(t *testing.T) {
 	dir := t.TempDir()
 	lock := filepath.Join(dir, "job.lock")

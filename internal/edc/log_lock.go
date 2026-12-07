@@ -72,6 +72,20 @@ func acquireLogRunLock(options logOptions, stderr io.Writer, signals <-chan os.S
 	if err != nil {
 		return fail(options.lock, err)
 	}
+	// Every run takes the wait lock before the run lock. A run that finds a waiter skips, so it cannot take the
+	// run lock in the moment between a release and the waiter's next try.
+	wait, err := openLogLockFile(path + logLockWaitSuffix)
+	if err != nil {
+		return fail(path+logLockWaitSuffix, err)
+	}
+	defer wait.Close()
+	if queued, err := tryLockLogFile(wait); err != nil || !queued {
+		if err != nil {
+			return fail(path+logLockWaitSuffix, err)
+		}
+		fmt.Fprintln(stderr, T("cli.log.lock_queue_full", path))
+		return nil, 0, true
+	}
 	run, err := openLogLockFile(path)
 	if err != nil {
 		return fail(path, err)
@@ -86,20 +100,6 @@ func acquireLogRunLock(options logOptions, stderr io.Writer, signals <-chan os.S
 	if options.noOverlap {
 		run.Close()
 		fmt.Fprintln(stderr, T("cli.log.lock_skipped", path))
-		return nil, 0, true
-	}
-	wait, err := openLogLockFile(path + logLockWaitSuffix)
-	if err != nil {
-		run.Close()
-		return fail(path+logLockWaitSuffix, err)
-	}
-	defer wait.Close()
-	if queued, err := tryLockLogFile(wait); err != nil || !queued {
-		run.Close()
-		if err != nil {
-			return fail(path+logLockWaitSuffix, err)
-		}
-		fmt.Fprintln(stderr, T("cli.log.lock_queue_full", path))
 		return nil, 0, true
 	}
 	if terminal {

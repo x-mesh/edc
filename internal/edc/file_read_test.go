@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 )
@@ -87,14 +86,14 @@ func TestFileReadNotMeasuredNamesTheFullCommand(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	output := fileNotMeasured(fileTestFacts(t, path), "line count")
+	output := fileNotMeasured(fileTestFacts(t, path), "text")
 	if len(output.Next) != 1 || output.Next[0] != "edc file --full '"+path+"'" {
 		t.Fatalf("next: %q", output.Next)
 	}
-	if listed, _ := output.Metrics["not_measured"].([]string); len(listed) != 1 || listed[0] != "line count" {
+	if listed, _ := output.Metrics["not_measured"].([]string); len(listed) != 1 || listed[0] != "text: size_limit" {
 		t.Fatalf("metrics: %+v", output.Metrics)
 	}
-	if len(output.Sections) != 1 || len(output.Sections[0].Lines) != 1 || !strings.Contains(output.Sections[0].Lines[0].Value, "line count") {
+	if len(output.Sections) != 1 || len(output.Sections[0].Lines) != 1 || output.Sections[0].Lines[0].Value != "text: the file is larger than the read limit" {
 		t.Fatalf("sections: %+v", output.Sections)
 	}
 }

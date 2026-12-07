@@ -189,7 +189,7 @@ func fileInspectText(ctx context.Context, f *fileFacts) fileOutput {
 		return fileOutput{Warnings: []string{T("file.text.unreadable", viewSanitize(err.Error()))}}
 	}
 	if !measured {
-		return fileNotMeasured(f, "text: size_limit")
+		return fileNotMeasured(f, "text")
 	}
 
 	output := fileOutput{Metrics: map[string]any{"text_bom": bom}}

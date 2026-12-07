@@ -51,7 +51,7 @@ func fileInspectHash(ctx context.Context, f *fileFacts) fileOutput {
 	case err != nil:
 		return fileOutput{Warnings: []string{T("file.hash.unreadable", viewSanitize(err.Error()))}}
 	case !measured:
-		return fileNotMeasured(f, "sha256: size_limit")
+		return fileNotMeasured(f, "sha256")
 	}
 	sum := hex.EncodeToString(digest.Sum(nil))
 	output := fileOutput{

@@ -183,14 +183,6 @@ func TestFileArchiveTarWithManySmallEntries(t *testing.T) {
 	}
 }
 
-func TestFileArchiveSizesUseBinaryUnits(t *testing.T) {
-	for bytes, want := range map[uint64]string{512: "512 B", 2048: "2.0 KiB", 31 << 20: "31.0 MiB", 3 << 30: "3.0 GiB"} {
-		if got := fileArchiveSize(bytes); got != want {
-			t.Fatalf("%d: %q want %q", bytes, got, want)
-		}
-	}
-}
-
 func TestFileArchiveZip(t *testing.T) {
 	path := fileTestWrite(t, t.TempDir(), "x.zip", fileArchiveZip(t, fileArchiveItem{"a", 10}, fileArchiveItem{"big", 4000}, fileArchiveItem{"c", 300}))
 	result := fileArchiveRun(t, path)

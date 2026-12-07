@@ -12,6 +12,21 @@ import (
 	"time"
 )
 
+func TestFileSizeTextUsesBinaryUnits(t *testing.T) {
+	fileTestEnglish(t)
+	for bytes, want := range map[int64]string{0: "0 B", 512: "512 B", 1023: "1023 B", 1024: "1.0 KiB", 2048: "2.0 KiB", 31 << 20: "31.0 MiB", 3 << 30: "3.0 GiB"} {
+		if got := fileSizeText(bytes); got != want {
+			t.Fatalf("%d: %q want %q", bytes, got, want)
+		}
+	}
+	if got := fileStatSizeText(2048); got != "2048 bytes (2.0 KiB)" {
+		t.Fatalf("stat: %q", got)
+	}
+	if got := fileStatSizeText(5); got != "5 bytes" {
+		t.Fatalf("stat: %q", got)
+	}
+}
+
 func TestFileStatModeText(t *testing.T) {
 	cases := []struct {
 		mode fs.FileMode

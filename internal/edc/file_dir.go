@@ -174,7 +174,7 @@ func fileDirSection(scan *fileDirScan, types []fileDirType) fileSection {
 	add := func(label, value string) { section.Lines = append(section.Lines, fileLine{Label: label, Value: value}) }
 	add(T("file.dir.entries"), fmt.Sprint(scan.entries))
 	for _, row := range types {
-		add(row.Type, T("file.dir.type_value", row.Count, formatCtrBytes(uint64(row.Bytes))))
+		add(row.Type, T("file.dir.type_value", row.Count, fileSizeText(row.Bytes)))
 	}
 	if len(scan.kinds) > 0 {
 		names := make([]string, 0, len(scan.kinds))

@@ -209,7 +209,7 @@ func TestFileDirSeveralPathsPrintOneLineEach(t *testing.T) {
 			t.Errorf("row %d misses %s: %q", index, want, rows[index])
 		}
 	}
-	if !strings.Contains(rows[0], "5B") || !strings.Contains(rows[1], "gzip") || !strings.Contains(rows[1], ".txt") {
+	if !strings.Contains(rows[0], " 5 B ") || !strings.Contains(rows[1], "gzip") || !strings.Contains(rows[1], ".txt") {
 		t.Fatalf("size, type or finding is missing: %q", rows)
 	}
 }
@@ -292,7 +292,7 @@ func TestFileDirSymlinkToAFileShowsTheTargetSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, output := fileTestTerminal(t, nil, link, target)
-	if first := strings.Split(output, "\n")[0]; !strings.Contains(first, "8B") {
+	if first := strings.Split(output, "\n")[0]; !strings.Contains(first, " 8 B ") {
 		t.Fatalf("link row: %q", output)
 	}
 }

@@ -274,6 +274,18 @@ func TestFileTextOverLimitIsNotMeasured(t *testing.T) {
 	}
 }
 
+func TestFileTextOverLimitTerminalNamesTheValueOnce(t *testing.T) {
+	saved := fileTextLimit
+	fileTextLimit = 10
+	t.Cleanup(func() { fileTextLimit = saved })
+	fileTestInspectors(t, fileTextInspector)
+	path := fileTestWrite(t, t.TempDir(), "big.txt", []byte(strings.Repeat("line\n", 20)))
+	_, output := fileTestTerminal(t, nil, path)
+	if !strings.Contains(output, "text: the file is larger than the read limit") || strings.Contains(output, "size_limit") {
+		t.Fatalf("terminal output:\n%s", output)
+	}
+}
+
 func TestFileTextSyntaxOverItsOwnLimitOnly(t *testing.T) {
 	saved := fileSyntaxLimit
 	fileSyntaxLimit = 50

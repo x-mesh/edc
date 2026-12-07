@@ -98,10 +98,10 @@ func fileReadWhole(ctx context.Context, f *fileFacts, limit int64, fn func(chunk
 	}
 }
 
-// fileNotMeasured는 상한 때문에 재지 않은 값을 알리는 줄과, 상한 없이 다시 재는 명령이다.
+// fileNotMeasured는 읽기 상한 때문에 재지 않은 값을 알리는 줄과, 상한 없이 다시 재는 명령이다. metrics에는 "<what>: size_limit"으로 남는다.
 func fileNotMeasured(f *fileFacts, what string) fileOutput {
 	return fileOutput{
-		Metrics:  map[string]any{fileNotMeasuredKey: []string{what}},
+		Metrics:  map[string]any{fileNotMeasuredKey: []string{what + ": size_limit"}},
 		Sections: []fileSection{{Lines: []fileLine{{Label: T("file.label.not_measured"), Value: T("file.not_measured", what)}}}},
 		Next:     []string{"edc file --full " + cleanShellQuote(f.Path)},
 	}

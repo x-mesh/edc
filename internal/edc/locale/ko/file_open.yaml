@@ -7,7 +7,6 @@ file:
     holder: "%s (fd %d개)"
     holder_deleted: "%s (fd %d개), %s"
     more: "외 %d개"
-    bytes: "%d바이트"
     none: "없음"
     unsupported: "이 OS에서는 연 process 조회를 지원하지 않습니다"
     unreadable: "process %d개를 읽을 수 없습니다. 전체를 보려면 root로 실행하세요"

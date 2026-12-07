@@ -7,7 +7,6 @@ file:
     holder: "%s (fds: %d)"
     holder_deleted: "%s (fds: %d), %s"
     more: "and %d more"
-    bytes: "%d bytes"
     none: "none"
     unsupported: "the open-file lookup is not supported on this OS"
     unreadable: "%d processes not readable, run as root to see all"

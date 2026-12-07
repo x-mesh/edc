@@ -199,6 +199,7 @@ func fileOpenScanProc(ctx context.Context, src *fileSources, target fileOpenTarg
 		}
 		var live, deleted int
 		var size int64
+		denied := false
 		for index, fd := range fds {
 			if index%fileOpenCtxEvery == fileOpenCtxEvery-1 && ctx.Err() != nil {
 				scan.Stopped = true
@@ -207,6 +208,8 @@ func fileOpenScanProc(ctx context.Context, src *fileSources, target fileOpenTarg
 			link := filepath.Join(fdDir, fd.Name())
 			text, err := src.Readlink(link)
 			if err != nil {
+				// 목록은 읽혀도 링크 읽기가 막힌 process가 있다. 닫힌 fd가 아니면 조회를 끝냈다고 하지 않는다.
+				denied = denied || !fileOpenGone(err)
 				continue
 			}
 			switch {
@@ -227,6 +230,9 @@ func fileOpenScanProc(ctx context.Context, src *fileSources, target fileOpenTarg
 					live++
 				}
 			}
+		}
+		if denied {
+			scan.Unreadable++
 		}
 		if live+deleted > 0 {
 			command := fileOpenComm(src.ProcRoot, entry.Name())

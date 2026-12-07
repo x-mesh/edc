@@ -154,6 +154,21 @@ func TestFilePackageDpkgConffileComparesWithStatus(t *testing.T) {
 	}
 }
 
+func TestFilePackageDpkgConffileSurvivesAnUnreadableMd5sums(t *testing.T) {
+	root := filePkgTestRoot(t)
+	path := filePkgTestWrite(t, root, "/etc/tool.conf", "hello\n")
+	filePkgTestDpkg(t, root, "tool-pkg", "/etc/tool.conf\n", "")
+	if err := os.MkdirAll(filepath.Join(root, "/var/lib/dpkg/info/tool-pkg.md5sums"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	filePkgTestWrite(t, root, "/var/lib/dpkg/status", "Package: tool-pkg\nVersion: 1.2-3\nConffiles:\n /etc/tool.conf "+filePkgHelloMD5+"\n")
+	out := filePkgTestRun(t, fileTestFacts(t, path))
+	info := filePkgTestPackage(t, out)
+	if info["compared"] != true || info["modified"] != false || !strings.Contains(filePkgTestText(out), "same as the package") {
+		t.Fatalf("package: %#v text %s", info, filePkgTestText(out))
+	}
+}
+
 func TestFilePackageDpkgDivertedIsNotCompared(t *testing.T) {
 	root := filePkgTestRoot(t)
 	path := filePkgTestWrite(t, root, "/usr/bin/tool", "changed\n")

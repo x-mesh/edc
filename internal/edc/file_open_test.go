@@ -162,6 +162,29 @@ func TestFileOpenRotatedLog(t *testing.T) {
 	}
 }
 
+func TestFileOpenDeniedLinkReadIsNotComplete(t *testing.T) {
+	fileOpenTestMode(t, "proc")
+	dir := fileOpenTestDir(t)
+	path := fileTestWrite(t, dir, "a.txt", []byte("x"))
+	root := t.TempDir()
+	fileOpenFakeProc(t, root, 10, "mine", map[string]string{"3": path})
+	fileOpenFakeProc(t, root, 11, "other", map[string]string{"3": path})
+	src := fileOpenTestSources(root)
+	readlink := src.Readlink
+	src.Readlink = func(name string) (string, error) {
+		if strings.HasPrefix(name, filepath.Join(root, "11")) {
+			return "", fs.ErrPermission
+		}
+		return readlink(name)
+	}
+	_, report := fileTestJSON(t, src, path)
+	result := fileTestOne(t, report)
+	if result.Metrics["open_complete"] != false || result.Metrics["open_total"] != float64(1) ||
+		strings.Join(result.Warnings, "|") != "1 process not readable, run as root to see all" {
+		t.Fatalf("result %+v", result)
+	}
+}
+
 func TestFileOpenUnreadableProcess(t *testing.T) {
 	fileOpenTestMode(t, "proc")
 	dir := fileOpenTestDir(t)

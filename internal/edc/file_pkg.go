@@ -170,7 +170,11 @@ func filePkgDpkg(ctx context.Context, f *fileFacts, logical, owner string) fileP
 		}
 		want = conffile
 	case "unreadable":
-		return filePkgNotCompared(result, want)
+		// 설정 파일은 md5sums에 줄이 없으므로 Conffiles 값만으로 비교할 수 있다.
+		if conffile == "" {
+			return filePkgNotCompared(result, want)
+		}
+		want, state = conffile, "none"
 	}
 	digest := md5.New() // #nosec G401 -- 위 import와 같은 까닭이다.
 	measured, err := fileReadWhole(ctx, f, 0, func(chunk []byte) error {

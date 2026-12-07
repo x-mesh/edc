@@ -1,0 +1,30 @@
+# file 명령 attr 검사기의 en 메시지.
+file:
+  attr:
+    title: "Attributes"
+    label:
+      xattr: "xattr"
+      selinux: "SELinux label"
+      quarantine: "quarantine"
+      flags: "flags"
+      acl: "ACL"
+    none: "none"
+    xattr: "%s (%d bytes)"
+    xattr_unreadable: "%s (size not readable)"
+    xattr_error: "not read: %s"
+    more: "%d more"
+    flags_unreported: "not reported by this filesystem"
+    flag:
+      immutable: "immutable"
+      append: "append-only"
+      uchg: "immutable (user flag)"
+      schg: "immutable (system flag)"
+      uappnd: "append-only (user flag)"
+      sappnd: "append-only (system flag)"
+    acl_not_decoded: "ACL present, not decoded"
+    acl_not_read: "ACL not read: %s"
+    quarantine:
+      detail: "flags %s (%s), saved %s, by %s"
+      raw: "present, not decoded"
+    warning:
+      quarantine: "the quarantine attribute is set: %s"

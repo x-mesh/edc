@@ -1,0 +1,22 @@
+# file 명령 stat 검사기의 en 메시지.
+file:
+  stat:
+    title: "File status"
+    label:
+      mode: "mode"
+      owner: "owner"
+      group: "group"
+      links: "links"
+      size: "size"
+      allocated: "allocated"
+      device: "device number"
+      mtime: "modified"
+      ctime: "changed"
+      atime: "accessed"
+      birth: "created"
+      mount: "mount point"
+      fs_type: "filesystem"
+      target: "link target"
+    allocated_less: "allocated less than size: sparse, or compressed by the filesystem"
+    bytes: "%d bytes"
+    bytes_scaled: "%d bytes (%s)"

@@ -1,0 +1,22 @@
+# file 명령 stat 검사기의 ja 메시지.
+file:
+  stat:
+    title: "ファイルの状態"
+    label:
+      mode: "パーミッション"
+      owner: "所有者"
+      group: "グループ"
+      links: "リンク数"
+      size: "サイズ"
+      allocated: "割り当て"
+      device: "デバイス番号"
+      mtime: "更新"
+      ctime: "変更"
+      atime: "アクセス"
+      birth: "作成"
+      mount: "マウントポイント"
+      fs_type: "ファイルシステム"
+      target: "リンク先"
+    allocated_less: "サイズより少なく割り当て: スパースファイル、またはファイルシステムが圧縮"
+    bytes: "%dバイト"
+    bytes_scaled: "%dバイト (%s)"

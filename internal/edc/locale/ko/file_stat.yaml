@@ -1,0 +1,22 @@
+# file 명령 stat 검사기의 ko 메시지.
+file:
+  stat:
+    title: "파일 상태"
+    label:
+      mode: "권한"
+      owner: "소유자"
+      group: "그룹"
+      links: "링크 수"
+      size: "크기"
+      allocated: "할당"
+      device: "장치 번호"
+      mtime: "수정"
+      ctime: "변경"
+      atime: "접근"
+      birth: "생성"
+      mount: "마운트 지점"
+      fs_type: "파일 시스템"
+      target: "링크 대상"
+    allocated_less: "크기보다 적게 할당됨: 희소 파일이거나 파일 시스템이 압축함"
+    bytes: "%d바이트"
+    bytes_scaled: "%d바이트 (%s)"

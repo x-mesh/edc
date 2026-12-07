@@ -648,6 +648,90 @@ kubectl get cm app -o yaml | edc cat --as yaml
 
 읽지 못한 파일은 원인을 stderr에 알리고, 나머지 파일을 출력한 뒤 상태 1로 끝납니다.
 
+## 파일 확인
+
+`edc file <path...>`은 파일이 무엇인지 알려 줍니다. 형식은 이름이 아니라 내용으로 정하고, 파일 상태와 속성, 형식별 정보도 함께 보여 줍니다. `edc file`은 읽기만 하며 파일을 바꾸거나 옮기거나 지우지 않습니다.
+
+```bash
+# 파일 하나: 형식, 앞부분, 상태, 형식별 정보
+edc file /usr/bin/ssh
+# sha256을 계산해 같은 디렉터리의 checksums.txt와 비교
+edc file --hash edc_linux_amd64.tar.gz
+# 256 MiB보다 큰 파일도 끝까지 읽기
+edc file --full /var/log/syslog
+# 파일 여러 개를 한 줄씩
+edc file /etc/hosts /etc/resolv.conf
+# 디렉터리: 안의 항목을 형식별로 세기
+edc file /etc/ssh
+# script에서 쓸 JSON
+edc file /etc/hosts --json -
+```
+
+경로가 하나이면 묶음 하나를 출력합니다. 묶음은 종류, 실제 경로, symbolic link를 따라간 각 단계, 형식으로 시작하고, 이어서 앞의 64바이트를 hex로 보여 줍니다. `-v`를 주면 256바이트를 보여 줍니다. 개인 키가 든 파일은 `BEGIN` 줄 뒤에서 dump를 멈추고, `--redact`를 주면 dump를 빼고 출력합니다.
+
+그 아래에는 파일에 해당하는 검사기마다 구역이 이어집니다.
+
+| 구역 | 대상 | 보여 주는 것 |
+| --- | --- | --- |
+| File status | 모든 경로 | mode, 소유자, 그룹, link 수, 크기, 할당 크기, 시각, mount 위치, 파일 시스템 |
+| Attributes | 모든 경로 | xattr 이름, SELinux label, macOS quarantine, flag, ACL |
+| Text | 텍스트 | encoding, BOM, 줄 끝, 줄 수, 마지막 줄바꿈, 가장 긴 줄, JSON·YAML·TOML 문법 |
+| Log | 시각이 있는 텍스트 | 로그 형식, 처음과 마지막 시각, 시간 순서 |
+| Executable | ELF, Mach-O | 형식, 아키텍처, linkage, interpreter, 필요한 라이브러리, Go 버전 |
+| Certificate | PEM, DER, SSH 공개 키 | subject, issuer, 유효 기간, SAN, 키 |
+| Archive | tar, zip, gzip, zstd, xz, bzip2 | 형식, 항목 수, 압축 전 크기, 큰 항목 |
+| SQLite | SQLite 데이터베이스 | page 크기, journal mode, 텍스트 encoding, table |
+| Hash | `--hash`를 줄 때 | sha256과 `checksums.txt` 비교 결과 |
+| Open by | 경로가 하나일 때 | 파일을 열고 있는 process |
+| Package | 경로가 하나일 때 | 파일을 가진 패키지와 패키지 기록과의 비교 결과 |
+
+7z, rar, lz4는 Archive 구역에 형식만 적고 내용은 읽지 않습니다.
+
+경로가 여러 개이면 경로마다 상태, 종류와 형식, 크기, 경로, 가장 중요한 사실을 한 줄로 출력합니다. process와 패키지 조회는 호스트 전체를 뒤지므로 경로가 하나일 때만 합니다. JSON에서는 각 경로의 `next` 필드에 경로 하나로 다시 보는 명령이 있습니다.
+
+디렉터리를 주면 바로 아래의 항목을 형식별로 셉니다. 일반 파일은 앞부분만 읽고, 하위 디렉터리로 내려가지 않으며 symbolic link를 따라가지 않습니다. 항목은 10,000개까지 읽습니다. 이름과 내용이 맞지 않는 파일과 읽지 못한 파일의 수도 셉니다. 안의 파일로 hash를 계산하지 않고, process와 패키지도 조회하지 않습니다.
+
+### 한도
+
+- 형식을 고를 때는 파일 앞의 4096바이트까지만 읽습니다.
+- 줄 수, sha256, 패키지 비교, archive 항목처럼 파일 전체가 필요한 값은 256 MiB 이하인 파일에서만 잽니다. 더 큰 파일은 그 값을 `not measured`에 적고 다음 명령으로 `edc file --full <path>`을 보여 줍니다. `--full`을 주면 파일 전체를 읽습니다.
+- 문법 검사는 8 MiB 이하인 파일만 합니다. `--full`을 줘도 이 한도는 그대로입니다.
+- 압축된 archive는 압축을 푼 데이터가 4 GiB를 넘으면 멈추고, 이때 값은 하한입니다. `--full`을 줘도 이 한도는 그대로입니다.
+- `--timeout`은 모든 경로를 합친 제한 시간이며 기본값은 10s입니다. 시간이 다 되도록 답이 없는 경로는 skip이 되고, 그 뒤의 경로는 시작하지 않습니다.
+
+JSON의 `not_measured` 필드는 재지 않은 값을 `<값>: <이유>` 모양으로 적습니다. 예를 들어 286 MiB인 텍스트 파일은 `text: size_limit`을 남깁니다. 나올 수 있는 항목은 아래와 같습니다.
+
+- `text: size_limit`, `text: timeout`
+- `syntax: size_limit`
+- `sha256: size_limit`, `sha256: timeout`
+- `package: size_limit`
+- `archive: size_limit`, `archive: timeout`, `archive: stream_limit`
+
+### 경고
+
+경고가 있으면 그 경로의 상태는 warn입니다. 아래 사실은 경고를 냅니다.
+
+- 확장자가 내용과 맞지 않습니다. 예를 들어 텍스트 파일의 이름이 `.gz`로 끝납니다.
+- symbolic link가 깨졌거나, 고리를 이루거나, 40단계를 넘게 이어집니다.
+- JSON, YAML, TOML 파일에 문법 오류가 있습니다.
+- 인증서가 만료됐거나, 30일 안에 만료되거나, 아직 유효하지 않습니다. PEM 블록을 해석하지 못한 경우도 경고입니다.
+- sha256이 `checksums.txt`에 적힌 값과 다릅니다.
+- 파일이 dpkg나 rpm 기록과 다릅니다. rpm의 설정 파일은 경고하지 않습니다.
+- macOS quarantine 속성이 붙어 있습니다.
+- 로그 회전 뒤처럼 process가 같은 이름의 지워진 파일을 열고 있습니다.
+- SQLite의 `-wal` 파일이 비어 있지 않아 table 목록이 오래됐을 수 있습니다.
+- archive가 잘렸거나 읽을 수 없습니다.
+- 일부 process를 읽지 못했거나, 제한 시간 때문에 process나 디렉터리 조회가 중간에 멈췄습니다.
+- edc가 읽는 동안 파일이 바뀌었습니다.
+
+경로를 읽지 못하면 그 경로는 실패합니다. 없는 경로도 실패하지만, Linux나 macOS에서 경로를 하나만 주면 그 이름의 지워진 파일을 연 process를 찾아보고, 있으면 경고로 바꿉니다. 실패한 경로가 있으면 종료 코드는 1이고, 그 밖에는 0입니다.
+
+### 플랫폼별 참고
+
+- 패키지: Linux에서는 dpkg md5sums나 `rpm -V`로 파일을 비교합니다. Homebrew `Cellar` 아래의 파일은 formula와 버전을 알려 주지만 내용은 비교하지 않습니다. Homebrew가 파일마다 checksum을 기록하지 않기 때문입니다.
+- process: Linux에서는 `/proc`을 읽고 macOS에서는 `lsof`를 실행합니다. 다른 사용자의 process까지 보려면 root로 실행합니다. root가 아니면 Linux는 경고를 내고, macOS는 Open by 구역에 `lsof`가 내 process만 보여 준다고 적습니다.
+- Linux에서는 `/proc/<pid>/fdinfo`의 inode로도 파일을 연 process를 찾습니다. 커널이 fdinfo에 inode 줄을 주지 않으면 다른 이름으로 파일을 연 process를 놓칠 수 있고, Open by 구역에 그 사실을 적습니다.
+
 ## 로그 검색
 
 `edc grep <pattern> [path...]`는 로그를 검색합니다. 출력은 `grep`과 같습니다. 파일이 여럿이면 경로를, `-n`이면 줄 번호를 붙이고, `-C N`은 앞뒤 줄을 더합니다. 디렉터리는 안의 파일을 모두 찾고, binary 파일은 건너뛰며, `.gz`와 `.zst`는 풀면서 차례로 읽습니다.

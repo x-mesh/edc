@@ -1,0 +1,22 @@
+# English messages of the package inspector of the file command.
+file:
+  pkg:
+    title: "Package"
+    label:
+      owner: "package"
+      comparison: "comparison"
+    owner: "%s: %s"
+    unowned: "no %s package owns this file"
+    size_limit: "the file is larger than the read limit"
+    same: "same as the package"
+    modified: "modified since the package was installed"
+    content_differs: "content differs from the package"
+    attrs_differ: "attributes differ from the package: %s"
+    no_checksum: "owned by %s, no checksum recorded"
+    diverted: "diverted, not compared"
+    not_compared: "not compared: %s"
+    no_digest: "rpm cannot read the digest"
+    no_attribute: "rpm cannot read an attribute"
+    record_too_large: "the dpkg record is larger than the read limit"
+    missing: "the package lists the file but it is missing"
+    brew: "Homebrew records no checksum for each file, content not compared"

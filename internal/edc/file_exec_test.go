@@ -110,23 +110,23 @@ func TestFileExecFatMachOListsEveryArchitecture(t *testing.T) {
 	// 같은 slice를 두 architecture로 담은 fat header를 직접 만든다. 8바이트 header 뒤 20바이트 항목 둘, 4096에 맞춘 offset이다.
 	fat := make([]byte, 4096*2+len(data))
 	copy(fat, []byte{0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2})
-	entry := func(at int, cpu uint32, offset int) {
+	entry := func(at int, cpu, sub uint32, offset int) {
 		put := func(pos int, v uint32) {
 			fat[pos], fat[pos+1], fat[pos+2], fat[pos+3] = byte(v>>24), byte(v>>16), byte(v>>8), byte(v)
 		}
 		put(at, cpu)
-		put(at+4, 3)
+		put(at+4, sub)
 		put(at+8, uint32(offset))
 		put(at+12, uint32(len(data)))
 		put(at+16, 12)
 	}
-	entry(8, 0x01000007, 4096)
+	entry(8, 0x0100000c, 0, 4096)
 	copy(fat[4096:], data)
-	entry(28, 0x0100000c, 4096)
+	entry(28, 0x0100000c, 0x80000002, 4096)
 	path := fileTestWrite(t, t.TempDir(), "fat", fat)
 	result, _ := fileExecRun(t, path)
 	arches, _ := result.Metrics["exec_arches"].([]any)
-	if result.Metrics["exec_format"] != "macho" || len(arches) != 2 {
+	if result.Metrics["exec_format"] != "macho" || len(arches) != 2 || arches[0] != "arm64" || arches[1] != "arm64e" {
 		t.Fatalf("metrics: %v warnings %v", result.Metrics, result.Warnings)
 	}
 }

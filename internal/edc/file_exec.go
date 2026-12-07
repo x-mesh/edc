@@ -209,7 +209,7 @@ func fileExecParseMachO(r io.ReaderAt, head []byte, info *fileExecInfo) error {
 		defer fat.Close()
 		seen := map[string]bool{}
 		for _, arch := range fat.Arches {
-			info.arches = append(info.arches, fileExecMachOCPU(arch.Cpu))
+			info.arches = append(info.arches, fileExecMachOArch(arch.Cpu, arch.SubCpu))
 			if info.kind == "" {
 				info.kind = fileExecMachOType(arch.Type)
 			}
@@ -235,7 +235,7 @@ func fileExecParseMachO(r io.ReaderAt, head []byte, info *fileExecInfo) error {
 		return err
 	}
 	defer reader.Close()
-	info.arch = fileExecMachOCPU(reader.Cpu)
+	info.arch = fileExecMachOArch(reader.Cpu, reader.SubCpu)
 	info.arches = []string{info.arch}
 	info.bits = 32
 	if reader.Cpu&0x01000000 != 0 {
@@ -247,6 +247,18 @@ func fileExecParseMachO(r io.ReaderAt, head []byte, info *fileExecInfo) error {
 		info.needed = libraries
 	}
 	return nil
+}
+
+// fileExecMachOArch는 slice를 가르는 CPU subtype(arm64e, x86_64h)을 이름에 붙인다. 상위 8비트는 기능 표시라 뗀다.
+func fileExecMachOArch(cpu macho.Cpu, subtype uint32) string {
+	name := fileExecMachOCPU(cpu)
+	switch {
+	case cpu == macho.CpuArm64 && subtype&0x00ffffff == 2:
+		return "arm64e"
+	case cpu == macho.CpuAmd64 && subtype&0x00ffffff == 8:
+		return "x86_64h"
+	}
+	return name
 }
 
 func fileExecMachOCPU(cpu macho.Cpu) string {

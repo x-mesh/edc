@@ -1,0 +1,20 @@
+# English messages of the package inspector of the file command.
+file:
+  pkg:
+    title: "package"
+    label:
+      owner: "package"
+      comparison: "comparison"
+    owner: "%s: %s"
+    unowned: "no %s package owns this file"
+    what: "comparison with the package"
+    same: "same as the package"
+    modified: "modified since the package was installed"
+    content_differs: "content differs from the package"
+    attrs_differ: "attributes differ from the package: %s"
+    no_checksum: "owned by %s, no checksum recorded"
+    diverted: "diverted, not compared"
+    not_compared: "not compared: %s"
+    no_digest: "rpm cannot read the digest"
+    missing: "the package lists the file but it is missing"
+    brew: "Homebrew records no checksum for each file, content not compared"

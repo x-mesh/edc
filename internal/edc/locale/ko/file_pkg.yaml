@@ -1,0 +1,20 @@
+# file 명령의 패키지 검사기 한국어 메시지.
+file:
+  pkg:
+    title: "패키지"
+    label:
+      owner: "패키지"
+      comparison: "비교"
+    owner: "%s: %s"
+    unowned: "이 파일을 가진 %s 패키지 없음"
+    what: "패키지와의 비교"
+    same: "패키지와 같음"
+    modified: "패키지를 설치한 뒤 바뀜"
+    content_differs: "내용이 패키지와 다름"
+    attrs_differ: "속성이 패키지와 다름: %s"
+    no_checksum: "%s 패키지의 파일, 기록된 checksum 없음"
+    diverted: "경로가 옮겨져 비교하지 않음"
+    not_compared: "비교하지 못함: %s"
+    no_digest: "rpm이 digest를 읽지 못함"
+    missing: "패키지에는 있으나 파일이 없음"
+    brew: "Homebrew는 파일마다 checksum을 기록하지 않아 내용은 비교하지 않음"

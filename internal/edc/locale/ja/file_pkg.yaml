@@ -1,0 +1,20 @@
+# file コマンドのパッケージ検査の日本語メッセージ。
+file:
+  pkg:
+    title: "パッケージ"
+    label:
+      owner: "パッケージ"
+      comparison: "比較"
+    owner: "%s: %s"
+    unowned: "このファイルを持つ %s パッケージはありません"
+    what: "パッケージとの比較"
+    same: "パッケージと同じ"
+    modified: "パッケージのインストール後に変更されています"
+    content_differs: "内容がパッケージと異なります"
+    attrs_differ: "属性がパッケージと異なります: %s"
+    no_checksum: "%s パッケージのファイル、チェックサムの記録なし"
+    diverted: "パスが付け替えられているため比較しません"
+    not_compared: "比較できません: %s"
+    no_digest: "rpm がダイジェストを読めません"
+    missing: "パッケージにはあるがファイルがありません"
+    brew: "Homebrew はファイルごとのチェックサムを記録しないため、内容は比較しません"

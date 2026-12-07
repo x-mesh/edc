@@ -159,6 +159,14 @@ func (c catalog) lookup(key string) (interface{}, bool) {
 		c.loadFile("history")
 	case "help", "option":
 		c.loadFile("help")
+	case "file":
+		// edc file의 검사기는 자기 문구를 file_<이름>.yaml에 둔다. 검사기마다 따로 고치는 파일이라 file.yaml 하나에 모으지 않는다.
+		c.loadFile("file")
+		for name := range c.files {
+			if strings.HasPrefix(name, "file_") {
+				c.loadFile(name)
+			}
+		}
 	default:
 		c.loadFile(section)
 	}

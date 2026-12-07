@@ -1,0 +1,38 @@
+# file コマンドの日本語メッセージ。検査ごとのメッセージは file_<名前>.yaml に置く。
+file:
+  kind:
+    regular: "通常ファイル"
+    directory: "ディレクトリ"
+    symlink: "シンボリックリンク"
+    fifo: "FIFO"
+    socket: "ソケット"
+    char_device: "キャラクタデバイス"
+    block_device: "ブロックデバイス"
+    other: "その他のファイル種別"
+  label:
+    kind: "種類"
+    real_path: "実パス"
+    link: "リンク"
+    result: "結果"
+    type: "形式"
+    head: "先頭"
+    error: "エラー"
+    warning: "警告"
+    next: "次"
+    not_measured: "未計測"
+  no_answer: "%s 以内に応答なし"
+  not_started: "未開始、制限時間 %s を超過"
+  head_hidden: "残りは非表示: 秘密鍵を含むファイル"
+  inspector_failed: "%s: 内部エラー"
+  not_measured: "%s: ファイルが読み取り上限より大きい"
+  error:
+    not_regular: "通常ファイルではありません"
+  warning:
+    broken_link: "リンク切れ: %s は存在しません"
+    link_unreadable: "リンク %s を読めません: %s"
+    link_loop: "リンクが %s でループしています"
+    link_hops: "リンクが %d 段を超えたため、ループとみなして追跡を止めました"
+    changed: "確認中にファイルが変わったため読みませんでした"
+    no_data: "今は読めるデータがありません"
+    extension: "名前は %s で終わりますが、内容は %s です"
+    head_unreadable: "先頭を読めません: %s"

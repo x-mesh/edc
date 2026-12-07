@@ -246,7 +246,7 @@ func TestFileTextOverLimitIsNotMeasured(t *testing.T) {
 		t.Fatalf("syntax must be absent: %+v", result.Metrics)
 	}
 	list, _ := result.Metrics["not_measured"].([]interface{})
-	if len(list) == 0 || result.Status != StatusPass {
+	if len(list) != 1 || list[0] != "text: size_limit" || result.Status != StatusPass {
 		t.Fatalf("not_measured: %+v status %s", result.Metrics, result.Status)
 	}
 	if !strings.HasPrefix(result.Next, "edc file --full ") {
@@ -286,7 +286,7 @@ func TestFileTextCancelledContextIsNotMeasured(t *testing.T) {
 		t.Fatalf("metrics: %+v", output.Metrics)
 	}
 	list, _ := output.Metrics["not_measured"].([]string)
-	if len(list) != 1 || !strings.Contains(list[0], "timeout") || len(output.Next) != 1 || len(output.Warnings) != 0 {
+	if len(list) != 1 || list[0] != "text: timeout" || len(output.Next) != 1 || len(output.Warnings) != 0 {
 		t.Fatalf("output: %+v", output)
 	}
 }

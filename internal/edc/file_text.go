@@ -146,7 +146,7 @@ func fileTextBOM(head []byte) (name string, length int) {
 
 func fileTextTimeoutOutput(f *fileFacts) fileOutput {
 	return fileOutput{
-		Metrics:  map[string]any{fileNotMeasuredKey: []string{"text (timeout)"}},
+		Metrics:  map[string]any{fileNotMeasuredKey: []string{"text: timeout"}},
 		Sections: []fileSection{{Lines: []fileLine{{Label: T("file.label.not_measured"), Value: T("file.text.timeout")}}}},
 		Next:     []string{"edc file --full " + cleanShellQuote(f.Path)},
 	}
@@ -189,7 +189,7 @@ func fileInspectText(ctx context.Context, f *fileFacts) fileOutput {
 		return fileOutput{Warnings: []string{T("file.text.unreadable", viewSanitize(err.Error()))}}
 	}
 	if !measured {
-		return fileNotMeasured(f, "text")
+		return fileNotMeasured(f, "text: size_limit")
 	}
 
 	output := fileOutput{Metrics: map[string]any{"text_bom": bom}}
@@ -281,8 +281,8 @@ func fileTextSyntax(f *fileFacts, format string, body []byte, collected bool, ou
 	}
 	if !collected {
 		// 문법 검사는 --full로 넘지 않는 별도 상한이라 --full 명령을 권하지 않는다.
-		output.Metrics[fileNotMeasuredKey] = []string{"syntax"}
-		add("syntax", T("file.text.syntax_too_large", fileSyntaxLimit))
+		output.Metrics[fileNotMeasuredKey] = []string{"syntax: size_limit"}
+		add("syntax", T("file.text.syntax_too_large"))
 		return
 	}
 	output.Metrics["text_syntax"] = name

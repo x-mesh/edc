@@ -44,14 +44,14 @@ func fileInspectHash(ctx context.Context, f *fileFacts) fileOutput {
 		return fileOutput{Sections: []fileSection{fileHashLine("sha256", T("file.hash.not_regular", T("file.kind."+f.Kind)))}}
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
 		return fileOutput{
-			Metrics:  map[string]any{fileNotMeasuredKey: []string{"sha256 (timeout)"}},
+			Metrics:  map[string]any{fileNotMeasuredKey: []string{"sha256: timeout"}},
 			Sections: []fileSection{fileHashLine("sha256", T("file.text.timeout"))},
 			Next:     []string{"edc file --full " + cleanShellQuote(f.Path)},
 		}
 	case err != nil:
 		return fileOutput{Warnings: []string{T("file.hash.unreadable", viewSanitize(err.Error()))}}
 	case !measured:
-		return fileNotMeasured(f, "sha256")
+		return fileNotMeasured(f, "sha256: size_limit")
 	}
 	sum := hex.EncodeToString(digest.Sum(nil))
 	output := fileOutput{

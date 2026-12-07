@@ -31,5 +31,5 @@ file:
     "syntax_ok": "%s: 문법 오류 없음"
     "syntax_error_line": "%s 문법 오류, %d번째 줄: %s"
     "syntax_error": "%s 문법 오류: %s"
-    "syntax_too_large": "검사하지 않았습니다. 파일이 %d바이트보다 큽니다"
+    "syntax_too_large": "검사하지 않았습니다. 파일이 문법 검사 상한보다 큽니다"
     "syntax_skipped": "문법을 검사하지 못했습니다"

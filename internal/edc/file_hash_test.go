@@ -170,7 +170,7 @@ func TestFileHashCancelledContextIsNotMeasured(t *testing.T) {
 	cancel()
 	output := fileHashInspector.Inspect(ctx, facts)
 	list, _ := output.Metrics["not_measured"].([]string)
-	if _, ok := output.Metrics["hash_sha256"]; ok || len(list) != 1 || !strings.Contains(list[0], "timeout") {
+	if _, ok := output.Metrics["hash_sha256"]; ok || len(list) != 1 || list[0] != "sha256: timeout" {
 		t.Fatalf("output: %+v", output)
 	}
 }

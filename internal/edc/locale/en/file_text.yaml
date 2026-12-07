@@ -31,5 +31,5 @@ file:
     "syntax_ok": "%s: no syntax error"
     "syntax_error_line": "%s syntax error at line %d: %s"
     "syntax_error": "%s syntax error: %s"
-    "syntax_too_large": "not checked: the file is larger than %d bytes"
+    "syntax_too_large": "not checked: the file is larger than the syntax check limit"
     "syntax_skipped": "syntax not checked"

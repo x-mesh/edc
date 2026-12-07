@@ -31,5 +31,5 @@ file:
     "syntax_ok": "%s: 構文エラーなし"
     "syntax_error_line": "%s の構文エラー、%d行目: %s"
     "syntax_error": "%s の構文エラー: %s"
-    "syntax_too_large": "検査しません。ファイルが %d バイトを超えています"
+    "syntax_too_large": "検査しません。ファイルが構文検査の上限を超えています"
     "syntax_skipped": "構文を検査できませんでした"

@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -136,9 +137,16 @@ func auditPreloadLibraries(processes auditProcesses) []string {
 // 어느 패키지에도 속하지 않은 라이브러리는 누가 직접 넣은 것이다. dpkg는 usrmerge 전의 /lib 경로로 적을 수 있고
 // LD_PRELOAD는 버전 없는 symlink를 가리키는 일이 많아, 두 경로와 symlink의 대상도 함께 찾는다.
 func auditDpkgOwners(sources auditSources, libraries []string) (map[string]string, bool) {
+	owners, found, _ := auditDpkgOwnersContext(context.Background(), sources, libraries)
+	return owners, found
+}
+
+// auditDpkgOwnersContext는 auditDpkgOwners와 같고, ctx가 끝나면 목록 읽기를 멈추고 ctx의 오류를 돌려준다.
+// 다 읽지 못한 소속은 "패키지 없음"과 구별되지 않으므로 이때 owners는 nil이다.
+func auditDpkgOwnersContext(ctx context.Context, sources auditSources, libraries []string) (map[string]string, bool, error) {
 	lists, _ := filepath.Glob(sources.file("/var/lib/dpkg/info/*.list"))
 	if len(lists) == 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	// root 자체가 symlink 아래에 있으면 대상 경로와 비교하기 전에 root도 실제 경로로 푼다.
 	root, err := filepath.EvalSymlinks(sources.file("/"))
@@ -187,6 +195,9 @@ func auditDpkgOwners(sources auditSources, libraries []string) (map[string]strin
 	}
 	owners := map[string]string{}
 	for _, list := range lists {
+		if err := ctx.Err(); err != nil {
+			return nil, true, err
+		}
 		data, err := os.ReadFile(list)
 		if err != nil {
 			continue
@@ -203,7 +214,7 @@ func auditDpkgOwners(sources auditSources, libraries []string) (map[string]strin
 			break
 		}
 	}
-	return owners, true
+	return owners, true, nil
 }
 
 // auditDpkgListName은 /var/lib/dpkg/info/<package>[:<arch>].list의 패키지 이름이다.

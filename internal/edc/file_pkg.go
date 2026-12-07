@@ -77,7 +77,13 @@ func filePkgInspect(ctx context.Context, f *fileFacts) fileOutput {
 	}
 	sources := auditSources{root: filePkgRoot}
 	logical := filePkgLogicalPath(f.RealPath)
-	if owners, found := auditDpkgOwners(sources, []string{logical}); found {
+	owners, found, err := auditDpkgOwnersContext(ctx, sources, []string{logical})
+	if err != nil {
+		result := filePkgNotCompared(filePkgResult{Manager: "dpkg"}, T("file.pkg.owner_timeout"))
+		result.NotMeasured = "package: timeout"
+		return filePkgOutput(result)
+	}
+	if found {
 		return filePkgOutput(filePkgDpkg(ctx, f, logical, owners[logical]))
 	}
 	if auditHasRPMDB(sources) {

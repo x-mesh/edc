@@ -1,0 +1,9 @@
+# English messages of the log inspector of the file command.
+file:
+  log:
+    title: "Log"
+    format: "format"
+    first: "first timestamp"
+    last: "last timestamp"
+    order: "order"
+    unordered: "not in time order"

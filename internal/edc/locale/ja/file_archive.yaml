@@ -1,0 +1,21 @@
+# edc file のアーカイブ検査のメッセージ(日本語)。
+file:
+  archive:
+    title: "アーカイブ"
+    label:
+      format: "形式"
+      entries: "エントリ"
+      size: "展開後"
+      ratio: "圧縮率"
+      encrypted: "暗号化"
+      content: "内容"
+    not_read: "edc はこの形式の内容を読みません"
+    encrypted: "%d 個のエントリが暗号化されており開きません"
+    unreadable: "アーカイブを読めません: %s"
+    truncated: "エントリ %d 個 / %d バイトの後で途切れています"
+    truncated_stream: "%d バイトの後で途切れています"
+    zip_incomplete: "zip が途切れているか不完全です"
+    zip_directory_large: "中央ディレクトリが %s より大きいため、エントリ数だけ読みます"
+    not_measured_size_limit: "アーカイブ: ファイルが読み取り上限より大きい"
+    not_measured_timeout: "アーカイブ: 最後まで読む前に制限時間が切れました"
+    not_measured_stream_limit: "アーカイブ: 展開後 %s で停止、値は下限です"

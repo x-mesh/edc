@@ -1,0 +1,21 @@
+# English messages of the archive inspector of edc file.
+file:
+  archive:
+    title: "Archive"
+    label:
+      format: "format"
+      entries: "entries"
+      size: "uncompressed"
+      ratio: "ratio"
+      encrypted: "encrypted"
+      content: "content"
+    not_read: "edc does not read the content of this format"
+    encrypted: "%d entries are encrypted and not opened"
+    unreadable: "cannot read the archive: %s"
+    truncated: "truncated after %d entries / %d bytes"
+    truncated_stream: "truncated after %d bytes"
+    zip_incomplete: "truncated or incomplete zip"
+    zip_directory_large: "the central directory is larger than %s, only the entry count is read"
+    not_measured_size_limit: "archive: the file is larger than the read limit"
+    not_measured_timeout: "archive: the time limit ran out before the end"
+    not_measured_stream_limit: "archive: stopped after %s of decompressed data, the values are lower bounds"

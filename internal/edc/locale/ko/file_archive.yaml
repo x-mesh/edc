@@ -1,0 +1,21 @@
+# edc file 보관 파일 검사기의 한국어 메시지.
+file:
+  archive:
+    title: "보관 파일"
+    label:
+      format: "형식"
+      entries: "항목"
+      size: "풀린 크기"
+      ratio: "압축비"
+      encrypted: "암호화"
+      content: "내용"
+    not_read: "edc는 이 형식의 내용을 읽지 않음"
+    encrypted: "항목 %d개가 암호화되어 열지 않음"
+    unreadable: "보관 파일을 읽을 수 없음: %s"
+    truncated: "항목 %d개 / %d바이트 뒤에서 끊김"
+    truncated_stream: "%d바이트 뒤에서 끊김"
+    zip_incomplete: "zip이 끊겼거나 불완전함"
+    zip_directory_large: "중앙 디렉터리가 %s보다 커서 항목 수만 읽음"
+    not_measured_size_limit: "보관 파일: 파일이 읽기 상한보다 큼"
+    not_measured_timeout: "보관 파일: 끝까지 읽기 전에 제한 시간이 지남"
+    not_measured_stream_limit: "보관 파일: 풀린 데이터 %s에서 멈춤, 값은 하한"

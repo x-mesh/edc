@@ -237,7 +237,12 @@ func codecFdInfo(fdinfo string) codecFd {
 // codecMountDev는 프로세스의 mountinfo에서 mount id가 mnt인 줄의 major:minor를 장치 번호로 준다. mount id는 mount
 // namespace마다 다르므로 그 프로세스의 mountinfo를 읽는다.
 func codecMountDev(name string, mnt uint64) (uint64, bool) {
-	data, err := os.ReadFile(filepath.Join(codecProcRoot, name, "mountinfo"))
+	return codecMountDevIn(codecProcRoot, name, mnt)
+}
+
+// codecMountDevIn은 codecMountDev를 procRoot 아래의 mountinfo로 읽는다. edc file이 자기 /proc 경로를 넘길 때 쓴다.
+func codecMountDevIn(procRoot, name string, mnt uint64) (uint64, bool) {
+	data, err := os.ReadFile(filepath.Join(procRoot, name, "mountinfo"))
 	if err != nil {
 		return 0, false
 	}

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"strings"
 	"time"
 
@@ -43,11 +44,17 @@ func fileCertApplies(f *fileFacts) bool {
 	return false
 }
 
+// fileCertSSHKeyLine은 authorized_keys 줄처럼 옵션이 앞에 붙어도 키 형식과 base64 본문이 이어지는 줄을 찾는다.
+var fileCertSSHKeyLine = regexp.MustCompile(`(?:^|[\s,])(?:ssh-|ecdsa-sha2-|sk-ssh-|sk-ecdsa-)[A-Za-z0-9@.-]*\s+[A-Za-z0-9+/]{16,}`)
+
+// fileCertLooksLikeSSHPublicKey는 머리의 주석과 빈 줄 뒤 첫 줄만 본다.
 func fileCertLooksLikeSSHPublicKey(head []byte) bool {
-	for _, prefix := range []string{"ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-"} {
-		if bytes.HasPrefix(head, []byte(prefix)) {
-			return true
+	for _, line := range bytes.Split(head, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] == '#' {
+			continue
 		}
+		return fileCertSSHKeyLine.Match(line)
 	}
 	return false
 }
@@ -65,6 +72,8 @@ type fileCertParsed struct {
 	Keys         []fileCertKey
 	Warnings     []string
 	Blocks       int
+	// Dropped는 경고 상한 때문에 적지 않은 경고의 수다.
+	Dropped int
 }
 
 func fileCertInspect(ctx context.Context, f *fileFacts) fileOutput {
@@ -103,35 +112,44 @@ func fileCertRead(ctx context.Context, f *fileFacts) ([]byte, error) {
 }
 
 // fileCertParse는 PEM 블록을 하나씩 떼어 읽는다. pem.Decode는 깨진 블록을 말없이 건너뛰므로 BEGIN과 END 줄을 직접
-// 찾고, 그 사이를 Decode해서 깨진 블록의 종류와 순서를 알린다.
+// 찾고, 그 사이를 Decode해서 깨진 블록의 종류와 순서를 알린다. END를 찾는 위치는 앞으로만 가므로 END 없는 BEGIN이
+// 반복돼도 입력 크기에 비례해서 끝난다.
 func fileCertParse(data []byte, fileType string) fileCertParsed {
 	var parsed fileCertParsed
-	rest := data
-	for {
-		begin := fileCertNextBegin(rest)
+	endMarker := []byte("-----END ")
+	// nextEnd는 지금 위치 뒤의 첫 END 표시다. -1이면 더 없다. -2는 아직 찾지 않았다.
+	nextEnd := -2
+	for pos := 0; pos < len(data); {
+		begin := fileCertNextBegin(data[pos:])
 		if begin < 0 {
 			break
 		}
-		rest = rest[begin:]
-		line := rest
-		if end := bytes.IndexByte(line, '\n'); end >= 0 {
-			line = line[:end]
+		start := pos + begin
+		lineEnd := len(data)
+		if newline := bytes.IndexByte(data[start:], '\n'); newline >= 0 {
+			lineEnd = start + newline
 		}
-		blockType := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(string(line[len("-----BEGIN "):])), "-----"))
+		blockType := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(string(data[start+len("-----BEGIN "):lineEnd])), "-----"))
 		parsed.Blocks++
 		index := parsed.Blocks
+		pos = lineEnd
+		if nextEnd == -2 || (nextEnd >= 0 && nextEnd < lineEnd) {
+			nextEnd = -1
+			if found := bytes.Index(data[lineEnd:], endMarker); found >= 0 {
+				nextEnd = lineEnd + found
+			}
+		}
 		footer := []byte("-----END " + blockType + "-----")
-		end := bytes.Index(rest, footer)
-		if end < 0 {
-			parsed.Warnings = append(parsed.Warnings, T("file.cert.warning.block_corrupt", index, blockType))
-			rest = rest[len(line):]
+		// 다음 BEGIN이 END보다 앞서면 이 블록은 끝나지 않은 것이다.
+		following := fileCertNextBegin(data[lineEnd:])
+		if nextEnd < 0 || !bytes.HasPrefix(data[nextEnd:], footer) || (following >= 0 && lineEnd+following < nextEnd) {
+			parsed.warn(T("file.cert.warning.block_corrupt", index, blockType))
 			continue
 		}
-		chunk := rest[:end+len(footer)]
-		rest = rest[end+len(footer):]
-		block, _ := pem.Decode(chunk)
+		pos = nextEnd + len(footer)
+		block, _ := pem.Decode(data[start:pos])
 		if block == nil {
-			parsed.Warnings = append(parsed.Warnings, T("file.cert.warning.block_corrupt", index, blockType))
+			parsed.warn(T("file.cert.warning.block_corrupt", index, blockType))
 			continue
 		}
 		fileCertParseBlock(&parsed, index, block)
@@ -142,13 +160,22 @@ func fileCertParse(data []byte, fileType string) fileCertParsed {
 			if certificate, err := x509.ParseCertificate(data); err == nil {
 				parsed.Certificates = append(parsed.Certificates, certificate)
 			} else {
-				parsed.Warnings = append(parsed.Warnings, T("file.cert.warning.der"))
+				parsed.warn(T("file.cert.warning.der"))
 			}
 		case fileType == "text":
 			fileCertParseSSHPublic(&parsed, data)
 		}
 	}
 	return parsed
+}
+
+// warn은 경고를 fileCertShownMax개까지만 모은다. 깨진 블록이 수만 개여도 출력이 넘치지 않는다.
+func (parsed *fileCertParsed) warn(message string) {
+	if len(parsed.Warnings) < fileCertShownMax {
+		parsed.Warnings = append(parsed.Warnings, message)
+		return
+	}
+	parsed.Dropped++
 }
 
 func fileCertNextBegin(data []byte) int {
@@ -171,7 +198,7 @@ func fileCertParseBlock(parsed *fileCertParsed, index int, block *pem.Block) {
 	if block.Type == "CERTIFICATE" || block.Type == "TRUSTED CERTIFICATE" {
 		certificate, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			parsed.Warnings = append(parsed.Warnings, T("file.cert.warning.certificate", index, block.Type))
+			parsed.warn(T("file.cert.warning.certificate", index, block.Type))
 			return
 		}
 		parsed.Certificates = append(parsed.Certificates, certificate)
@@ -184,7 +211,7 @@ func fileCertParseBlock(parsed *fileCertParsed, index int, block *pem.Block) {
 	}
 	key, err := fileCertParseKey(block)
 	if err != nil {
-		parsed.Warnings = append(parsed.Warnings, T("file.cert.warning.key", index, block.Type))
+		parsed.warn(T("file.cert.warning.key", index, block.Type))
 		return
 	}
 	parsed.Keys = append(parsed.Keys, key)
@@ -296,7 +323,7 @@ func fileCertParseSSHPublic(parsed *fileCertParsed, data []byte) {
 		}
 		public, _, _, _, err := ssh.ParseAuthorizedKey(line)
 		if err != nil {
-			parsed.Warnings = append(parsed.Warnings, T("file.cert.warning.key", len(parsed.Keys)+1, "ssh public key"))
+			parsed.warn(T("file.cert.warning.key", len(parsed.Keys)+1, "ssh public key"))
 			continue
 		}
 		key := fileCertKey{Block: "ssh public key"}
@@ -339,6 +366,9 @@ func fileCertOutput(f *fileFacts, parsed fileCertParsed) fileOutput {
 		now = f.Src.Now()
 	}
 	output := fileOutput{Metrics: map[string]any{}, Warnings: parsed.Warnings}
+	if parsed.Dropped > 0 {
+		output.Warnings = append(output.Warnings, T("file.cert.warning.more", parsed.Dropped))
+	}
 	total := len(parsed.Certificates)
 	var certMetrics []map[string]any
 	var earliest *x509.Certificate
@@ -352,7 +382,7 @@ func fileCertOutput(f *fileFacts, parsed fileCertParsed) fileOutput {
 		soon := !expired && days < certificateWarnDays
 		notYet := certificate.NotBefore.After(now)
 		if index >= fileCertShownMax {
-			if expired || soon {
+			if expired || soon || notYet {
 				hiddenSoon++
 			}
 			continue
@@ -377,7 +407,8 @@ func fileCertOutput(f *fileFacts, parsed fileCertParsed) fileOutput {
 		for _, entry := range shown {
 			san[entry.Kind] = append(san[entry.Kind].([]string), entry.Value)
 		}
-		selfSigned := bytes.Equal(certificate.RawSubject, certificate.RawIssuer)
+		selfSigned := bytes.Equal(certificate.RawSubject, certificate.RawIssuer) &&
+			certificate.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature) == nil
 		certMetrics = append(certMetrics, map[string]any{
 			"subject": certificate.Subject.String(), "issuer": certificate.Issuer.String(), "serial": certificate.SerialNumber.Text(16),
 			"not_before": certificate.NotBefore.UTC().Format(time.RFC3339), "not_after": certificate.NotAfter.UTC().Format(time.RFC3339),

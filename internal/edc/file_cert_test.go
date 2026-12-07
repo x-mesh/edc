@@ -389,3 +389,109 @@ func TestFileCertPublicKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestFileCertAuthorizedKeysLineWithOptions(t *testing.T) {
+	edPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshPub, err := ssh.NewPublicKey(edPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"options":          "from=\"10.0.0.1, 10.0.0.2\",no-pty " + line + " deploy@host\n",
+		"comment then key": "# deploy keys\n\ncommand=\"/bin/true\" " + line + "\n",
+	} {
+		result, _ := fileCertRun(t, fileTestWrite(t, dir, strings.ReplaceAll(name, " ", "_")+"_authorized_keys", []byte(content)))
+		keys := fileCertList(t, result, "cert_keys")
+		if len(keys) != 1 || keys[0]["type"] != "Ed25519" {
+			t.Fatalf("%s: keys %+v", name, keys)
+		}
+	}
+}
+
+func TestFileCertRSAPublicKeyBlock(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fileTestWrite(t, t.TempDir(), "rsa.pub.pem", fileCertPEM("RSA PUBLIC KEY", x509.MarshalPKCS1PublicKey(&rsaKey.PublicKey)))
+	result, _ := fileCertRun(t, path)
+	keys := fileCertList(t, result, "cert_keys")
+	if len(keys) != 1 || keys[0]["type"] != "RSA" || keys[0]["bits"] != float64(2048) || keys[0]["private"] != false {
+		t.Fatalf("keys: %+v", keys)
+	}
+}
+
+func TestFileCertBrokenDERWarns(t *testing.T) {
+	der, _ := fileCertMake(t, fileCertTemplate("der.example.com", 1, nil))
+	broken := append([]byte(nil), der...)
+	for i := len(broken) - 20; i < len(broken); i++ {
+		broken[i] ^= 0xff
+	}
+	broken = broken[:len(broken)-5]
+	path := fileTestWrite(t, t.TempDir(), "broken.der", broken)
+	result, _ := fileCertRun(t, path)
+	if result.Status != StatusWarn || !strings.Contains(strings.Join(result.Warnings, "|"), "DER certificate") {
+		t.Fatalf("result: %+v", result)
+	}
+}
+
+func TestFileCertRepeatedBeginWithoutEndIsLinear(t *testing.T) {
+	data := []byte(strings.Repeat("-----BEGIN CERTIFICATE-----\n", checkCertMaxSize/28))
+	started := time.Now()
+	parsed := fileCertParse(data, "pem")
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		t.Fatalf("parsing took %s", elapsed)
+	}
+	if parsed.Blocks != len(data)/28 || len(parsed.Warnings) > fileCertShownMax+1 {
+		t.Fatalf("blocks %d warnings %d", parsed.Blocks, len(parsed.Warnings))
+	}
+}
+
+func TestFileCertHiddenCertificatesNotYetValidWarn(t *testing.T) {
+	var bundle []byte
+	for i := 1; i <= 12; i++ {
+		i := i
+		der, _ := fileCertMake(t, fileCertTemplate(fmt.Sprintf("b-%02d", i), int64(i), func(c *x509.Certificate) {
+			if i == 11 {
+				c.NotBefore, c.NotAfter = time.Now().Add(48*time.Hour), time.Now().Add(96*24*time.Hour)
+			}
+		}))
+		bundle = append(bundle, fileCertPEM("CERTIFICATE", der)...)
+	}
+	result, _ := fileCertRun(t, fileTestWrite(t, t.TempDir(), "b.pem", bundle))
+	if result.Status != StatusWarn || !strings.Contains(strings.Join(result.Warnings, "|"), "not valid yet") {
+		t.Fatalf("result: %+v", result)
+	}
+}
+
+func TestFileCertSelfSignedNeedsAValidSignature(t *testing.T) {
+	keyA, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyB, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := fileCertTemplate("same-name", 1, func(c *x509.Certificate) { c.IsCA, c.BasicConstraintsValid = true, true })
+	child := fileCertTemplate("same-name", 2, nil)
+	selfDER, err := x509.CreateCertificate(rand.Reader, parent, parent, &keyA.PublicKey, keyA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 같은 DN을 가진 다른 키가 B의 인증서에 서명했다.
+	issuedDER, err := x509.CreateCertificate(rand.Reader, child, parent, &keyB.PublicKey, keyA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _ := fileCertRun(t, fileTestWrite(t, t.TempDir(), "two.pem", append(fileCertPEM("CERTIFICATE", selfDER), fileCertPEM("CERTIFICATE", issuedDER)...)))
+	certs := fileCertList(t, result, "cert_certificates")
+	if len(certs) != 2 || certs[0]["self_signed"] != true || certs[1]["self_signed"] != false {
+		t.Fatalf("certs: %+v", certs)
+	}
+}

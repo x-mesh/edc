@@ -135,6 +135,12 @@ _edc_ai_tasks() {
   (( ${#tasks} )) && _describe -t tasks 'running agent, shell, or monitor' tasks
 }
 
+_edc_log_history() {
+  local -a words=("${words[@]:1}")
+  local CURRENT=$((CURRENT-1))
+  _arguments -S -A "-*" '--dir[로그 디렉터리]:directory:_directories' '--file[로그 파일]:path:_files' '--key[명령 키]:key' '--command[명령별 키 목록]:command:_command_names -e' '--limit[최근 실행 수]:count' '--failed[실패만 조회]' '--follow[시작·종료 이벤트 출력]' '--json[--follow JSONL 출력 경로]:path:_files' '*:command:_command_names -e'
+}
+
 _edc_history_target() {
   _alternative 'commands:history command:(list top process overview export trend growth prune log)' 'files:database:_files'
 }
@@ -177,6 +183,7 @@ _edc() {
           _arguments "1:shell:(zsh bash)" "--no-alias[completion only]"
           ;;
         top)
+          if [[ $words[2] == setup ]] && (( CURRENT > 2 )); then return 1; fi
           _arguments '1::subcommand:(setup)' '--interval[sampling interval]:duration' '--count[출력 row 수]:count' '--auto-record[이상 감지 시 기록]' '--retain[이력 보존 기간]:age' '--top[표시할 process 수]:count' '--sort[process 정렬]:order:(cpu mem)' '--full[전체 명령줄]' '--interactive[NO_COLOR에서도 터미널 대시보드]' '--no-header[header 생략]' '--process[process filter]:filter' '--split=-[박스 화면, =all은 전체]::views:(all none cpu mem disk net psi)' '--interface[net 값에 더할 interface]:interfaces:(all physical)' '--view[처음 보기]:view:(all cpu memory disk network pressure split)' '--panels[표 아래 패널]:panels:(none cpu mem disk net psi ai events)' '--columns[all 보기 열 그룹, +는 자세히]:columns:(all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+)' '(-d --detail)'{-d,--detail}'[eBPF details]' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--json[sample당 한 줄 JSON 출력 경로]:path:_files'
           ;;
         history)
@@ -188,7 +195,7 @@ _edc() {
           history_metrics=('--metric[지표 이름]:metric' '--min[최솟값]:number' '--max[최댓값]:number')
           history_process=('--process[process filter]:filter')
           case $words[2] in
-            log) _arguments '1:subcommand:' '*:command:_command_names -e'; return ;;
+            log) _edc_log_history; return ;;
             overview) _arguments '1:subcommand:' $history_run $history_time $history_json '2:database:_files' ;;
             list) _arguments '1:subcommand:' $history_run $history_time $history_json $history_limit '--auto[자동 기록만]' '2:database:_files' ;;
             top) _arguments '1:subcommand:' $history_run $history_time $history_json $history_limit $history_metrics '2:database:_files' ;;
@@ -297,8 +304,24 @@ _edc() {
           _arguments '--mode[캡처 방식]:mode:(pcap events)' '--interface[capture할 interface]:interface' '--duration[capture 시간]:duration' '--count[packet 수]:count' '--filter[BPF filter]:filter' '--output[pcap 저장 경로]:path:_files' '--yes[확인 생략]'
           ;;
         trace)
-          _arguments '1:subcommand:(@@TRACE_COMMANDS@@)'
-          case $words[2] in
+          if (( CURRENT == 2 )); then _arguments '1:subcommand:(@@TRACE_COMMANDS@@)'; return; fi
+          local trace_command=$words[2]
+          local -a words=("${words[@]:1}")
+          local CURRENT=$((CURRENT-1))
+          local -a trace_common trace_detail
+          trace_common=('--duration[trace 시간]:duration' '--process[process filter]:process' '--container[컨테이너]:container' '--json[JSON 저장 경로]:path:_files')
+          trace_detail=('--raw[raw event JSONL 출력]' '(-d --detail)'{-d,--detail}'[자세히 보기]')
+          case $trace_command in
+            io) _arguments $trace_common $trace_detail '--slow[최소 지연]:duration' '--device[블록 장치]:device' '--group-by[그룹 기준]:group:(device process cgroup event)' ;;
+            sched) _arguments $trace_common $trace_detail '--slow[최소 지연]:duration' '--group-by[그룹 기준]:group:(process cgroup event)' ;;
+            exec) _arguments $trace_common $trace_detail '--signal[시그널 필터]:signal' '--group-by[그룹 기준]:group:(process parent cgroup event)' ;;
+            syscall) _arguments -S $trace_common '--group-by[그룹 기준]:group:(process syscall cgroup pid,syscall)' '--syscall[시스템 호출 필터]:syscall' '--slow[최소 지연]:duration' '--errors[오류 필터]:error' '--raw[raw event JSONL 출력]' '--all[모든 호출]' '--files[파일 호출]' '--no-files[파일 호출 제외]' '--fd-path[파일 경로 표시]' '1:separator:(--)' '2:command:_command_names -e' '*::command argument' ;;
+            priv) _arguments $trace_common '--raw[raw event JSONL 출력]' '--denied[거부된 이벤트만]' ;;
+            reclaim) _arguments $trace_common '--raw[raw event JSONL 출력]' '--slow[최소 지연]:duration' '--group-by[그룹 기준]:group:(process cgroup kind)' ;;
+            cpu) _arguments $trace_common '--frequency[수집 주파수]:count' '--folded[스택 저장 경로]:path:_files' '--off-cpu[off-CPU 수집]' '--yes[확인 생략]' ;;
+            lock) _arguments $trace_common '--kind[잠금 종류]:kind:(kernel futex)' ;;
+            drop) _arguments $trace_common $trace_detail '--reason[드롭 사유]:reason' '--group-by[그룹 기준]:group' '--destination[destination filter]:host:port' '--live[실시간 event 출력]' '--yes[확인 생략]' ;;
+            socket) _arguments $trace_common $trace_detail '--payload=-[message 출력]::mode:(all)' '--group-by[그룹 기준]:group' '--destination[destination filter]:host:port' '--live[실시간 event 출력]' '--yes[확인 생략]' '1:socket path:_files' ;;
             tcp|udp) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '(-d --detail)'{-d,--detail}'[연결별 상세 요약]' '--yes[확인 생략]' ;;
             dns) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target process event)' '--process[process filter]:process' '--destination[DNS server filter]:host:port' '--side[DNS 관측 쪽]:side:(client server)' '--yes[확인 생략]' ;;
             http) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event path)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--payload=-[message 출력, =all은 전체]::mode:(all)' '--show-secrets[가린 header 값 출력]' '--stats-only[그룹 통계만, event 보관 안 함]' '--tls=-[OpenSSL HTTPS 평문, =경로는 그 파일만]::path:_files' '--port[HTTP 서버 port]:port' '--yes[확인 생략]' ;;
@@ -312,12 +335,7 @@ _edc() {
           esac
           ;;
         log)
-          if [[ $words[2] == history ]]; then
-            local -a words=("${words[@]:1}")
-            local CURRENT=$((CURRENT-1))
-            _arguments -S -A "-*" '--dir[로그 디렉터리]:directory:_directories' '--file[로그 파일]:path:_files' '--key[명령 키]:key' '--command[명령별 키 목록]:command:_command_names -e' '--limit[최근 실행 수]:count' '--failed[실패만 조회]' '--follow[시작·종료 이벤트 출력]' '--json[--follow JSONL 출력 경로]:path:_files' '*:command:_command_names -e'
-            return
-          fi
+          if [[ $words[2] == history ]]; then _edc_log_history; return; fi
           if [[ $words[2] == prune ]]; then
             local -a words=("${words[@]:1}")
             local CURRENT=$((CURRENT-1))
@@ -353,22 +371,22 @@ _edc() {
           _arguments $common '--full[크기 상한을 넘어 전체 읽기]' '--hash[sha256 계산과 checksums.txt 비교]' '*:path:_files'
           ;;
         pack)
-          _arguments '(-x -l)-z[압축]' '(-z -l)-x[풀기]' '(-z -x)-l[목록 보기]' '--zstd[zstd 압축]' '--level[압축 수준]:level:(1 2 3 4 5 6 7 8 9)' '*--exclude[제외 패턴]:pattern' '--gitignore[gitignore 적용]' '-o[출력 경로]:path:_files' '--force[출력 덮어쓰기]' '--rm[변환 후 입력 삭제]' '-v[자세히 보기]' '*:path:_files'
+          _arguments -S '(-x -l)-z[압축]' '(-z -l)-x[풀기]' '(-z -x)-l[목록 보기]' '--zstd[zstd 압축]' '--level[압축 수준]:level:(1 2 3 4 5 6 7 8 9)' '*--exclude[제외 패턴]:pattern' '--gitignore[gitignore 적용]' '-o[출력 경로]:path:_files' '--force[출력 덮어쓰기]' '--rm[변환 후 입력 삭제]' '-v[자세히 보기]' '*:path:_files'
           ;;
         find)
-          _arguments '*'{-t,--type}'[파일 종류]:type:(f d l)' '--size[크기]:size' '--changed[최근 변경]:age' '(-E --regex)'{-E,--regex}'[정규식 검색]' '--no-ignore[gitignore 적용 안 함]' '--cross-mounts[다른 mount 포함]' '--layers[이미지 layer 검색]' '-0[NUL 구분]' '--workers[병렬 작업 수]:count' '--group[원격 그룹]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '1:pattern or directory:_files -/ -S /' '*:path:_files -/'
+          _arguments -S $common '*'{-t,--type}'[파일 종류]:type:(f d l)' '--size[크기]:size' '--changed[최근 변경]:age' '(-E --regex)'{-E,--regex}'[정규식 검색]' '--no-ignore[gitignore 적용 안 함]' '--cross-mounts[다른 mount 포함]' '--layers[이미지 layer 검색]' '-0[NUL 구분]' '--workers[병렬 작업 수]:count' '--group[원격 그룹]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '1:pattern or directory:_files -/ -S /' '*:path:_files -/'
           ;;
         du)
-          _arguments $common '--top[결과 수]:count' '(-w --workers)'{-w,--workers}'[병렬 작업 수]:count' '--cross-mounts[다른 mount 포함]' '(-B --no-browse)'{-B,--no-browse}'[브라우저 생략]' '--refresh[갱신 간격]:interval' '1:path:_files'
+          _arguments -S $common '--top[결과 수]:count' '(-w --workers)'{-w,--workers}'[병렬 작업 수]:count' '--cross-mounts[다른 mount 포함]' '(-B --no-browse)'{-B,--no-browse}'[브라우저 생략]' '--refresh[갱신 간격]:interval' '1:path:_files'
           ;;
         snapshot)
           _arguments '--output[보고서 파일]:path:_files' '--since[조회 기간]:age' '--force[출력 덮어쓰기]' '*--du[디스크 조사 경로]:path:_files' '(-w --write --no-write)'{-w,--write}'[history DB]::path:_files' '(-w --write)--no-write[DB 기록 생략]' '--timeout[실행 제한 시간]:duration' '--redact[민감정보 가리기]'
           ;;
         compress)
-          _arguments '--zstd[zstd 압축 사용]' '-l[압축 수준]:level:(1 2 3 4 5 6 7 8 9)' '-j[병렬 작업 수]:jobs' '(-o --rm)-c[stdout으로 출력]' '(-c)-o[출력 파일]:path:_files' '(-c)--rm[변환 후 입력 삭제]' '*:path:_files'
+          _arguments -S '--zstd[zstd 압축 사용]' '-l[압축 수준]:level:(1 2 3 4 5 6 7 8 9)' '-j[병렬 작업 수]:jobs' '(-o --rm)-c[stdout으로 출력]' '(-c)-o[출력 파일]:path:_files' '(-c)--rm[변환 후 입력 삭제]' '*:path:_files'
           ;;
         decompress)
-          _arguments '(-o --rm)-c[stdout으로 출력]' '(-c)-o[출력 파일]:path:_files' '(-c)--rm[변환 후 입력 삭제]' '*:path:_files'
+          _arguments -S '(-o --rm)-c[stdout으로 출력]' '(-c)-o[출력 파일]:path:_files' '(-c)--rm[변환 후 입력 삭제]' '*:path:_files'
           ;;
         grep)
           _arguments '-i[대소문자 무시]' '-E[정규식]' '-n[줄 번호]' '-l[맞는 파일 이름만]' '-C[앞뒤 N줄]:count' '--code[search code]' '(-f --files)'{-f,--files}'[search file paths]' '--hidden[include hidden files]' '--no-ignore[ignore .gitignore]' '--level[이 level 이상]:level:(trace debug info warn error fatal)' '--status[HTTP status]:codes' '--since[이 시각 이후]:time' '--until[이 시각 이전]:time' '--last[최근 N건]:count' '--ordered[로그가 시간 순서]' '--index[index를 지금 만들기]' '--no-index[index를 쓰지 않기]' '--jobs[index worker 수]:count' '--verify-index[index 결과를 전체 읽기와 비교]' '1:pattern' '*:path:_files'
@@ -455,6 +473,40 @@ _edc_paths() {
   compopt -o filenames 2>/dev/null || :
 }
 
+_edc_log_history() {
+  local index
+  for ((index=3; index<COMP_CWORD; index++)); do
+    case "${COMP_WORDS[index]}" in
+      --dir|--file|--key|--limit|--command|--json|-dir|-file|-key|-limit|-command|-json) ((index++)) ;;
+      --) COMPREPLY=(); if [[ $index -eq $((COMP_CWORD-1)) ]]; then COMPREPLY=($(compgen -c -- "$cur")); fi; return ;;
+      -|[!-]*) _edc_paths -f "$cur"; return ;;
+    esac
+  done
+  case "$prev" in
+    --dir|--file|--json) _edc_paths -f "$cur"; return ;;
+    --key|--limit) COMPREPLY=(); return ;;
+    --command) COMPREPLY=($(compgen -c -- "$cur")); return ;;
+  esac
+  if [[ $cur == -* ]]; then
+    COMPREPLY=($(compgen -W "--dir --file --key --command --limit --failed --follow --json --" -- "$cur"))
+  else
+    COMPREPLY=($(compgen -c -- "$cur"))
+  fi
+}
+
+_edc_after_file_separator() {
+  local index
+  for ((index=2; index<COMP_CWORD; index++)); do
+    case "$1:${COMP_WORDS[index]}" in
+      *:--) return 0 ;;
+      pack:-o|pack:--level|pack:--exclude|compress:-o|compress:-j|compress:-l|decompress:-o) ((index++)) ;;
+      find:-t|find:--type|find:--size|find:--changed|find:--workers|find:--group|find:--inventory|find:--timeout|find:--json) ((index++)) ;;
+      du:-w|du:--workers|du:--refresh|du:--timeout|du:--json) ((index++)) ;;
+    esac
+  done
+  return 1
+}
+
 _edc() {
   local cur prev command index
   cur="${COMP_WORDS[COMP_CWORD]}"
@@ -467,7 +519,14 @@ _edc() {
   fi
   command="${COMP_WORDS[1]}"
   case "$command" in
+    pack|compress|decompress|du)
+      if _edc_after_file_separator "$command"; then _edc_paths -f "$cur"; return; fi ;;
+    find)
+      if _edc_after_file_separator "$command"; then _edc_paths -d "$cur"; return; fi ;;
+  esac
+  case "$command" in
     top)
+      if [[ ${COMP_WORDS[2]} == setup && $COMP_CWORD -gt 2 ]]; then COMPREPLY=(); return; fi
       case "$prev" in
         --json) _edc_paths -f "$cur"; return ;;
         -w|--write) if [[ $cur != -* ]]; then _edc_paths -f "$cur"; return; fi ;;
@@ -476,7 +535,7 @@ _edc() {
         --view) COMPREPLY=($(compgen -W "all cpu memory disk network pressure split" -- "$cur")); return ;;
         --panels) COMPREPLY=($(compgen -W "none cpu mem disk net psi ai events" -- "$cur")); return ;;
         --sort) COMPREPLY=($(compgen -W "cpu mem" -- "$cur")); return ;;
-        --retain|--top) COMPREPLY=(); return ;;
+        --count|--interval|--process|--retain|--top) COMPREPLY=(); return ;;
         --columns) COMPREPLY=($(compgen -W "all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+" -- "$cur")); return ;;
       esac
       if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then COMPREPLY=($(compgen -W "setup" -- "$cur")); return; fi
@@ -498,7 +557,7 @@ _edc() {
         trend) history_flags="--run --from --to --metric --probe --by --each --process --json" ;;
         growth) history_flags="--from --to --root --process --json" ;;
         prune) history_flags="--older-than --command --dry-run --yes --vacuum" ;;
-        log) COMPREPLY=($(compgen -c -- "$cur")); return ;;
+        log) _edc_log_history; return ;;
       esac
       case "$prev" in
         --json|--output) _edc_paths -f "$cur"; return ;;
@@ -581,15 +640,47 @@ _edc() {
     capture) COMPREPLY=($(compgen -W "--mode --interface --duration --count --filter --output --yes" -- "$cur")) ;;
     trace)
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "@@TRACE_COMMANDS@@" -- "$cur")); return; fi
-      case "$prev" in
-        --json) _edc_paths -f "$cur"; return ;;
-        --out) _edc_paths -d "$cur"; return ;;
+      local trace_command="${COMP_WORDS[2]}"
+      local trace_common="--duration --process --container --json"
+      local trace_network="$trace_common --raw --live --group-by --destination -d --detail --yes"
+      local trace_database="$trace_network --slow --side --show-secrets --port"
+      local trace_flags
+      case "$trace_command" in
+        tcp|udp) trace_flags="$trace_network" ;;
+        dns) trace_flags="$trace_network --side"; [[ $OSTYPE == darwin* ]] && trace_flags+=" --interface" ;;
+        arp|ndp) trace_flags="--duration --json --raw --live --group-by --destination" ;;
+        http) trace_flags="$trace_network --side --payload --payload=all --show-secrets --stats-only --tls --port"; [[ $OSTYPE == darwin* ]] && trace_flags+=" --tls-keylog" ;;
+        mysql|redis) trace_flags="$trace_database"; [[ $OSTYPE == darwin* ]] && trace_flags+=" --tls" ;;
+        postgres) trace_flags="$trace_database" ;;
+        clickhouse) trace_flags="$trace_database --http-port" ;;
+        socket) trace_flags="$trace_network --payload --payload=all" ;;
+        drop) trace_flags="$trace_network --reason" ;;
+        io) trace_flags="$trace_common --slow --device --group-by --raw -d --detail" ;;
+        sched) trace_flags="$trace_common --slow --group-by --raw -d --detail" ;;
+        exec) trace_flags="$trace_common --group-by --signal --raw -d --detail" ;;
+        syscall) trace_flags="$trace_common --group-by --syscall --slow --errors --raw --all --files --no-files --fd-path" ;;
+        priv) trace_flags="$trace_common --raw --denied" ;;
+        reclaim) trace_flags="$trace_common --group-by --slow --raw" ;;
+        cpu) trace_flags="$trace_common --frequency --folded --off-cpu --yes" ;;
+        lock) trace_flags="$trace_common --kind" ;;
+        why) trace_flags="--duration --process --port --with --out" ;;
+        show) trace_flags="--group-by --process --destination --json -d --detail" ;;
+        *,*) trace_flags="$trace_common --destination -d --detail --yes" ;;
+        *) COMPREPLY=(); return ;;
       esac
-      if [[ ${COMP_WORDS[2]} == show ]]; then
-        case "$prev" in --group-by|--process|--destination) COMPREPLY=(); return ;; esac
-        if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--group-by --process --destination --json -d --detail" -- "$cur"))
-        else _edc_paths -f "$cur"; fi
-      else COMPREPLY=($(compgen -W "--duration --json --raw --live --group-by --process --destination -d --detail --side --payload --payload=all --show-secrets --stats-only --tls --port --http-port --yes --with --out" -- "$cur")); fi ;;
+      case "$prev" in
+        --json|--folded|--tls-keylog) _edc_paths -f "$cur"; return ;;
+        --out) _edc_paths -d "$cur"; return ;;
+        --side) COMPREPLY=($(compgen -W "client server" -- "$cur")); return ;;
+        --kind) COMPREPLY=($(compgen -W "kernel futex" -- "$cur")); return ;;
+        --with) COMPREPLY=($(compgen -W "mysql postgres redis" -- "$cur")); return ;;
+        --duration|--process|--container|--group-by|--destination|--slow|--port|--http-port|--device|--reason|--signal|--syscall|--errors|--frequency|--interface) COMPREPLY=(); return ;;
+      esac
+      if [[ $cur != -* && ( $trace_command == show || ( $trace_command == socket && $COMP_CWORD -eq 3 ) ) ]]; then
+        _edc_paths -f "$cur"
+      else
+        COMPREPLY=($(compgen -W "$trace_flags" -- "$cur"))
+      fi ;;
     log)
       if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then COMPREPLY=($(compgen -W "history prune" -- "$cur")); return; fi
       if [[ ${COMP_WORDS[2]} == prune ]]; then
@@ -601,26 +692,7 @@ _edc() {
         COMPREPLY=($(compgen -W "--older-than --dir --file --command --key --dry-run --yes -v" -- "$cur"))
         return
       fi
-      if [[ ${COMP_WORDS[2]} == history ]]; then
-        for ((index=3; index<COMP_CWORD; index++)); do
-          case "${COMP_WORDS[index]}" in
-            --dir|--file|--key|--limit|--command|--json|-dir|-file|-key|-limit|-command|-json) ((index++)) ;;
-            --) COMPREPLY=(); if [[ $index -eq $((COMP_CWORD-1)) ]]; then COMPREPLY=($(compgen -c -- "$cur")); fi; return ;;
-            -|[!-]*) _edc_paths -f "$cur"; return ;;
-          esac
-        done
-        case "$prev" in
-          --dir|--file|--json) _edc_paths -f "$cur"; return ;;
-          --key|--limit) COMPREPLY=(); return ;;
-          --command) COMPREPLY=($(compgen -c -- "$cur")); return ;;
-        esac
-        if [[ $cur == -* ]]; then
-          COMPREPLY=($(compgen -W "--dir --file --key --command --limit --failed --follow --json --" -- "$cur"))
-        else
-          COMPREPLY=($(compgen -c -- "$cur"))
-        fi
-        return
-      fi
+      if [[ ${COMP_WORDS[2]} == history ]]; then _edc_log_history; return; fi
       for ((index=2; index<COMP_CWORD; index++)); do
         if [[ ${COMP_WORDS[index]} == -- ]]; then
           COMPREPLY=()
@@ -666,23 +738,23 @@ _edc() {
         --level) COMPREPLY=($(compgen -W "1 2 3 4 5 6 7 8 9" -- "$cur")); return ;;
         --exclude) COMPREPLY=(); return ;;
       esac
-      if [[ $cur == -* && $prev != -- ]]; then COMPREPLY=($(compgen -W "-z -x -l --zstd --level --exclude --gitignore -o --force --rm -v" -- "$cur"))
+      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-z -x -l --zstd --level --exclude --gitignore -o --force --rm -v" -- "$cur"))
       else _edc_paths -f "$cur"; fi ;;
     find)
       case "$prev" in
         -t|--type) COMPREPLY=($(compgen -W "f d l" -- "$cur")); return ;;
         --group) COMPREPLY=($(compgen -W "$(edc completion groups 2>/dev/null)" -- "$cur")); return ;;
-        --inventory) _edc_paths -f "$cur"; return ;;
-        --size|--changed|--workers) COMPREPLY=(); return ;;
+        --inventory|--json) _edc_paths -f "$cur"; return ;;
+        --size|--changed|--workers|--timeout) COMPREPLY=(); return ;;
       esac
-      if [[ $cur == -* && $prev != -- ]]; then COMPREPLY=($(compgen -W "-t --type --size --changed -E --regex --no-ignore --cross-mounts --layers -0 --workers --group --inventory" -- "$cur"))
+      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "$common -t --type --size --changed -E --regex --no-ignore --cross-mounts --layers -0 --workers --group --inventory" -- "$cur"))
       else _edc_paths -d "$cur"; fi ;;
     du)
       case "$prev" in
         --json) _edc_paths -f "$cur"; return ;;
         --top|-w|--workers|--refresh|--timeout) COMPREPLY=(); return ;;
       esac
-      if [[ $cur == -* && $prev != -- ]]; then COMPREPLY=($(compgen -W "$common --top -w --workers --cross-mounts -B --no-browse --refresh" -- "$cur"))
+      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "$common --top -w --workers --cross-mounts -B --no-browse --refresh" -- "$cur"))
       else _edc_paths -f "$cur"; fi ;;
     snapshot)
       case "$prev" in
@@ -704,7 +776,7 @@ _edc() {
             return
           fi ;;
       esac
-      if [[ $cur == -* && $prev != -o && $prev != -- ]]; then
+      if [[ $cur == -* && $prev != -o ]]; then
         COMPREPLY=($(compgen -W "$codec_flags" -- "$cur"))
       else
         _edc_paths -f "$cur"

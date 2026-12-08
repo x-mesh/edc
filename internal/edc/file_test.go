@@ -343,7 +343,7 @@ func TestFileIdentityCompletionOffersPathsAndOptions(t *testing.T) {
 				t.Errorf("%s file completion misses %s: %q", name, want, block)
 			}
 		}
-		if !strings.Contains(block, "_files") && !strings.Contains(block, "compgen -f") {
+		if !strings.Contains(block, "_files") && !strings.Contains(block, "_edc_paths -f") {
 			t.Errorf("%s file completion does not complete paths: %q", name, block)
 		}
 	}

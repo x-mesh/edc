@@ -52,6 +52,10 @@ func runTop(args []string, version string) (code int) {
 	tokenFileValue := set.String("token-file", "", T("command.top.option.token_file"))
 	portValue := set.Int("port", topServeDefaultPort, T("command.top.option.port"))
 	caValue := set.String("ca", "", T("command.top.option.ca"))
+	sinceValue := durationFlag(set, "since", 0, T("command.top.option.since"))
+	fromValue := set.String("from", "", T("command.top.option.from"))
+	toValue := set.String("to", "", T("command.top.option.to"))
+	limitValue := set.Int("limit", topGroupHistoryLimit, T("command.top.option.limit"))
 	args, defaultWrite := normalizeTopWriteArgs(args, set)
 	if err := set.Parse(args); err != nil {
 		return 2
@@ -93,6 +97,11 @@ func runTop(args []string, version string) (code int) {
 		fmt.Fprintln(os.Stderr, T("observe.top.port_invalid"))
 		return 2
 	}
+	history, historyFrom, historyTo, problem := checkTopGroupHistory(given, *groupValue != "", *sinceValue, *fromValue, *toValue, *limitValue, time.Now())
+	if problem != "" {
+		fmt.Fprintln(os.Stderr, problem)
+		return 2
+	}
 	if *groupValue != "" {
 		if *topValue < 0 {
 			fmt.Fprintln(os.Stderr, T("observe.top.top_minimum"))
@@ -111,6 +120,7 @@ func runTop(args []string, version string) (code int) {
 			port: *portValue, interval: *interval, count: *count,
 			json: *jsonPath != "", jsonPath: *jsonPath, top: *topValue, rank: rank,
 			noHeader: *noHeader, interactive: *interactive, version: version,
+			history: history, from: historyFrom, to: historyTo, limit: *limitValue,
 		})
 	}
 	if defaultWrite {

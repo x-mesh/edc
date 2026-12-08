@@ -53,6 +53,10 @@ type topGroupOptions struct {
 	noHeader                                bool
 	interactive                             bool
 	version                                 string
+	// history는 --since, --from, --to로 serve가 기록한 구간을 읽는다는 뜻이다.
+	history  bool
+	from, to time.Time
+	limit    int
 	// endpoint는 호스트의 주소를 scheme://host:port로 만든다. 시험이 httptest 서버로 바꾼다.
 	endpoint func(host remoteHost, secure bool, port int) string
 	stdout   io.Writer
@@ -421,7 +425,11 @@ func runTopGroup(options topGroupOptions) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if !options.json && options.count == 0 && (liveTerminal() || options.interactive) {
+	run := runTopGroupRounds
+	if options.history {
+		run = runTopGroupHistory
+	}
+	if !options.history && !options.json && options.count == 0 && (liveTerminal() || options.interactive) {
 		return runTopGroupLive(ctx, options, client, targets)
 	}
 	if options.json && options.jsonPath != "-" {
@@ -430,14 +438,14 @@ func runTopGroup(options topGroupOptions) int {
 			fmt.Fprintln(stderr, err)
 			return 2
 		}
-		code := runTopGroupRounds(ctx, options, client, targets, file)
+		code := run(ctx, options, client, targets, file)
 		if err := file.Close(); err != nil && code == 0 {
 			fmt.Fprintln(stderr, T("topgroup.error.write", err))
 			return 1
 		}
 		return code
 	}
-	return runTopGroupRounds(ctx, options, client, targets, stdout)
+	return run(ctx, options, client, targets, stdout)
 }
 
 // runTopGroupRounds는 주기마다 모든 호스트에 한 번씩 묻고 표나 JSON 줄로 쓴다. 마지막 주기에서 모두 ok면 0이고, 결과를 쓰지 못하면 1이다.
@@ -520,9 +528,17 @@ func writeTopGroupTable(writer io.Writer, results []topGroupResult, header bool)
 		row := append([]string{viewSanitize(result.Host), T("topgroup.state." + result.State)}, cells...)
 		rows = append(rows, append(row, viewSanitize(result.Detail)))
 	}
-	widths := make([]int, 8)
+	return writeTopGroupRows(writer, rows)
+}
+
+// writeTopGroupRows는 표를 쓴다. 앞의 두 칸(호스트, 상태)은 왼쪽, 마지막 칸(DETAIL)을 뺀 나머지는 오른쪽에 맞춘다.
+func writeTopGroupRows(writer io.Writer, rows [][]string) error {
+	var widths []int
 	for _, row := range rows {
 		for column, cell := range row {
+			if column >= len(widths) {
+				widths = append(widths, 0)
+			}
 			widths[column] = max(widths[column], liveWidth(cell))
 		}
 	}

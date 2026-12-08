@@ -10,6 +10,8 @@ topgroup:
     schema_mismatch: "schema mismatch"
     invalid: "invalid"
     stale: "stale"
+    no_history: "no history"
+    truncated: "truncated"
   column:
     host: "HOST"
     state: "STATE"
@@ -20,6 +22,12 @@ topgroup:
     net: "NET IN/OUT"
     age: "AGE"
     detail: "DETAIL"
+    samples: "SAMPLES"
+    cpu_range: "CPU AVG/MAX"
+    mem_range: "MEM AVG/MAX"
+    load_range: "LOAD AVG/MAX"
+    disk_range: "DISK AVG/MAX"
+    net_range: "NET AVG/MAX"
   detail:
     timeout: "no answer in time"
     status: "unexpected status %d"
@@ -28,6 +36,9 @@ topgroup:
     schema: "schema_version %d, expected %d"
     stream_ended: "the stream ended"
     idle: "no sample arrived in %s"
+    no_history: "serve does not answer /v1/history: it runs without -w, or it is older"
+    truncated: "stopped at %d samples; read on with --from %s"
+    stalled: "the next page time did not move forward"
   error:
     no_hosts: "group %s has no hosts"
     write: "cannot write the result: %v"

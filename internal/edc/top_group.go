@@ -184,7 +184,7 @@ func topGroupDecode(name string, body []byte) topGroupResult {
 	}
 	var sample topServeSample
 	var metrics topGroupMetrics
-	if json.Unmarshal(body, &sample) != nil || json.Unmarshal(body, &metrics) != nil {
+	if json.Unmarshal(body, &sample) != nil || json.Unmarshal(body, &metrics) != nil || sample.Time.IsZero() {
 		return topGroupResult{Host: name, State: topGroupStateInvalid, Detail: T("topgroup.detail.decode")}
 	}
 	return topGroupResult{Host: name, State: topGroupStateOK, Sample: &sample, metrics: metrics}
@@ -240,7 +240,7 @@ func (client topGroupClient) fetchAll(ctx context.Context, targets []topGroupTar
 	return results
 }
 
-// readTopGroupStream은 SSE 줄을 읽어 sample 이벤트마다 emit을 부른다. 한 줄이 topGroupLineLimit을 넘으면 오류로 끝난다.
+// readTopGroupStream은 SSE 줄을 읽어 sample 이벤트마다 emit을 부른다. 한 줄이나 한 이벤트의 data가 topGroupLineLimit을 넘으면 오류로 끝난다.
 func readTopGroupStream(reader io.Reader, emit func(data []byte)) error {
 	lines := bufio.NewScanner(reader)
 	lines.Buffer(make([]byte, 0, 64<<10), topGroupLineLimit)
@@ -263,6 +263,9 @@ func readTopGroupStream(reader io.Reader, emit func(data []byte)) error {
 			case "event":
 				event = value
 			case "data":
+				if len(data)+len(value) >= topGroupLineLimit {
+					return fmt.Errorf("%s", T("topgroup.detail.too_large", topGroupLineLimit))
+				}
 				if hasData {
 					data = append(data, '\n')
 				}
@@ -360,6 +363,7 @@ func runTopGroup(options topGroupOptions) int {
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+	options.stderr = stderr
 	if options.interactive && (options.json || options.count != 0 || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) || os.Getenv("TERM") == "dumb") {
 		fmt.Fprintln(stderr, T("topnav.invalid"))
 		return 2
@@ -420,20 +424,23 @@ func runTopGroup(options topGroupOptions) int {
 	if !options.json && options.count == 0 && (liveTerminal() || options.interactive) {
 		return runTopGroupLive(ctx, options, client, targets)
 	}
-	writer := stdout
 	if options.json && options.jsonPath != "-" {
 		file, err := os.OpenFile(options.jsonPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 2
 		}
-		defer file.Close()
-		writer = file
+		code := runTopGroupRounds(ctx, options, client, targets, file)
+		if err := file.Close(); err != nil && code == 0 {
+			fmt.Fprintln(stderr, T("topgroup.error.write", err))
+			return 1
+		}
+		return code
 	}
-	return runTopGroupRounds(ctx, options, client, targets, writer)
+	return runTopGroupRounds(ctx, options, client, targets, stdout)
 }
 
-// runTopGroupRounds는 주기마다 모든 호스트에 한 번씩 묻고 표나 JSON 줄로 쓴다. 마지막 주기에서 모두 ok면 0이다.
+// runTopGroupRounds는 주기마다 모든 호스트에 한 번씩 묻고 표나 JSON 줄로 쓴다. 마지막 주기에서 모두 ok면 0이고, 결과를 쓰지 못하면 1이다.
 func runTopGroupRounds(ctx context.Context, options topGroupOptions, client topGroupClient, targets []topGroupTarget, writer io.Writer) int {
 	timeout := options.interval
 	if timeout < topGroupMinTimeout {
@@ -447,12 +454,19 @@ func runTopGroupRounds(ctx context.Context, options topGroupOptions, client topG
 		if ctx.Err() != nil {
 			return 0
 		}
+		var err error
 		if options.json {
 			for _, result := range results {
-				encoder.Encode(result)
+				if err = encoder.Encode(result); err != nil {
+					break
+				}
 			}
 		} else {
-			writeTopGroupTable(writer, results, !options.noHeader)
+			err = writeTopGroupTable(writer, results, !options.noHeader)
+		}
+		if err != nil {
+			fmt.Fprintln(options.stderr, T("topgroup.error.write", err))
+			return 1
 		}
 		if options.count != 0 && round+1 == options.count {
 			break
@@ -495,7 +509,7 @@ func topGroupCells(metrics topGroupMetrics) []string {
 	}
 }
 
-func writeTopGroupTable(writer io.Writer, results []topGroupResult, header bool) {
+func writeTopGroupTable(writer io.Writer, results []topGroupResult, header bool) error {
 	rows := make([][]string, 0, len(results)+1)
 	if header {
 		rows = append(rows, []string{T("topgroup.column.host"), T("topgroup.column.state"), T("topgroup.column.cpu"), T("topgroup.column.mem"),
@@ -530,5 +544,6 @@ func writeTopGroupTable(writer io.Writer, results []topGroupResult, header bool)
 	for index, line := range lines {
 		lines[index] = strings.TrimRight(line, " ")
 	}
-	io.WriteString(writer, strings.Join(lines, "\n"))
+	_, err := io.WriteString(writer, strings.Join(lines, "\n"))
+	return err
 }

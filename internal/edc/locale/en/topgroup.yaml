@@ -30,6 +30,7 @@ topgroup:
     idle: "no sample arrived in %s"
   error:
     no_hosts: "group %s has no hosts"
+    write: "cannot write the result: %v"
     ca_read: "cannot read the CA file %s: %s"
     ca_empty: "the CA file %s holds no certificate"
   order:

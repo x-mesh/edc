@@ -30,6 +30,7 @@ topgroup:
     idle: "%s の間 sample が届きませんでした"
   error:
     no_hosts: "グループ %s にホストがありません"
+    write: "結果を書き込めません: %v"
     ca_read: "CA ファイル %s を読めません: %s"
     ca_empty: "CA ファイル %s に証明書がありません"
   order:

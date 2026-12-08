@@ -2,6 +2,7 @@ package edc
 
 import (
 	"bufio"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -29,6 +30,7 @@ const topServeTestToken = "0123456789abcdef-test-token"
 func topServeTestFrame(index int) *topServeFrame {
 	frame := &topServeFrame{sample: topServeSample{SchemaVersion: topServeSchemaVersion, Name: "web-1"}}
 	frame.sample.Load1 = float64(index)
+	frame.sample.Hostname, frame.sample.Time = "web-1", time.Unix(1700000000, 0).UTC()
 	for pid := 1; pid <= 5; pid++ {
 		frame.cpu = append(frame.cpu, topProcessSample{PID: pid, Command: "cpu"})
 		frame.mem = append(frame.mem, topProcessSample{PID: 100 + pid, Command: "mem"})
@@ -291,6 +293,60 @@ func TestTopServeStreamDeliversSamplesInOrder(t *testing.T) {
 		if sample.Load1 != float64(index) || sample.Processes == nil || len(*sample.Processes) != 2 {
 			t.Fatalf("sample %d: load %v processes %+v", index, sample.Load1, sample.Processes)
 		}
+	}
+}
+
+func TestTopServeStreamEndsWhenHubCloses(t *testing.T) {
+	server, hub := topServeTestServer(t)
+	_, reader := topServeOpenStream(t, server, topServeStreamPath)
+	topServeWaitSubscribers(t, hub, 1)
+	hub.Close()
+	if _, err := io.ReadAll(reader); err != nil {
+		t.Fatalf("the stream must end cleanly: %v", err)
+	}
+	topServeWaitSubscribers(t, hub, 0)
+}
+
+func TestTopServeSamplerRecordsWithWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	details := hostDetails{Hostname: "fixture", Cores: 1}
+	interval := 50 * time.Millisecond
+	recorder, err := newTopRecorder(path, "test", details, interval, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newTopServeHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runTopServeSampler(ctx, hub, "web-1", details, interval, recorder) }()
+	for deadline := time.Now().Add(10 * time.Second); hub.Latest() == nil && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+	if hub.Latest() == nil {
+		t.Fatal("the sampler published no sample")
+	}
+	db, err := openHistoryDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var samples int
+	var status string
+	if err := db.QueryRow("SELECT COUNT(*) FROM top_samples").Scan(&samples); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT status FROM runs").Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if samples == 0 || status != "finished" {
+		t.Fatalf("samples = %d, status = %q", samples, status)
 	}
 }
 

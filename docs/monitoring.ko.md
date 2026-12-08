@@ -255,6 +255,7 @@ edc top --count 5 --json -
 
 ```bash
 umask 077; head -c 32 /dev/urandom | base64 > ~/.config/edc/top-serve.token
+chmod 600 ~/.config/edc/top-serve.token
 edc top serve
 ```
 

@@ -364,6 +364,10 @@ func TestTopGroupReadStream(t *testing.T) {
 	if err := readTopGroupStream(strings.NewReader(long), func(data []byte) { got = append(got, string(data)) }); err == nil || len(got) != 0 {
 		t.Fatalf("over-long line: %v %q", err, got)
 	}
+	endless := "event: sample\n" + strings.Repeat("data: "+strings.Repeat("x", 1<<10)+"\n", topGroupLineLimit>>10+1)
+	if err := readTopGroupStream(strings.NewReader(endless), func(data []byte) { got = append(got, string(data)) }); err == nil || len(got) != 0 {
+		t.Fatalf("over-long event: %v %q", err, got)
+	}
 }
 
 func TestTopGroupRetryDelay(t *testing.T) {
@@ -420,7 +424,7 @@ func TestTopGroupFollowReconnectsAfterEnd(t *testing.T) {
 }
 
 func TestTopGroupDecodeRejectsWrongShapes(t *testing.T) {
-	for name, body := range map[string]string{"array": "[]", "string": "\"x\"", "empty": "", "wrong type": `{"schema_version":1,"cores":"many"}`} {
+	for name, body := range map[string]string{"array": "[]", "string": "\"x\"", "empty": "", "wrong type": `{"schema_version":1,"cores":"many"}`, "version only": `{"schema_version":1}`} {
 		if result := topGroupDecode("a", []byte(body)); result.State != "invalid" {
 			t.Errorf("%s: %+v", name, result)
 		}

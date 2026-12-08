@@ -49,9 +49,12 @@ func readTopServeToken(path string) (string, error) {
 		return "", fmt.Errorf("token file %s: %w", path, err)
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, topServeTokenMaxRead))
+	data, err := io.ReadAll(io.LimitReader(file, topServeTokenMaxRead+1))
 	if err != nil {
 		return "", fmt.Errorf("token file %s: %w", path, err)
+	}
+	if len(data) > topServeTokenMaxRead {
+		return "", fmt.Errorf("token file %s is larger than %d bytes", path, topServeTokenMaxRead)
 	}
 	token := strings.TrimSpace(string(data))
 	if len(token) < topServeTokenMinLen {

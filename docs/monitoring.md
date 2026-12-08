@@ -289,6 +289,7 @@ Create a token file with mode 0600. The token needs at least 16 bytes and no whi
 
 ```bash
 umask 077; head -c 32 /dev/urandom | base64 > ~/.config/edc/top-serve.token
+chmod 600 ~/.config/edc/top-serve.token
 edc top serve
 ```
 

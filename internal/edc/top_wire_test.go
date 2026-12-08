@@ -63,6 +63,7 @@ func TestTopWireReadToken(t *testing.T) {
 		"symlink": link,
 		"empty":   write("empty", "", 0o600),
 		"short":   write("short", strings.Repeat("a", 15), 0o600),
+		"long":    write("long", strings.Repeat("a", topServeTokenMaxRead+1), 0o600),
 		"space":   write("space", "0123456789 abcdef", 0o600),
 		"control": write("control", "0123456789\x01abcdef", 0o600),
 	}

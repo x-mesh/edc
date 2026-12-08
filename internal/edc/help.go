@@ -355,7 +355,7 @@ var commandDocs = []commandDoc{
 	},
 	{
 		name: "top", group: "observe",
-		usage: []string{"edc top [--interval 1s] [--count N] [--json <path|->]", "edc top --process <filter> [--full] [-d] [--interval 1s] [--json <path|->]", "edc top setup"},
+		usage: []string{"edc top [--interval 1s] [--count N] [--json <path|->]", "edc top --process <filter> [--full] [-d] [--interval 1s] [--json <path|->]", "edc top setup", "edc top serve [--listen :9797] [--token-file <path>] [--name <name>] [-w [DB]]", "edc top --group <group> [--count N] [--json <path|->]"},
 		options: []optionDoc{
 			{"--interactive", "topnav.option"},
 			{"--interval 1s", "command.top.option.interval"},
@@ -376,9 +376,16 @@ var commandDocs = []commandDoc{
 			{"-d, --detail", "command.top.option.detail"},
 			{"--ebpf", "command.top.option.ebpf"},
 			{"--json <path|->", "command.top.option.json"},
+			{"--group <group>", "command.top.option.group"},
+			{"--inventory <file>", "command.top.option.inventory"},
+			{"--token-file <path>", "command.top.option.token_file"},
+			{"--port 9797", "command.top.option.port"},
+			{"--ca <file>", "command.top.option.ca"},
 		},
 		examples: []string{
 			"edc top",
+			"edc top serve --token-file ~/.config/edc/top-serve.token",
+			"edc top --group web --count 1",
 			"edc top --process nginx",
 			"edc top --count 5 --json -",
 			"edc top -w incident.db",

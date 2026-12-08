@@ -2,7 +2,7 @@
 
 # Live resource monitoring
 
-[Top thresholds](#top-thresholds) · [Top dashboard](#top-dashboard) · [Top events](#top-events) · [Top JSON output](#top-json-output) · [Filter processes in top](#filter-processes-in-top) · [AI tool usage](#ai-tool-usage) · [Read logs](#read-logs) · [Read files](#read-files) · [Search logs](#search-logs) · [Find files](#find-files)
+[Top thresholds](#top-thresholds) · [Top dashboard](#top-dashboard) · [Top events](#top-events) · [Top JSON output](#top-json-output) · [Serve top to other hosts](#serve-top-to-other-hosts) · [Filter processes in top](#filter-processes-in-top) · [AI tool usage](#ai-tool-usage) · [Read logs](#read-logs) · [Read files](#read-files) · [Search logs](#search-logs) · [Find files](#find-files)
 
 ![Live resource dashboard](media/top.png)
 
@@ -280,6 +280,59 @@ edc top --count 5 --json -
 ```
 
 Each line has `time`, `hostname`, `cores`, the network and disk rates in bytes per second, the CPU values in percent, `load1`, `memory_pct`, and `swap_out_bytes_per_s`. macOS and Linux emit network errors and drops, and disk IOPS and await values. Linux additionally emits disk busy values, PSI `some avg10`, and memory and I/O PSI `full avg10`; `*_health_supported`, `disk_busy_supported`, and `psi_supported` tell consumers whether those values are supported. `memory_pressure_supported` tells whether the host reported a memory pressure level, and macOS then adds `memory_pressure` (`normal`, `warn`, or `critical`). macOS adds `thermal` (`nominal`, `moderate`, `heavy`, `trapping`, or `sleeping`). Linux adds `cpu_throttle_pct`, the time share of CPU package thermal throttling, and `temp_c`, the highest thermal zone temperature. On macOS, `cpu_temp_c` is the average CPU temperature, `cpu_temp_max_c` is the highest CPU core temperature, and `gpu_temp_c` is the average GPU temperature, but only if `defaults.top.columns` includes `temp`. The history database keeps only `temp_c`, so it keeps no macOS temperature. `gpu_busy_pct` is the busiest GPU. macOS reads it from IOAccelerator, and Linux reads it from the amdgpu `gpu_busy_percent` file. A value that the host does not report is omitted. The CPU panel shows the same values, and `thermal` from `heavy` up is a warning. The `--json` option removes the table and the header.
+
+## Serve top to other hosts
+
+Use `edc top serve` to publish the samples of one host over HTTP. Use `edc top --group` to read many hosts at once.
+
+Create a token file with mode 0600. The token needs at least 16 bytes and no whitespace.
+
+```bash
+umask 077; head -c 32 /dev/urandom | base64 > ~/.config/edc/top-serve.token
+chmod 600 ~/.config/edc/top-serve.token
+edc top serve
+```
+
+The default token file is `top-serve.token` next to the config. The default listen address is `:9797`. The sample `name` is the host name. Use `--name` to change it. Use `--listen` and `--interval` to change the address and the sampling interval.
+
+By default, the token and the data are not encrypted. For TLS, give `--tls-cert` and `--tls-key` together. All hosts can share one certificate. On the client, give the CA file of that certificate with `--ca`.
+
+Every request needs the header `Authorization: Bearer <token>`. The API is read-only and accepts GET only.
+
+| Endpoint | Reply |
+|---|---|
+| `/v1/sample` | One JSON sample, the same fields as `--json`, plus `schema_version` and `name` |
+| `/v1/stream` | Server-sent events, one `sample` event for each interval |
+
+Both endpoints accept `top=N` (0 to 100) for the process list and `sort=cpu|mem`. Other parameters give 400. Status codes: 401 for a wrong token, 405 for a method other than GET, 404 for another path, 503 before the first sample.
+
+```bash
+curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/sample?top=5&sort=mem'
+```
+
+Use `edc top --group <group>` to read every host of an inventory group. `--inventory` selects the inventory file as in `check --group`. `--token-file` selects the token file, and the default is the same as for serve. `--port` selects the serve port. `--ca` switches the connection to https. Each host name comes from the `target` of the inventory, or from the name.
+
+```bash
+edc top --group web
+edc top --group web --count 1 --json -
+```
+
+In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. With `--count` or `--json`, edc prints one row for each host and sample. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
+
+| State | Meaning |
+|---|---|
+| `ok` | The host answered with a sample. |
+| `unreachable` | The connection failed or the host did not answer in time. |
+| `unauthorized` | The token is wrong. |
+| `not_ready` | The host has no sample yet. |
+| `schema_mismatch` | The host uses another `schema_version`. |
+| `invalid` | The body is not a valid sample. |
+
+Limits of this version:
+
+- No period query. Each request returns the latest sample.
+- No service install. Start `edc top serve` with your own supervisor.
+- `serve` records to SQLite only with `-w`.
 
 ## Filter processes in top
 

@@ -38,6 +38,11 @@ func TestCompletionScriptsCoverCommandsAndRemoteFlags(t *testing.T) {
 	if !strings.Contains(bashCompletion, "--group-by") {
 		t.Fatal("bash trace completion must keep the group-by flag")
 	}
+	for _, expected := range []string{"1::subcommand:(setup serve)", "'--group[inventory group의 top serve를 읽음]:group:_edc_remote_groups'", "'--tls-cert["} {
+		if !strings.Contains(zshCompletion, expected) {
+			t.Fatalf("zsh top completion does not mention %q", expected)
+		}
+	}
 }
 
 func TestCompletionOffersSemanticSearchContract(t *testing.T) {
@@ -125,6 +130,9 @@ func TestBashPathAndOptionCompletion(t *testing.T) {
 		{`(edc snapshot --out)`, "--output"},
 		{`(edc top --auto)`, "--auto-record"},
 		{`(edc top --ret)`, "--retain"},
+		{`(edc top ser)`, "serve"},
+		{`(edc top serve --tok)`, "--token-file"},
+		{`(edc top --gro)`, "--group"},
 		{`(edc history --fr)`, "--from"},
 		{`(edc history overview --v)`, ""},
 		{`(edc history list --au)`, "--auto"},

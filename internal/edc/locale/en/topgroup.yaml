@@ -1,0 +1,42 @@
+# English messages of edc top --group: the fleet rows read from edc top serve.
+topgroup:
+  title: "group %s, %d hosts"
+  state:
+    waiting: "waiting"
+    ok: "ok"
+    unreachable: "unreachable"
+    unauthorized: "unauthorized"
+    not_ready: "not ready"
+    schema_mismatch: "schema mismatch"
+    invalid: "invalid"
+    stale: "stale"
+  column:
+    host: "HOST"
+    state: "STATE"
+    cpu: "CPU%"
+    mem: "MEM%"
+    load: "LOAD"
+    disk: "DISK R/W"
+    net: "NET IN/OUT"
+    age: "AGE"
+    detail: "DETAIL"
+  detail:
+    timeout: "no answer in time"
+    status: "unexpected status %d"
+    decode: "the body is not a valid sample"
+    too_large: "the body is larger than %d bytes"
+    schema: "schema_version %d, expected %d"
+    stream_ended: "the stream ended"
+  error:
+    no_hosts: "group %s has no hosts"
+    ca_read: "cannot read the CA file %s: %s"
+    ca_empty: "the CA file %s holds no certificate"
+  order:
+    inventory: "inventory"
+    cpu: "cpu"
+    mem: "mem"
+  sort_label: "sort: %s"
+  filter_label: "filter: %s"
+  filter_input: "filter: %s_"
+  empty: "no host matches the filter"
+  keys: "q quit · s sort · / filter · Esc clear filter"

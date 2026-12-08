@@ -514,6 +514,10 @@ type historyRun struct {
 	Detail     bool   `json:"detail"`
 	// Trigger는 edc top --auto-record가 연 run의 이유다. 사람이 w나 -w로 연 run은 비어 있다.
 	Trigger string `json:"trigger,omitempty"`
+	// Source는 run을 연 쪽이다. edc top serve가 연 run만 값이 있고, serve의 보존 정리는 그 run만 지운다.
+	Source string `json:"source,omitempty"`
+	// ProcessLimit은 sample마다 CPU와 memory 순위에서 각각 남긴 process 수다. 0이면 목록을 줄이지 않았다.
+	ProcessLimit int `json:"process_limit,omitempty"`
 	// Since, DuPaths, Report는 스냅샷 실행에만 있다. Report는 결과를 뺀 보고서이고 결과는 snapshot_results에 있다.
 	Since   string          `json:"since,omitempty"`
 	DuPaths []string        `json:"du_paths,omitempty"`
@@ -535,12 +539,20 @@ type topRecorder struct {
 }
 
 func newTopRecorder(path, version string, details hostDetails, interval time.Duration, filter, interfaces string, detail bool) (*topRecorder, error) {
-	return newTriggeredTopRecorder(path, version, details, interval, filter, interfaces, detail, "", nil)
+	return newTriggeredTopRecorder(path, version, details, interval, filter, interfaces, detail, "", nil, historyRunOrigin{})
+}
+
+const historySourceServe = "serve"
+
+// historyRunOrigin은 run을 연 쪽이 payload에 남기는 표식이다. 빈 값은 edc top이 연 run이다.
+type historyRunOrigin struct {
+	source       string
+	processLimit int
 }
 
 // newTriggeredTopRecorder는 trigger가 걸리기 전 backlog를 먼저 쓰는 run을 연다. backlog는 queue를 거치지 않는다.
 // queue는 historyQueueSize칸이라 몇 분치 sample을 한 번에 넣으면 넘쳐 기록이 실패한다.
-func newTriggeredTopRecorder(path, version string, details hostDetails, interval time.Duration, filter, interfaces string, detail bool, trigger string, backlog []historyTopSample) (*topRecorder, error) {
+func newTriggeredTopRecorder(path, version string, details hostDetails, interval time.Duration, filter, interfaces string, detail bool, trigger string, backlog []historyTopSample, origin historyRunOrigin) (*topRecorder, error) {
 	db, err := openHistoryDB(path, true)
 	if err != nil {
 		return nil, err
@@ -558,7 +570,7 @@ func newTriggeredTopRecorder(path, version string, details hostDetails, interval
 	}
 	run := historyRun{ID: runID(started), Command: "top", Hostname: details.Hostname, StartedAt: started,
 		Status: "unfinished", Version: version, System: details.System, OS: details.OS,
-		Cores: details.Cores, MemoryTotal: details.MemoryTotal, IntervalS: interval.Seconds(), Process: filter, Interfaces: interfaces, Detail: detail, Trigger: trigger}
+		Cores: details.Cores, MemoryTotal: details.MemoryTotal, IntervalS: interval.Seconds(), Process: filter, Interfaces: interfaces, Detail: detail, Trigger: trigger, Source: origin.source, ProcessLimit: origin.processLimit}
 	pending := make([][]byte, 0, len(backlog))
 	for _, sample := range backlog {
 		sample.RunID = run.ID

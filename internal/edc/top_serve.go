@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -114,8 +115,99 @@ func (hub *topServeHub) Publish(frame *topServeFrame) {
 }
 
 type topServeFlags struct {
-	listen, tokenFile, name, tlsCert, tlsKey, write string
-	interval                                        time.Duration
+	listen, tokenFile, name, tlsCert, tlsKey, write, retain string
+	interval, recordInterval                                time.Duration
+	recordTop                                               int
+}
+
+const (
+	topServeRecordInterval = 10 * time.Second
+	topServeRecordTop      = 20
+	topServeRetain         = "7d"
+	// topServeRotate마다 run을 새로 연다. 보존 정리는 실행을 통째로 지우므로 끝나지 않는 run 하나로는 지울 것이 없다.
+	topServeRotate = 24 * time.Hour
+)
+
+// topServeRecordEvery는 기록 간격을 정한다. 기본값은 sampling 간격보다 짧아지지 않고, 직접 준 값이 더 짧으면 받지 않는다.
+func topServeRecordEvery(sampling, record time.Duration, explicit bool) (time.Duration, bool) {
+	if record >= sampling {
+		return record, true
+	}
+	return sampling, !explicit
+}
+
+// topServeRecording은 serve가 쓰는 기록이다. sample은 interval마다 하나만 남기고 process는 순위 위쪽만 남긴다.
+type topServeRecording struct {
+	path, version   string
+	details         hostDetails
+	interval, slack time.Duration
+	retain, rotate  time.Duration
+	top             int
+	recorder        *topRecorder
+	opened          time.Time
+	last            resourceSnapshot
+	hasLast         bool
+}
+
+func (recording *topServeRecording) openRun(now time.Time) error {
+	recorder, err := newTriggeredTopRecorder(recording.path, recording.version, recording.details, recording.interval, "", "", false, "", nil,
+		historyRunOrigin{source: historySourceServe, processLimit: recording.top})
+	if err != nil {
+		return err
+	}
+	recording.recorder, recording.opened = recorder, now
+	return nil
+}
+
+// prune은 serve가 연 run 중 보존 기간이 지난 것만 지운다. 같은 DB에 있는 edc top의 run은 건드리지 않는다.
+// 기록하는 연결로 지운다. 다른 연결로 지우면 그동안 기록이 busy_timeout을 넘겨 실패할 수 있고, 같은 연결이면 queue에서 기다린다.
+func (recording *topServeRecording) prune(now time.Time) error {
+	db := recording.recorder.db
+	options := historyPruneOptions{olderThan: historyRetentionAge(recording.retain, recording.interval), command: "top", source: historySourceServe}
+	plan, err := planHistoryPrune(db, options, now)
+	if err != nil {
+		return err
+	}
+	// 시계가 뒤로 가서 방금 연 run이 오래돼 보여도 기록 중인 run은 지우지 않는다.
+	runs := slices.DeleteFunc(plan.runs, func(id string) bool { return id == recording.recorder.runID })
+	if len(runs) == 0 {
+		return nil
+	}
+	_, err = deleteEligibleHistoryRuns(db, options, runs, now)
+	return err
+}
+
+// observe는 표본 하나를 받아 기록 간격이 찼을 때만 남긴다. rate는 마지막으로 남긴 표본부터 구하므로 host 값은 그 구간의 평균이다.
+// process 값은 processSampler가 잰 짧은 구간 그대로다.
+func (recording *topServeRecording) observe(current resourceSnapshot) error {
+	if !recording.hasLast {
+		recording.last, recording.hasLast = current, true
+		return nil
+	}
+	if current.TakenAt.Sub(recording.last.TakenAt) < recording.interval-recording.slack {
+		return nil
+	}
+	if current.TakenAt.Sub(recording.opened) >= recording.rotate {
+		if err := recording.recorder.Close("finished"); err != nil {
+			return err
+		}
+		if err := recording.openRun(current.TakenAt); err != nil {
+			return err
+		}
+		// 지우지 못해도 기록은 계속한다. 다음 run을 열 때 다시 지운다.
+		if err := recording.prune(current.TakenAt); err != nil {
+			fmt.Fprintln(os.Stderr, T("history.error.retain", err))
+		}
+	}
+	kept := current
+	if recording.top == 0 {
+		kept.Processes, kept.ProcessesValid = nil, false
+	} else {
+		kept.Processes = topProcessCandidatesUpTo(current.Processes, recording.top)
+	}
+	err := recording.recorder.Record(newHistoryTopSample(recording.details, recording.last, kept, calculateRate(recording.last, current), ""))
+	recording.last = current
+	return err
 }
 
 func newTopServeFlagSet() (*flag.FlagSet, *topServeFlags) {
@@ -130,6 +222,9 @@ func newTopServeFlagSet() (*flag.FlagSet, *topServeFlags) {
 	set.StringVar(&options.tlsKey, "tls-key", "", T("topserve.option.tls_key"))
 	set.StringVar(&options.write, "write", "", T("command.top.option.write"))
 	set.StringVar(&options.write, "w", "", T("command.top.option.write"))
+	durationFlagVar(set, &options.recordInterval, "record-interval", topServeRecordInterval, T("topserve.option.record_interval"))
+	set.IntVar(&options.recordTop, "record-top", topServeRecordTop, T("topserve.option.record_top"))
+	set.StringVar(&options.retain, "retain", topServeRetain, T("topserve.option.retain"))
 	return set, options
 }
 
@@ -177,14 +272,30 @@ func runTopServe(args []string, version string) int {
 		}
 		writePath = path
 	}
-	given := false
-	set.Visit(func(option *flag.Flag) {
-		if option.Name == "write" || option.Name == "w" {
-			given = true
-		}
-	})
-	if given && (writePath == "" || writePath == "-") {
+	given := map[string]bool{}
+	set.Visit(func(option *flag.Flag) { given[option.Name] = true })
+	if (given["write"] || given["w"]) && (writePath == "" || writePath == "-") {
 		fmt.Fprintln(os.Stderr, T("history.error.path"))
+		return 2
+	}
+	for _, name := range []string{"record-interval", "record-top", "retain"} {
+		if given[name] && writePath == "" {
+			fmt.Fprintln(os.Stderr, T("topserve.error.needs_write", "--"+name))
+			return 2
+		}
+	}
+	recordInterval, ok := topServeRecordEvery(options.interval, options.recordInterval, given["record-interval"])
+	if !ok {
+		fmt.Fprintln(os.Stderr, T("topserve.error.record_interval"))
+		return 2
+	}
+	if options.recordTop < 0 || options.recordTop > topServeMaxTop {
+		fmt.Fprintln(os.Stderr, T("topserve.error.record_top", topServeMaxTop))
+		return 2
+	}
+	retain, err := parseLogAge(options.retain)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, T("observe.top.retain_invalid"))
 		return 2
 	}
 	token, err := readTopServeToken(options.tokenFile)
@@ -217,7 +328,7 @@ func runTopServe(args []string, version string) int {
 	if name == "" {
 		name = details.Hostname
 	}
-	var recorder *topRecorder
+	var recording *topServeRecording
 	if writePath != "" {
 		if defaultWrite {
 			if err := os.MkdirAll(filepath.Dir(writePath), 0o700); err != nil {
@@ -225,8 +336,16 @@ func runTopServe(args []string, version string) int {
 				return 1
 			}
 		}
-		if recorder, err = newTopRecorder(writePath, version, details, options.interval, "", "", false); err != nil {
+		recording = &topServeRecording{path: writePath, version: version, details: details, interval: recordInterval, slack: options.interval / 2,
+			retain: retain, rotate: min(topServeRotate, retain), top: options.recordTop}
+		now := time.Now()
+		if err := recording.openRun(now); err != nil {
 			fmt.Fprintln(os.Stderr, T("history.error.write", err))
+			return 1
+		}
+		if err := recording.prune(now); err != nil {
+			fmt.Fprintln(os.Stderr, T("history.error.retain", err))
+			recording.recorder.Close("error")
 			return 1
 		}
 	}
@@ -246,7 +365,7 @@ func runTopServe(args []string, version string) int {
 
 	samplerCtx, stopSampler := context.WithCancel(ctx)
 	samplerDone := make(chan error, 1)
-	go func() { samplerDone <- runTopServeSampler(samplerCtx, hub, name, details, options.interval, recorder) }()
+	go func() { samplerDone <- runTopServeSampler(samplerCtx, hub, name, details, options.interval, recording) }()
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- server.Serve(served) }()
 
@@ -274,12 +393,12 @@ func runTopServe(args []string, version string) int {
 	if err := <-samplerDone; err != nil {
 		code = 1
 	}
-	if recorder != nil {
+	if recording != nil {
 		status := "finished"
 		if code != 0 {
 			status = "error"
 		}
-		if err := recorder.Close(status); err != nil {
+		if err := recording.recorder.Close(status); err != nil {
 			fmt.Fprintln(os.Stderr, T("history.error.write", err))
 			code = 1
 		}
@@ -288,11 +407,7 @@ func runTopServe(args []string, version string) int {
 }
 
 // runTopServeSampler는 streamTop과 같은 순서로 표본을 만든다. 수집 오류는 같은 문구를 한 번만 알리고 계속한다.
-func runTopServeSampler(ctx context.Context, hub *topServeHub, name string, details hostDetails, interval time.Duration, recorder *topRecorder) error {
-	var failed <-chan struct{}
-	if recorder != nil {
-		failed = recorder.failed
-	}
+func runTopServeSampler(ctx context.Context, hub *topServeHub, name string, details hostDetails, interval time.Duration, recording *topServeRecording) error {
 	lastError := ""
 	report := func(err error) {
 		if message := err.Error(); message != lastError {
@@ -315,9 +430,14 @@ func runTopServeSampler(ctx context.Context, hub *topServeHub, name string, deta
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
+		// run을 새로 열면 recorder가 바뀌므로 매번 다시 읽는다.
+		var failed <-chan struct{}
+		if recording != nil {
+			failed = recording.recorder.failed
+		}
 		select {
 		case <-failed:
-			return recorder.Err()
+			return recording.recorder.Err()
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
@@ -337,8 +457,8 @@ func runTopServeSampler(ctx context.Context, hub *topServeHub, name string, deta
 				frame.mem = topServeRanked(current.Processes, topViewMemory)
 			}
 			hub.Publish(frame)
-			if recorder != nil {
-				if err := recorder.Record(newHistoryTopSample(details, previous, current, rate, "")); err != nil {
+			if recording != nil {
+				if err := recording.observe(current); err != nil {
 					return err
 				}
 			}

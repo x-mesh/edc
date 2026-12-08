@@ -120,11 +120,17 @@ func TestTopServeListenFailureExitsOne(t *testing.T) {
 func TestTopServeFlagErrors(t *testing.T) {
 	path := topServeTokenFile(t, 0o600, topServeTestToken)
 	for name, args := range map[string][]string{
-		"cert without key": {"--token-file", path, "--tls-cert", "cert.pem"},
-		"key without cert": {"--token-file", path, "--tls-key", "key.pem"},
-		"positional":       {"--token-file", path, "extra"},
-		"short interval":   {"--token-file", path, "--interval", "1ms"},
-		"unreadable cert":  {"--token-file", path, "--tls-cert", "/nonexistent/c.pem", "--tls-key", "/nonexistent/k.pem"},
+		"cert without key":              {"--token-file", path, "--tls-cert", "cert.pem"},
+		"key without cert":              {"--token-file", path, "--tls-key", "key.pem"},
+		"positional":                    {"--token-file", path, "extra"},
+		"short interval":                {"--token-file", path, "--interval", "1ms"},
+		"retain without write":          {"--token-file", path, "--retain", "3d"},
+		"record interval without write": {"--token-file", path, "--record-interval", "30s"},
+		"record top without write":      {"--token-file", path, "--record-top", "5"},
+		"record interval too short":     {"--token-file", path, "-w", filepath.Join(t.TempDir(), "h.db"), "--interval", "5s", "--record-interval", "1s"},
+		"record top out of range":       {"--token-file", path, "-w", filepath.Join(t.TempDir(), "h.db"), "--record-top", "101"},
+		"bad retain":                    {"--token-file", path, "-w", filepath.Join(t.TempDir(), "h.db"), "--retain", "soon"},
+		"unreadable cert":               {"--token-file", path, "--tls-cert", "/nonexistent/c.pem", "--tls-key", "/nonexistent/k.pem"},
 	} {
 		if code := runTopServe(args, "test"); code != 2 {
 			t.Errorf("%s: exit code = %d, want 2", name, code)
@@ -134,7 +140,8 @@ func TestTopServeFlagErrors(t *testing.T) {
 
 func TestTopServeFlagSetHasNoTokenValueFlag(t *testing.T) {
 	set, _ := newTopServeFlagSet()
-	allowed := map[string]bool{"listen": true, "token-file": true, "name": true, "interval": true, "tls-cert": true, "tls-key": true, "write": true, "w": true}
+	allowed := map[string]bool{"listen": true, "token-file": true, "name": true, "interval": true, "tls-cert": true, "tls-key": true, "write": true, "w": true,
+		"record-interval": true, "record-top": true, "retain": true}
 	set.VisitAll(func(option *flag.Flag) {
 		if !allowed[option.Name] {
 			t.Errorf("unexpected flag --%s", option.Name)
@@ -307,46 +314,167 @@ func TestTopServeStreamEndsWhenHubCloses(t *testing.T) {
 	topServeWaitSubscribers(t, hub, 0)
 }
 
-func TestTopServeSamplerRecordsWithWrite(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "history.db")
-	details := hostDetails{Hostname: "fixture", Cores: 1}
-	interval := 50 * time.Millisecond
-	recorder, err := newTopRecorder(path, "test", details, interval, "", "", false)
-	if err != nil {
+func topServeTestRecording(t *testing.T, path string, interval, sampling, retain time.Duration, top int) *topServeRecording {
+	t.Helper()
+	recording := &topServeRecording{path: path, version: "test", details: hostDetails{Hostname: "fixture", Cores: 1},
+		interval: interval, slack: sampling / 2, retain: retain, rotate: min(topServeRotate, retain), top: top}
+	if err := recording.openRun(time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	hub := newTopServeHub()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- runTopServeSampler(ctx, hub, "web-1", details, interval, recorder) }()
-	for deadline := time.Now().Add(10 * time.Second); hub.Latest() == nil && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
+	t.Cleanup(func() { recording.recorder.Close("finished") })
+	return recording
+}
+
+// topServeTestSnapshot은 CPU가 큰 순서로 process를 둔다. memory는 반대 순서라 두 순위의 위쪽이 겹치지 않는다.
+func topServeTestSnapshot(at time.Time, processes int) resourceSnapshot {
+	snapshot := resourceSnapshot{TakenAt: at, ProcessesValid: true, ProcessesAt: at}
+	for index := 0; index < processes; index++ {
+		snapshot.Processes = append(snapshot.Processes, topProcess{PID: index + 1, Command: fmt.Sprintf("p%d", index),
+			CPU: float64(processes - index), Memory: uint64(index+1) << 20, MemoryValid: true})
 	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if err := recorder.Close("finished"); err != nil {
-		t.Fatal(err)
-	}
-	if hub.Latest() == nil {
-		t.Fatal("the sampler published no sample")
-	}
+	return snapshot
+}
+
+func topServeTestQuery(t *testing.T, path, query string, target ...any) {
+	t.Helper()
 	db, err := openHistoryDB(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var samples int
+	if err := db.QueryRow(query).Scan(target...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
+func TestTopServeSamplerRecordsWithWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	sampling := 50 * time.Millisecond
+	recording := topServeTestRecording(t, path, 2*sampling, sampling, time.Hour, 5)
+	hub := newTopServeHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runTopServeSampler(ctx, hub, "web-1", recording.details, sampling, recording) }()
+	samples := 0
+	for deadline := time.Now().Add(10 * time.Second); samples == 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		topServeTestQuery(t, path, "SELECT COUNT(*) FROM top_samples", &samples)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := recording.recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
 	var status string
-	if err := db.QueryRow("SELECT COUNT(*) FROM top_samples").Scan(&samples); err != nil {
+	topServeTestQuery(t, path, "SELECT status FROM runs", &status)
+	if hub.Latest() == nil || samples == 0 || status != "finished" {
+		t.Fatalf("latest = %v, samples = %d, status = %q", hub.Latest(), samples, status)
+	}
+}
+
+func TestTopServeRecordingKeepsOneSampleForEachInterval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	recording := topServeTestRecording(t, path, 10*time.Second, time.Second, 7*24*time.Hour, 3)
+	base := time.Now()
+	for second := 0; second <= 25; second++ {
+		if err := recording.observe(topServeTestSnapshot(base.Add(time.Duration(second)*time.Second), 50)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := recording.recorder.Close("finished"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow("SELECT status FROM runs").Scan(&status); err != nil {
+	var samples, processes, runs int
+	var window, interval float64
+	var source, kept string
+	var limit int
+	topServeTestQuery(t, path, "SELECT COUNT(*), MIN(json_extract(payload, '$.window_s')) FROM top_samples", &samples, &window)
+	topServeTestQuery(t, path, "SELECT COUNT(*), group_concat(pid, ',') FROM (SELECT pid FROM top_process_samples WHERE sample_id = (SELECT MIN(id) FROM top_samples) ORDER BY pid)", &processes, &kept)
+	topServeTestQuery(t, path, "SELECT COUNT(*), json_extract(payload, '$.source'), json_extract(payload, '$.process_limit'), json_extract(payload, '$.interval_s') FROM runs", &runs, &source, &limit, &interval)
+	if samples != 2 || window != 10 {
+		t.Errorf("samples = %d, window = %v, want 2 samples of 10 s", samples, window)
+	}
+	if processes != 6 || kept != "1,2,3,48,49,50" {
+		t.Errorf("first sample kept %d processes: %s", processes, kept)
+	}
+	if runs != 1 || source != historySourceServe || limit != 3 || interval != 10 {
+		t.Errorf("runs = %d, source = %q, process_limit = %d, interval_s = %v", runs, source, limit, interval)
+	}
+}
+
+func TestTopServeRecordingWithoutProcesses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	recording := topServeTestRecording(t, path, 10*time.Second, time.Second, time.Hour, 0)
+	base := time.Now()
+	for _, second := range []int{0, 10} {
+		if err := recording.observe(topServeTestSnapshot(base.Add(time.Duration(second)*time.Second), 5)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := recording.recorder.Close("finished"); err != nil {
 		t.Fatal(err)
 	}
-	if samples == 0 || status != "finished" {
-		t.Fatalf("samples = %d, status = %q", samples, status)
+	var samples, processes int
+	var valid bool
+	topServeTestQuery(t, path, "SELECT COUNT(*), MAX(json_extract(payload, '$.processes_valid')) FROM top_samples", &samples, &valid)
+	topServeTestQuery(t, path, "SELECT COUNT(*) FROM top_process_samples", &processes)
+	if samples != 1 || processes != 0 || valid {
+		t.Fatalf("samples = %d, process rows = %d, processes_valid = %v", samples, processes, valid)
+	}
+}
+
+func TestTopServeRecordingRotatesAndPrunesOnlyServeRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	other := topHistoryFixture(t, path)
+	if err := other.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+	recording := topServeTestRecording(t, path, 10*time.Second, time.Second, 7*24*time.Hour, 3)
+	base := time.Now()
+	runs := func() (total, serve int) {
+		t.Helper()
+		topServeTestQuery(t, path, "SELECT COUNT(*), COUNT(json_extract(payload, '$.source')) FROM runs", &total, &serve)
+		return total, serve
+	}
+	day := 24 * time.Hour
+	for _, at := range []time.Duration{0, 10 * time.Second, day + 10*time.Second, day + 20*time.Second} {
+		if err := recording.observe(topServeTestSnapshot(base.Add(at), 5)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if total, serve := runs(); total != 3 || serve != 2 {
+		t.Fatalf("after one day: %d runs, %d from serve, want 3 and 2", total, serve)
+	}
+	if err := recording.observe(topServeTestSnapshot(base.Add(9*day), 5)); err != nil {
+		t.Fatal(err)
+	}
+	if err := recording.recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+	var samples int
+	topServeTestQuery(t, path, "SELECT COUNT(*) FROM top_samples", &samples)
+	if total, serve := runs(); total != 2 || serve != 1 || samples != 1 {
+		t.Fatalf("after nine days: %d runs, %d from serve, %d samples, want the edc top run and one serve run with one sample", total, serve, samples)
+	}
+}
+
+func TestTopServeRecordEvery(t *testing.T) {
+	for _, test := range []struct {
+		sampling, record time.Duration
+		explicit         bool
+		want             time.Duration
+		ok               bool
+	}{
+		{time.Second, 10 * time.Second, false, 10 * time.Second, true},
+		{30 * time.Second, 10 * time.Second, false, 30 * time.Second, true},
+		{30 * time.Second, 10 * time.Second, true, 30 * time.Second, false},
+		{time.Second, time.Second, true, time.Second, true},
+	} {
+		if got, ok := topServeRecordEvery(test.sampling, test.record, test.explicit); got != test.want || ok != test.ok {
+			t.Errorf("%+v: got %v %v", test, got, ok)
+		}
 	}
 }
 

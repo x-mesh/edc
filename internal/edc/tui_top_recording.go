@@ -149,7 +149,7 @@ func (model topModel) observeAutoRecord(sample historyTopSample, rate resourceRa
 		model.notice = T("history.error.write", err)
 		return model, nil
 	}
-	recorder, err := newTriggeredTopRecorder(path, model.version, model.details, model.interval, model.processFilter.String(), model.interfaces.String(), model.probeEnabled, trigger, auto.samples)
+	recorder, err := newTriggeredTopRecorder(path, model.version, model.details, model.interval, model.processFilter.String(), model.interfaces.String(), model.probeEnabled, trigger, auto.samples, historyRunOrigin{})
 	if err != nil {
 		model.notice = T("history.error.write", err)
 		return model, nil

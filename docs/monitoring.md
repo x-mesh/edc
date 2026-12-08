@@ -328,11 +328,20 @@ In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q`
 | `schema_mismatch` | The host uses another `schema_version`. |
 | `invalid` | The body is not a valid sample. |
 
+`serve` records to SQLite only with `-w`. This record is smaller than the record of `edc top -w`.
+
+| Option | Default | Effect |
+|---|---|---|
+| `--record-interval` | `10s` | edc writes one sample for each interval. The host values are the average of that interval. The process values are from the last sampling interval. |
+| `--record-top` | `20` | edc writes the top processes by CPU and the top processes by memory. `0` writes no process. |
+| `--retain` | `7d` | edc starts a new run each day and deletes the runs of `serve` that are older. It does not delete the runs of `edc top -w`. |
+
+These options need `-w`. `--record-interval` cannot be shorter than `--interval`. An `edc history` view that follows one process shows that process only for the samples where it is in the top list.
+
 Limits of this version:
 
 - No period query. Each request returns the latest sample.
 - No service install. Start `edc top serve` with your own supervisor.
-- `serve` records to SQLite only with `-w`.
 
 ## Filter processes in top
 

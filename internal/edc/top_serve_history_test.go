@@ -1,7 +1,9 @@
 package edc
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -108,6 +110,51 @@ func TestTopServeHistoryPagesServeSamplesOnly(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("no token: %d", response.StatusCode)
+	}
+}
+
+func TestTopServeHistoryPagesThroughSamplesOfOneTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	recording := topServeTestRecording(t, path, 10*time.Second, time.Second, time.Hour, 0)
+	base := time.Now().UTC().Truncate(time.Second)
+	for _, offset := range []time.Duration{0, time.Second, time.Second, time.Second, 2 * time.Second} {
+		sample := historyFixtureSample(1, 50, topProcess{PID: 1})
+		sample.Time, sample.Processes = base.Add(offset), nil
+		if err := recording.recorder.Record(sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := recording.recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openHistoryDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	history := &topServeHistory{db: db, name: "web-1"}
+	query := topServeHistoryQuery{from: base.Add(-time.Minute), to: base.Add(time.Minute), limit: 2}
+	var pages [][]int
+	for page := 0; page < 6; page++ {
+		reply, err := history.read(context.Background(), query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var seconds []int
+		for _, sample := range reply.Samples {
+			seconds = append(seconds, int(sample.Time.Sub(base)/time.Second))
+		}
+		pages = append(pages, seconds)
+		if reply.Next == nil {
+			break
+		}
+		if !reply.Next.After(query.from) {
+			t.Fatalf("next %v does not move past from %v: pages %v", reply.Next, query.from, pages)
+		}
+		query.from = *reply.Next
+	}
+	if got := fmt.Sprint(pages); got != "[[0] [1 1 1] [2]]" {
+		t.Fatalf("pages = %s, want every sample once", got)
 	}
 }
 

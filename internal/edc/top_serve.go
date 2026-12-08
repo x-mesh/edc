@@ -692,34 +692,76 @@ func parseTopServeHistoryQuery(raw string, now time.Time) (topServeHistoryQuery,
 }
 
 // read는 serve가 연 run의 sample만 시간순으로 읽는다. 같은 DB에 있는 edc top -w의 run은 간격과 process 범위가 달라 섞지 않는다.
+// 페이지는 시각 단위로 끊는다. 다음 페이지는 next 시각부터 포함해 읽으므로, 같은 시각의 sample이 두 페이지에 나뉘면 앞 페이지의
+// 것이 다시 나오고, 그 묶음이 limit보다 크면 next가 나아가지 않는다.
 func (history *topServeHistory) read(ctx context.Context, query topServeHistoryQuery) (topServeHistoryReply, error) {
 	reply := topServeHistoryReply{SchemaVersion: topServeSchemaVersion, Name: history.name, From: query.from.UTC(), To: query.to.UTC(), Samples: []topServeHistorySample{}}
-	rows, err := history.db.QueryContext(ctx, `SELECT s.time_ns, s.payload FROM top_samples s JOIN runs r ON r.id = s.run_id
-		WHERE s.time_ns >= ? AND s.time_ns < ? AND json_extract(r.payload, '$.source') = ? ORDER BY s.time_ns, s.id LIMIT ?`,
-		query.from.UnixNano(), query.to.UnixNano(), historySourceServe, query.limit+1)
+	rows, err := history.rows(ctx, "s.time_ns >= ? AND s.time_ns < ?", []any{query.from.UnixNano(), query.to.UnixNano()}, query.limit+1)
 	if err != nil {
 		return reply, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var at int64
-		var payload string
-		if err := rows.Scan(&at, &payload); err != nil {
-			return reply, err
+	if len(rows) > query.limit {
+		boundary := rows[query.limit].at
+		kept := rows[:query.limit]
+		for len(kept) > 0 && kept[len(kept)-1].at == boundary {
+			kept = kept[:len(kept)-1]
 		}
-		if len(reply.Samples) == query.limit {
-			next := time.Unix(0, at).UTC()
+		if len(kept) == 0 {
+			// 한 시각의 sample만으로 limit을 넘었다. 그 시각을 통째로 돌려주고 다음 시각부터 이어 간다.
+			if kept, err = history.rows(ctx, "s.time_ns = ?", []any{boundary}, -1); err != nil {
+				return reply, err
+			}
+			after, err := history.rows(ctx, "s.time_ns > ? AND s.time_ns < ?", []any{boundary, query.to.UnixNano()}, 1)
+			if err != nil {
+				return reply, err
+			}
+			boundary = 0
+			if len(after) > 0 {
+				boundary = after[0].at
+			}
+		}
+		rows = kept
+		if boundary != 0 {
+			next := time.Unix(0, boundary).UTC()
 			reply.Next = &next
-			break
+		}
+	}
+	for _, row := range rows {
+		reply.Samples = append(reply.Samples, row.sample)
+	}
+	return reply, nil
+}
+
+type topServeHistoryRow struct {
+	at     int64
+	sample topServeHistorySample
+}
+
+// rows는 조건에 맞는 serve sample을 시간순으로 limit개까지 읽는다. limit이 음수면 모두 읽는다.
+func (history *topServeHistory) rows(ctx context.Context, condition string, values []any, limit int) ([]topServeHistoryRow, error) {
+	result, err := history.db.QueryContext(ctx, `SELECT s.time_ns, s.payload FROM top_samples s JOIN runs r ON r.id = s.run_id
+		WHERE `+condition+` AND json_extract(r.payload, '$.source') = ? ORDER BY s.time_ns, s.id LIMIT ?`,
+		append(values, historySourceServe, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer result.Close()
+	var rows []topServeHistoryRow
+	for result.Next() {
+		var row topServeHistoryRow
+		var payload string
+		if err := result.Scan(&row.at, &payload); err != nil {
+			return nil, err
 		}
 		var sample historyTopSample
 		if err := json.Unmarshal([]byte(payload), &sample); err != nil {
-			return reply, err
+			return nil, err
 		}
 		sample.Processes, sample.ProcessTotal = nil, nil
-		reply.Samples = append(reply.Samples, topServeHistorySample{topSample: sample.topSample, WindowS: sample.WindowS})
+		row.sample = topServeHistorySample{topSample: sample.topSample, WindowS: sample.WindowS}
+		rows = append(rows, row)
 	}
-	return reply, rows.Err()
+	return rows, result.Err()
 }
 
 func serveTopHistory(w http.ResponseWriter, r *http.Request, history *topServeHistory) {

@@ -305,7 +305,7 @@ Every request needs the header `Authorization: Bearer <token>`. The API is read-
 | `/v1/stream` | Server-sent events, one `sample` event for each interval |
 | `/v1/history` | The recorded samples of a period, only with `-w` |
 
-Both endpoints accept `top=N` (0 to 100) for the process list and `sort=cpu|mem`. Other parameters give 400. Status codes: 401 for a wrong token, 405 for a method other than GET, 404 for another path, 503 before the first sample.
+`/v1/sample` and `/v1/stream` accept `top=N` (0 to 100) for the process list and `sort=cpu|mem`. Other parameters give 400. Status codes: 401 for a wrong token, 405 for a method other than GET, 404 for another path, 503 before the first sample.
 
 ```bash
 curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/sample?top=5&sort=mem'
@@ -347,7 +347,7 @@ Use `/v1/history` to read the samples that `serve -w` recorded. Without `-w`, th
 | `to` | now | RFC 3339 time, not included |
 | `limit` | `360` | 1 to 2000 samples |
 
-The reply has `schema_version`, `name`, `from`, `to`, and `samples`. Each sample has the host fields of `/v1/sample` and `window_s`, the seconds that the sample covers. The samples have no process list. They come only from the runs of `serve`, in time order. If more samples are in the period, `next` is the time to give as `from` in the next request. Other parameters, a bad time, or `from` not before `to` give 400.
+The reply has `schema_version`, `name`, `from`, `to`, and `samples`. Each sample has the host fields of `/v1/sample` and `window_s`, the seconds that the sample covers. The samples have no process list. They come only from the runs of `serve`, in time order. If more samples are in the period, `next` is the time to give as `from` in the next request. A page does not split the samples of one time, so a page can hold more than `limit` samples only when one time holds more. Other parameters, a bad time, or `from` not before `to` give 400.
 
 ```bash
 curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'

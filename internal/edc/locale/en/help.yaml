@@ -213,7 +213,7 @@ command:
       - "The serve API is read-only. It answers GET /v1/sample and GET /v1/stream only."
       - "Without --tls-cert and --tls-key, the token and the data are not encrypted."
       - "--group reads the same token file. Use --token-file to point to another file."
-      - "serve -w records one sample each 10s with the top 20 processes, and deletes its runs after 7 days."
+      - "serve -w records one sample each 10s with the top 20 processes by CPU and by memory, and deletes its runs after 7 days."
   watch:
     summary: "Observe HTTP or file changes and run explicit file actions"
     sub:

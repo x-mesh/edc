@@ -213,7 +213,7 @@ command:
       - "serve API는 읽기 전용입니다. GET /v1/sample과 GET /v1/stream만 응답합니다."
       - "--tls-cert와 --tls-key가 없으면 token과 데이터가 암호화되지 않습니다."
       - "--group은 같은 token 파일을 읽습니다. 다른 파일은 --token-file로 지정합니다."
-      - "serve -w는 10초마다 표본 하나와 상위 프로세스 20개를 기록하고, 기록한 run을 7일 뒤에 지웁니다."
+      - "serve -w는 10초마다 표본 하나와 CPU와 메모리 순위에서 각각 상위 프로세스 20개를 기록하고, 기록한 run을 7일 뒤에 지웁니다."
   watch:
     summary: "HTTP·파일 변경 관측과 조건별 action 실행"
     sub:

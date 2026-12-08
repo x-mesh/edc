@@ -317,7 +317,7 @@ func TestTopServeStreamEndsWhenHubCloses(t *testing.T) {
 func topServeTestRecording(t *testing.T, path string, interval, sampling, retain time.Duration, top int) *topServeRecording {
 	t.Helper()
 	recording := &topServeRecording{path: path, version: "test", details: hostDetails{Hostname: "fixture", Cores: 1},
-		interval: interval, slack: sampling / 2, retain: retain, rotate: min(topServeRotate, retain), top: top}
+		interval: interval, slack: topServeRecordSlack(sampling), retain: retain, rotate: min(topServeRotate, retain), top: top}
 	if err := recording.openRun(time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -404,6 +404,26 @@ func TestTopServeRecordingKeepsOneSampleForEachInterval(t *testing.T) {
 	}
 }
 
+func TestTopServeRecordingWaitsForTheWholeInterval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	recording := topServeTestRecording(t, path, 15*time.Second, 10*time.Second, time.Hour, 3)
+	base := time.Now()
+	for _, second := range []int{0, 10, 20, 30, 40} {
+		if err := recording.observe(topServeTestSnapshot(base.Add(time.Duration(second)*time.Second), 5)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := recording.recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+	var samples int
+	var window float64
+	topServeTestQuery(t, path, "SELECT COUNT(*), MIN(json_extract(payload, '$.window_s')) FROM top_samples", &samples, &window)
+	if samples != 2 || window != 20 {
+		t.Fatalf("samples = %d, shortest window = %v, want 2 samples of 20 s", samples, window)
+	}
+}
+
 func TestTopServeRecordingWithoutProcesses(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.db")
 	recording := topServeTestRecording(t, path, 10*time.Second, time.Second, time.Hour, 0)
@@ -418,6 +438,11 @@ func TestTopServeRecordingWithoutProcesses(t *testing.T) {
 	}
 	var samples, processes int
 	var valid bool
+	var limitType string
+	topServeTestQuery(t, path, "SELECT json_type(payload, '$.process_limit') FROM runs", &limitType)
+	if limitType != "integer" {
+		t.Errorf("process_limit type = %q, want the 0 written", limitType)
+	}
 	topServeTestQuery(t, path, "SELECT COUNT(*), MAX(json_extract(payload, '$.processes_valid')) FROM top_samples", &samples, &valid)
 	topServeTestQuery(t, path, "SELECT COUNT(*) FROM top_process_samples", &processes)
 	if samples != 1 || processes != 0 || valid {

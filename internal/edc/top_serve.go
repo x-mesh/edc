@@ -136,6 +136,12 @@ func topServeRecordEvery(sampling, record time.Duration, explicit bool) (time.Du
 	return sampling, !explicit
 }
 
+// topServeRecordSlack은 기록 간격이 찼는지 볼 때 봐주는 ticker의 흔들림이다. 이보다 크게 봐주면 sampling 간격의 배수가 아닌
+// 기록 간격에서 한 tick 일찍 기록한다.
+func topServeRecordSlack(sampling time.Duration) time.Duration {
+	return min(sampling/10, 100*time.Millisecond)
+}
+
 // topServeRecording은 serve가 쓰는 기록이다. sample은 interval마다 하나만 남기고 process는 순위 위쪽만 남긴다.
 type topServeRecording struct {
 	path, version   string
@@ -151,7 +157,7 @@ type topServeRecording struct {
 
 func (recording *topServeRecording) openRun(now time.Time) error {
 	recorder, err := newTriggeredTopRecorder(recording.path, recording.version, recording.details, recording.interval, "", "", false, "", nil,
-		historyRunOrigin{source: historySourceServe, processLimit: recording.top})
+		historyRunOrigin{source: historySourceServe, processLimit: &recording.top})
 	if err != nil {
 		return err
 	}
@@ -336,7 +342,7 @@ func runTopServe(args []string, version string) int {
 				return 1
 			}
 		}
-		recording = &topServeRecording{path: writePath, version: version, details: details, interval: recordInterval, slack: options.interval / 2,
+		recording = &topServeRecording{path: writePath, version: version, details: details, interval: recordInterval, slack: topServeRecordSlack(options.interval),
 			retain: retain, rotate: min(topServeRotate, retain), top: options.recordTop}
 		now := time.Now()
 		if err := recording.openRun(now); err != nil {

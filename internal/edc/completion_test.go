@@ -67,9 +67,6 @@ func TestCompletionOffersTraceClickHouse(t *testing.T) {
 			t.Fatalf("zsh trace clickhouse completion misses %q", option)
 		}
 	}
-	if !strings.Contains(bashCompletion, "--port --http-port --yes") {
-		t.Fatal("bash trace completion must offer --http-port")
-	}
 }
 
 func TestCompletionGroupsListInventoryGroups(t *testing.T) {
@@ -102,6 +99,9 @@ func TestBashPathAndOptionCompletion(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "-second.log"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(filepath.Join(dir, "sample dir"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +131,27 @@ func TestBashPathAndOptionCompletion(t *testing.T) {
 		{`(edc trace clickh)`, "clickhouse"},
 		{`(edc trace wh)`, "why"},
 		{`(edc trace show "sample f")`, name},
+		{`(edc trace io --dev)`, "--device"},
+		{`(edc trace io --tls)`, ""},
+		{`(edc trace why --tls)`, ""},
+		{`(edc trace why --ou)`, "--out"},
+		{`(edc trace exec --sig)`, "--signal"},
+		{`(edc trace clickhouse --http-p)`, "--http-port"},
+		{`(edc trace postgres --http-p)`, ""},
+		{`(edc pack -- -first.log -s)`, "-second.log"},
+		{`(edc compress -- -first.log -s)`, "-second.log"},
+		{`(edc decompress -- -first.log -s)`, "-second.log"},
+		{`(edc compress -o -- --z)`, "--zstd"},
+		{`(edc log history --ke)`, "--key"},
+		{`(edc history log --ke)`, "--key"},
+		{`(edc history log --file "sample f")`, name},
+		{`(edc history log ls --ke)`, ""},
+		{`(edc top --interval "")`, ""},
+		{`(edc top --count "")`, ""},
+		{`(edc top --process "")`, ""},
+		{`(edc top setup --vi)`, ""},
+		{`(edc find --js)`, "--json"},
+		{`(edc find --json "sample f")`, name},
 	} {
 		script := renderCompletion(bashCompletion, bashCommandList()) + "\nCOMP_WORDS=" + test.words + "\nCOMP_CWORD=$((${#COMP_WORDS[@]}-1))\n_edc\nprintf '%s\\n' \"${COMPREPLY[@]}\"\n"
 		cmd := exec.Command("bash", "-c", script)

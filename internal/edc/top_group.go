@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -30,6 +31,8 @@ const (
 	topGroupRetryMax     = 30 * time.Second
 	topGroupParallel     = 32
 	topGroupDialTimeout  = 5 * time.Second
+	topGroupIdleMin      = 15 * time.Second
+	topGroupIdleCount    = 3
 	topGroupStateOK      = "ok"
 	topGroupStateDown    = "unreachable"
 	topGroupStateAuth    = "unauthorized"
@@ -279,10 +282,10 @@ func topGroupRetryDelay(previous time.Duration, received bool) time.Duration {
 }
 
 // follow는 호스트 하나의 /v1/stream을 끊기면 다시 열며 따라간다. ctx가 끝나면 돌아온다.
-func (client topGroupClient) follow(ctx context.Context, index int, target topGroupTarget, send func(tea.Msg)) {
+func (client topGroupClient) follow(ctx context.Context, index int, target topGroupTarget, idle time.Duration, send func(tea.Msg)) {
 	var delay time.Duration
 	for ctx.Err() == nil {
-		received := client.streamOnce(ctx, index, target, send)
+		received := client.streamOnce(ctx, index, target, idle, send)
 		delay = topGroupRetryDelay(delay, received)
 		timer := time.NewTimer(delay)
 		select {
@@ -294,11 +297,32 @@ func (client topGroupClient) follow(ctx context.Context, index int, target topGr
 	}
 }
 
-func (client topGroupClient) streamOnce(ctx context.Context, index int, target topGroupTarget, send func(tea.Msg)) (received bool) {
+// topGroupIdleLimit은 sample 없이 기다리는 상한이다. 절전이나 끊긴 망에서는 연결이 반쯤 열린 채 읽기가 끝나지 않는다.
+func topGroupIdleLimit(interval time.Duration) time.Duration {
+	limit := topGroupIdleCount * interval
+	if limit < topGroupIdleMin {
+		limit = topGroupIdleMin
+	}
+	return limit
+}
+
+// streamOnce는 stream 하나를 끝까지 읽는다. idle 동안 sample 이벤트가 없으면 이 요청만 닫고 unreachable로 알린다.
+func (client topGroupClient) streamOnce(parent context.Context, index int, target topGroupTarget, idle time.Duration, send func(tea.Msg)) (received bool) {
 	report := func(result topGroupResult) { send(topGroupResultMsg{index: index, result: result, at: time.Now()}) }
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	var idled atomic.Bool
+	timer := time.AfterFunc(idle, func() {
+		idled.Store(true)
+		cancel()
+	})
+	defer timer.Stop()
+	idleResult := topGroupResult{Host: target.name, State: topGroupStateDown, Detail: T("topgroup.detail.idle", idle)}
 	response, err := client.get(ctx, target.endpoint+topServeStreamPath, "text/event-stream")
 	if err != nil {
-		if ctx.Err() == nil {
+		if idled.Load() && parent.Err() == nil {
+			report(idleResult)
+		} else if ctx.Err() == nil {
 			report(topGroupResult{Host: target.name, State: topGroupStateDown, Detail: topGroupDownDetail(err)})
 		}
 		return false
@@ -310,8 +334,13 @@ func (client topGroupClient) streamOnce(ctx context.Context, index int, target t
 	}
 	err = readTopGroupStream(response.Body, func(data []byte) {
 		received = true
+		timer.Reset(idle)
 		report(topGroupDecode(target.name, data))
 	})
+	if idled.Load() && parent.Err() == nil {
+		report(idleResult)
+		return received
+	}
 	if ctx.Err() != nil {
 		return received
 	}

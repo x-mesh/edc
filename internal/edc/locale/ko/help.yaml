@@ -209,6 +209,10 @@ command:
       - "--process를 주면 process 보기로 엽니다. 1은 host 열, f는 다시 process."
       - "f는 signal을 따라감: 그 보기, 다음은 가장 바쁜 process. / 필터, Esc 해제."
       - "edc top setup은 실제 화면을 미리 보며 보기, 박스, 패널을 고릅니다."
+      - "edc top serve는 권한이 0600인 token 파일이 필요합니다. 기본 경로는 설정 옆의 top-serve.token입니다."
+      - "serve API는 읽기 전용입니다. GET /v1/sample과 GET /v1/stream만 응답합니다."
+      - "--tls-cert와 --tls-key가 없으면 token과 데이터가 암호화되지 않습니다."
+      - "--group은 같은 token 파일을 읽습니다. 다른 파일은 --token-file로 지정합니다."
   watch:
     summary: "HTTP·파일 변경 관측과 조건별 action 실행"
     sub:

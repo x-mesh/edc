@@ -260,8 +260,9 @@ func runTopGroupLive(ctx context.Context, options topGroupOptions, client topGro
 	program := tea.NewProgram(model, tea.WithInput(os.Stdin), tea.WithOutput(os.Stdout))
 	streams, cancel := context.WithCancel(ctx)
 	defer cancel()
+	idle := topGroupIdleLimit(options.interval)
 	for index, target := range targets {
-		go client.follow(streams, index, target, program.Send)
+		go client.follow(streams, index, target, idle, program.Send)
 	}
 	go func() {
 		<-streams.Done()

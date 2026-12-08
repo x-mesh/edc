@@ -209,6 +209,10 @@ command:
       - "With --process, it opens the process view. 1 shows host columns, f returns."
       - "f follows a signal: its view, then the busiest process. / filters, Esc clears."
       - "edc top setup picks the view, boxes, and panels with a live preview."
+      - "edc top serve needs a token file with mode 0600. The default is top-serve.token next to the config."
+      - "The serve API is read-only. It answers GET /v1/sample and GET /v1/stream only."
+      - "Without --tls-cert and --tls-key, the token and the data are not encrypted."
+      - "--group reads the same token file. Use --token-file to point to another file."
   watch:
     summary: "Observe HTTP or file changes and run explicit file actions"
     sub:

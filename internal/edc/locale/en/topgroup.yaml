@@ -27,6 +27,7 @@ topgroup:
     too_large: "the body is larger than %d bytes"
     schema: "schema_version %d, expected %d"
     stream_ended: "the stream ended"
+    idle: "no sample arrived in %s"
   error:
     no_hosts: "group %s has no hosts"
     ca_read: "cannot read the CA file %s: %s"

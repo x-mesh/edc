@@ -27,6 +27,7 @@ topgroup:
     too_large: "본문이 %d바이트를 넘습니다"
     schema: "schema_version은 %d이고 %d여야 합니다"
     stream_ended: "스트림이 끝났습니다"
+    idle: "%s 동안 sample이 오지 않았습니다"
   error:
     no_hosts: "그룹 %s에 호스트가 없습니다"
     ca_read: "CA 파일 %s을 읽지 못했습니다: %s"

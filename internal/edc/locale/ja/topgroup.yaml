@@ -27,6 +27,7 @@ topgroup:
     too_large: "本文が %d バイトを超えています"
     schema: "schema_version は %d ですが %d である必要があります"
     stream_ended: "ストリームが終了しました"
+    idle: "%s の間 sample が届きませんでした"
   error:
     no_hosts: "グループ %s にホストがありません"
     ca_read: "CA ファイル %s を読めません: %s"

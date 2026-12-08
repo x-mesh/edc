@@ -403,7 +403,7 @@ func TestTopGroupFollowReconnectsAfterEnd(t *testing.T) {
 	messages := make(chan tea.Msg, 16)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go client.follow(ctx, 0, topGroupTarget{name: "a", endpoint: server.URL}, func(message tea.Msg) { messages <- message })
+	go client.follow(ctx, 0, topGroupTarget{name: "a", endpoint: server.URL}, time.Minute, func(message tea.Msg) { messages <- message })
 	var states []string
 	deadline := time.After(5 * time.Second)
 	for len(states) < 3 {
@@ -430,5 +430,52 @@ func TestTopGroupDecodeRejectsWrongShapes(t *testing.T) {
 	}
 	if err := errors.New("x"); topGroupDownDetail(err) != "x" {
 		t.Error("plain error detail changed")
+	}
+}
+
+func TestTopGroupStreamIdleClosesHalfOpenStream(t *testing.T) {
+	var opened atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		opened.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "event: sample\ndata: %s\n\n", topGroupSampleBody("a", nil))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	client, err := newTopGroupClient("", topGroupTestToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := topGroupTarget{name: "a", endpoint: server.URL}
+	messages := make(chan tea.Msg, 16)
+	send := func(message tea.Msg) { messages <- message }
+
+	started := time.Now()
+	if !client.streamOnce(context.Background(), 0, target, 200*time.Millisecond, send) {
+		t.Fatal("the sample before the stall was not counted")
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("streamOnce took %v", elapsed)
+	}
+	first, second := (<-messages).(topGroupResultMsg), (<-messages).(topGroupResultMsg)
+	if first.result.State != "ok" || second.result.State != "unreachable" || second.result.Detail != T("topgroup.detail.idle", 200*time.Millisecond) || len(messages) != 0 {
+		t.Fatalf("results %+v %+v", first.result, second.result)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go client.follow(ctx, 0, target, 200*time.Millisecond, send)
+	deadline := time.Now().Add(10 * time.Second)
+	for opened.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if opened.Load() < 3 {
+		t.Fatalf("follow opened %d requests, want a second one", opened.Load())
 	}
 }

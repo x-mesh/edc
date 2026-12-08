@@ -225,6 +225,23 @@ func TestTopGroupHistoryStopsWhenNextStalls(t *testing.T) {
 	}
 }
 
+func TestTopGroupHistoryStopsOnEmptyPageWithNext(t *testing.T) {
+	var calls atomic.Int64
+	base := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next := base.Add(time.Duration(calls.Add(1)) * time.Millisecond)
+		data, _ := json.Marshal(map[string]any{"schema_version": topServeSchemaVersion, "samples": []json.RawMessage{}, "next": next})
+		w.Write(data)
+	})
+	fixture := newTopGroupFixture(t, map[string]http.Handler{"a": handler}, "a")
+	if code := runTopGroup(topGroupHistoryOptions(fixture, base, topGroupHistoryLimit, true)); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("%d requests for empty pages", calls.Load())
+	}
+}
+
 func TestTopGroupHistorySchemaMismatch(t *testing.T) {
 	body := []byte(fmt.Sprintf(`{"schema_version":%d,"samples":[]}`, topServeSchemaVersion+1))
 	fixture := newTopGroupFixture(t, map[string]http.Handler{"a": topGroupServe(http.StatusOK, body)}, "a")
@@ -335,8 +352,8 @@ func TestTopGroupHistoryCancelWritesNoFailure(t *testing.T) {
 		<-entered
 		cancel()
 	}()
-	if code := runTopGroupHistory(ctx, options, client, targets, fixture.stdout); code != 0 {
-		t.Fatalf("exit %d after Ctrl-C", code)
+	if code := runTopGroupHistory(ctx, options, client, targets, fixture.stdout); code != 1 {
+		t.Fatalf("exit %d after Ctrl-C, want 1 for an incomplete read", code)
 	}
 	if fixture.stdout.Len() != 0 {
 		t.Fatalf("a cancelled read wrote %q", fixture.stdout)

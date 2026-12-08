@@ -329,7 +329,7 @@ In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q`
 | `schema_mismatch` | The host uses another `schema_version`. |
 | `invalid` | The body is not a valid sample. |
 
-To read the recorded samples of a period, add `--since`, or `--from` and `--to`, to `--group`. Each host must run serve with `-w`.
+To read the recorded samples of a period, add `--since`, `--from`, or `--to` to `--group`. Each host must run serve with `-w`.
 
 ```bash
 edc top --group web --since 6h
@@ -342,9 +342,9 @@ The table shows one row for each host. `SAMPLES` is the number of samples. The o
 
 With `--json`, edc writes one line for each sample as it reads the samples: `{"host", "state": "ok", "sample"}`. The sample has the fields of `/v1/history`. If a host fails, edc writes one more line for that host with `state` and `detail`. A host that is `ok` and has no samples in the period gets no line.
 
-edc reads a maximum of 10000 samples from each host. Use `--limit` to change this number. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. To read the remaining samples, run the command again with `--from` set to `next`.
+edc stops reading a host after 10000 samples. Use `--limit` to change this number. The samples of one time stay together, thus a host can give some more samples than the limit. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. Each host has its own `next`. To read the remaining samples of a host, run the command again with `--from` set to the `next` of that host.
 
-The exit code is 0 if each host is `ok` or `truncated`, and 1 if not. A period adds these states:
+The exit code is 0 if each host is `ok` or `truncated`, and 1 if not. If you stop the command before all hosts end, the exit code is 1. A period adds these states:
 
 | State | Meaning |
 |---|---|

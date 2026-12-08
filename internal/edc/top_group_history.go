@@ -188,7 +188,8 @@ func (client topGroupClient) history(ctx context.Context, target topGroupTarget,
 		if next == nil {
 			return topGroupHistoryLine{Host: target.name, State: topGroupStateOK}, nil
 		}
-		if !next.After(cursor) || !next.Before(window.to) {
+		// 빈 page에 next가 붙으면 count가 늘지 않아 limit에 닿지 않는다. serve는 그런 page를 보내지 않는다.
+		if len(samples) == 0 || !next.After(cursor) || !next.Before(window.to) {
 			return topGroupHistoryLine{Host: target.name, State: topGroupStateInvalid, Detail: T("topgroup.detail.stalled")}, nil
 		}
 		cursor = *next
@@ -248,7 +249,7 @@ func (summary *topGroupHistorySummary) add(metrics topGroupMetrics) {
 }
 
 // runTopGroupHistory는 모든 호스트의 구간을 함께 읽는다. JSON은 받는 대로 sample마다 한 줄을 쓰고, 표는 끝난 뒤 호스트마다 요약 한 줄을 쓴다.
-// 모든 호스트가 ok나 truncated면 0, 아니면 1이다.
+// 모든 호스트가 ok나 truncated면 0, 아니면 1이다. 끝나기 전에 멈춰도 1이다.
 func runTopGroupHistory(ctx context.Context, options topGroupOptions, client topGroupClient, targets []topGroupTarget, writer io.Writer) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -301,8 +302,9 @@ func runTopGroupHistory(ctx context.Context, options topGroupOptions, client top
 		fmt.Fprintln(options.stderr, T("topgroup.error.write", writeErr))
 		return 1
 	}
+	// Ctrl-C로 멈추면 끝나지 않은 호스트가 있으므로 결과가 온전하지 않다.
 	if ctx.Err() != nil {
-		return 0
+		return 1
 	}
 	if !options.json {
 		if err := writeTopGroupHistoryTable(writer, summaries, !options.noHeader); err != nil {

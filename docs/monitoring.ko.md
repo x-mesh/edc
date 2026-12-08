@@ -295,7 +295,7 @@ terminal에서는 목록으로 엽니다. `s`로 정렬, `/`로 필터, `q`로 �
 | `schema_mismatch` | host의 `schema_version`이 다릅니다. |
 | `invalid` | 본문이 올바른 sample이 아닙니다. |
 
-기간의 기록을 읽으려면 `--group`에 `--since`를 주거나 `--from`과 `--to`를 줍니다. 각 host는 serve를 `-w`와 함께 실행해야 합니다.
+기간의 기록을 읽으려면 `--group`에 `--since`, `--from`, `--to` 중 하나 이상을 줍니다. 각 host는 serve를 `-w`와 함께 실행해야 합니다.
 
 ```bash
 edc top --group web --since 6h
@@ -308,9 +308,9 @@ edc top --group web --from 2026-12-08T00:00:00Z --to 2026-12-08T06:00:00Z --json
 
 `--json`을 주면 읽는 대로 sample마다 `{"host", "state": "ok", "sample"}` 한 줄을 씁니다. `sample`은 `/v1/history`의 필드를 그대로 담습니다. host가 실패하면 그 host에 `state`와 `detail`을 담은 줄을 하나 더 씁니다. 기간 안에 sample이 없는 `ok` host는 줄이 없습니다.
 
-host마다 최대 10000건을 읽습니다. `--limit`으로 바꿀 수 있습니다. 더 많으면 상태가 `truncated`이고, 그 host의 마지막 JSON 줄에 `next`가 있습니다. 나머지는 `--from`에 `next`를 주고 다시 실행해 읽습니다.
+host마다 10000건을 읽으면 멈춥니다. `--limit`으로 바꿀 수 있습니다. 같은 시각의 sample은 나누지 않으므로 상한보다 조금 더 읽을 수 있습니다. 더 많으면 상태가 `truncated`이고, 그 host의 마지막 JSON 줄에 `next`가 있습니다. `next`는 host마다 다릅니다. 한 host의 나머지는 `--from`에 그 host의 `next`를 주고 다시 실행해 읽습니다.
 
-모든 host가 `ok`나 `truncated`면 종료 코드는 0, 아니면 1입니다. 기간을 주면 다음 상태가 더해집니다.
+모든 host가 `ok`나 `truncated`면 종료 코드는 0, 아니면 1입니다. 모든 host가 끝나기 전에 멈추면 1입니다. 기간을 주면 다음 상태가 더해집니다.
 
 | 상태 | 뜻 |
 |---|---|

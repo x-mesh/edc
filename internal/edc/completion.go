@@ -343,7 +343,7 @@ _edc() {
             return
           fi
           if (( CURRENT == 2 )); then compadd history prune; fi
-          _arguments -S '--stream[capture할 stream]:stream:(stdout stderr)' '--output[append log 경로]:path:_files' '--command-display[marker에 기록할 command 범위]:mode:(full name none)' '1:separator:(--)' '2:command:_command_names -e' '*::command argument'
+          _arguments -S '--stream[capture할 stream]:stream:(stdout stderr)' '--output[append log 경로]:path:_files' '--command-display[marker에 기록할 command 범위]:mode:(full name none)' '--lock[한 번에 하나만 실행할 lock 이름이나 경로]:lock:_files' '--no-overlap[lock이 잡혀 있으면 건너뜀]' '1:separator:(--)' '2:command:_command_names -e' '*::command argument'
           ;;
         report)
           _arguments '--json[JSON 출력 경로]:path:_files' '--redact[민감정보 redaction]' '1:subcommand:(list show diff join)' '*:report file:_files -g "*.json"'
@@ -703,9 +703,9 @@ _edc() {
       case "$prev" in
         --stream) COMPREPLY=($(compgen -W "stdout stderr" -- "$cur")); return ;;
         --command-display) COMPREPLY=($(compgen -W "full name none" -- "$cur")); return ;;
-        --output) _edc_paths -f "$cur"; return ;;
+        --output|--lock) _edc_paths -f "$cur"; return ;;
       esac
-      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--stream --output --command-display --" -- "$cur")); fi ;;
+      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--stream --output --command-display --lock --no-overlap --" -- "$cur")); fi ;;
     update) COMPREPLY=($(compgen -W "--check --yes --timeout" -- "$cur")) ;;
     report)
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "list show diff join" -- "$cur"))

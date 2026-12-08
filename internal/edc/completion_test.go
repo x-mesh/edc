@@ -11,7 +11,7 @@ import (
 
 func TestCompletionScriptsCoverCommandsAndRemoteFlags(t *testing.T) {
 	for name, script := range map[string]string{"zsh": zshCompletion, "bash": bashCompletion} {
-		for _, expected := range []string{"remote", "--dry-run", "--list", "--min-days", "--expect-status", "report", "diff", "edc completion groups", "log", "--stream", "--command-display", "stdout stderr", "full name none"} {
+		for _, expected := range []string{"remote", "--dry-run", "--list", "--min-days", "--expect-status", "report", "diff", "edc completion groups", "log", "--stream", "--command-display", "--lock", "--no-overlap", "stdout stderr", "full name none"} {
 			if !strings.Contains(script, expected) {
 				t.Fatalf("%s completion does not mention %q", name, expected)
 			}
@@ -142,6 +142,10 @@ func TestBashPathAndOptionCompletion(t *testing.T) {
 		{`(edc compress -- -first.log -s)`, "-second.log"},
 		{`(edc decompress -- -first.log -s)`, "-second.log"},
 		{`(edc compress -o -- --z)`, "--zstd"},
+		{`(edc log --lo)`, "--lock"},
+		{`(edc log --no)`, "--no-overlap"},
+		{`(edc log --lock "sample f")`, name},
+		{`(edc log --lock x -- --no)`, ""},
 		{`(edc log history --ke)`, "--key"},
 		{`(edc history log --ke)`, "--key"},
 		{`(edc history log --file "sample f")`, name},

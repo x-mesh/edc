@@ -240,6 +240,10 @@ func TestTopGroupHistoryStopsOnEmptyPageWithNext(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("%d requests for empty pages", calls.Load())
 	}
+	lines := topGroupHistoryLines(t, fixture.stdout.String())
+	if len(lines) != 1 || lines[0].State != topGroupStateInvalid || lines[0].Detail != T("topgroup.detail.stalled") {
+		t.Fatalf("lines %s", fixture.stdout)
+	}
 }
 
 func TestTopGroupHistorySchemaMismatch(t *testing.T) {
@@ -249,6 +253,25 @@ func TestTopGroupHistorySchemaMismatch(t *testing.T) {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	if lines := topGroupHistoryLines(t, fixture.stdout.String()); lines[0].State != topGroupStateSchema {
+		t.Fatalf("lines %s", fixture.stdout)
+	}
+}
+
+func TestTopGroupHistoryRejectsLargeBody(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chunk := []byte(strings.Repeat(" ", 1<<20))
+		for written := 0; written <= topGroupHistoryBodyLimit; written += len(chunk) {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	})
+	fixture := newTopGroupFixture(t, map[string]http.Handler{"a": handler}, "a")
+	if code := runTopGroup(topGroupHistoryOptions(fixture, time.Now(), topGroupHistoryLimit, true)); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	lines := topGroupHistoryLines(t, fixture.stdout.String())
+	if len(lines) != 1 || lines[0].State != topGroupStateInvalid || lines[0].Detail != T("topgroup.detail.too_large", topGroupHistoryBodyLimit) {
 		t.Fatalf("lines %s", fixture.stdout)
 	}
 }

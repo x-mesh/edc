@@ -319,9 +319,31 @@ terminal에서는 목록으로 엽니다. `s`로 정렬, `/`로 필터, `q`로 �
 curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'
 ```
 
-이 버전의 제한은 다음과 같습니다.
+### serve를 service로 실행
 
-- service 설치가 없습니다. `edc top serve`는 직접 supervisor로 실행합니다.
+`edc top serve install`은 serve를 service로 등록해 계속 돌게 합니다. Linux에서는 부팅 때, macOS에서는 사용자가 로그인할 때 시작됩니다. `edc top serve`의 옵션을 그대로 받습니다.
+
+| OS | service | 파일 | 기록 | log |
+|---|---|---|---|---|
+| Linux | root로 도는 systemd unit | `/etc/systemd/system/edc-top-serve.service` | `/var/lib/edc/top.db` | `journalctl -u edc-top-serve.service` |
+| macOS | 사용자의 LaunchAgent | `~/Library/LaunchAgents/org.x-mesh.edc.top-serve.plist` | `~/Library/Application Support/edc/top.db` | `~/Library/Logs/edc/top-serve.log` |
+
+```bash
+sudo edc top serve install -n        # unit과 단계만 보이고 아무것도 바꾸지 않음
+sudo edc top serve install --name web-1
+edc top serve uninstall              # macOS는 sudo 없이 사용자로 실행
+```
+
+- install은 service 파일을 보여 주고 바꾸기 전에 묻습니다. `--yes`는 묻지 않고, `-n`은 아무것도 바꾸지 않습니다.
+- install은 늘 기록합니다. 다른 DB를 쓰려면 `-w <경로>`를 줍니다. service는 셸의 작업 디렉터리와 `HOME`을 모르므로 unit에는 절대 경로를 씁니다.
+- token 파일이 없으면 install이 권한 0600으로 무작위 token을 새로 쓰고, 값은 보이지 않습니다. 이미 있는 token 파일은 그대로 씁니다.
+- `edc top --group`은 token 파일 하나로 모든 호스트를 읽습니다. 여러 호스트를 함께 읽으려면 install 전에 각 호스트에 같은 token을 둡니다.
+- `--listen`에는 정해진 port를 줍니다. install은 port 0을 거절합니다.
+- install은 service가 돌고 port가 열릴 때까지 기다립니다. serve가 멈추면 install은 종료 코드 1로 끝나고 log 위치를 알려 줍니다.
+- install을 다시 실행하면 새 파일을 쓰고 service를 다시 시작합니다.
+- Linux에서는 옵션이나 token 오류로 종료 코드 2가 나면 다시 시작하지 않습니다. macOS에서는 launchd가 10초 뒤에 다시 시작합니다.
+- macOS의 agent는 사용자가 로그인해 있는 동안 돕니다. 로그인 세션 없이 SSH로만 들어왔으면 install은 파일을 쓰기 전에 멈춥니다.
+- uninstall은 service를 멈추고 파일을 지웁니다. token 파일과 기록은 남깁니다.
 
 ## Top process 필터
 

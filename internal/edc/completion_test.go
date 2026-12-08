@@ -38,6 +38,11 @@ func TestCompletionScriptsCoverCommandsAndRemoteFlags(t *testing.T) {
 	if !strings.Contains(bashCompletion, "--group-by") {
 		t.Fatal("bash trace completion must keep the group-by flag")
 	}
+	for _, line := range strings.Split(zshCompletion, "\n") {
+		if strings.Contains(line, "(install|uninstall)") || (strings.Contains(line, "uninstall") && strings.Contains(line, "--listen")) {
+			t.Fatalf("zsh serve completion offers serve options to uninstall: %s", line)
+		}
+	}
 	for _, expected := range []string{"1::subcommand:(setup serve)", "'--group[inventory group의 top serve를 읽음]:group:_edc_remote_groups'", "'--tls-cert[", "'--record-interval["} {
 		if !strings.Contains(zshCompletion, expected) {
 			t.Fatalf("zsh top completion does not mention %q", expected)
@@ -133,6 +138,9 @@ func TestBashPathAndOptionCompletion(t *testing.T) {
 		{`(edc top ser)`, "serve"},
 		{`(edc top serve --tok)`, "--token-file"},
 		{`(edc top serve --record-t)`, "--record-top"},
+		{`(edc top serve ins)`, "install"},
+		{`(edc top serve install --ye)`, "--yes"},
+		{`(edc top serve uninstall --dry)`, "--dry-run"},
 		{`(edc top --gro)`, "--group"},
 		{`(edc history --fr)`, "--from"},
 		{`(edc history overview --v)`, ""},

@@ -214,6 +214,7 @@ command:
       - "Without --tls-cert and --tls-key, the token and the data are not encrypted."
       - "--group reads the same token file. Use --token-file to point to another file."
       - "serve -w records one sample each 10s with the top 20 processes by CPU and by memory, and deletes its runs after 7 days."
+      - "edc top serve install registers serve as a systemd unit on Linux (root) or a LaunchAgent on macOS, and records to top.db. uninstall removes it."
   watch:
     summary: "Observe HTTP or file changes and run explicit file actions"
     sub:

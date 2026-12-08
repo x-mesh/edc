@@ -801,6 +801,8 @@ command:
       restart_delay: "delay before another attempt (default 5s)"
       timeout: "limit per attempt; 0 disables (default 0s)"
       kill_after: "SIGKILL grace period (default 5s)"
+      lock: "lock name or path; a second run waits, a third skips"
+      no_overlap: "skip instead of waiting; alone, it locks this argv"
     notes:
       - "edc history log opens the same viewer."
       - "history lists argument keys; select one to view its runs."
@@ -821,6 +823,9 @@ command:
       - "Rotation keeps only this log's .edc.N archives."
       - "It does not expire files from other runs."
       - "Use name or none when arguments can contain credentials."
+      - "--lock runs one command at a time. One more run waits; any other skips."
+      - "--no-overlap skips while the lock is held. A skip exits 0 and is not recorded."
+      - "A --lock name lives in edc's lock directory; a value with / is a lock file path."
   remote:
     summary: "Run a recipe on an inventory group"
     option:
@@ -1012,7 +1017,7 @@ command:
       - "It reads the first bytes, not the name, to tell gzip from zstd."
       - "It writes app.log beside app.log.gz and keeps app.log.gz. It does not overwrite a file that exists."
       - "A file whose name does not end in .gz or .zst needs -o or -c."
-      - "If the input is corrupt or cut, it deletes the partial output and exits 1."
+      - "If the input is corrupt or truncated, it exits 1 and discards any temporary output file. Stdout may already contain partial data."
       - "Without a file, it reads stdin and writes stdout."
       - "On Linux, --rm keeps an input that another process has open for writing."
       - "Do not use --rm on a log that a program still writes. On macOS, or for a file that another host writes over NFS, edc cannot see the writer, and data written after the last check is lost."

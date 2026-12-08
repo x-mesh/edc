@@ -856,7 +856,8 @@ var commandDocs = []commandDoc{
 			"edc log history --follow [--json <path|->] [options]",
 			"edc log prune --older-than <age> [--dry-run] [--yes] [-v] [options]",
 			"edc log [--stream stdout|stderr|both] [--output <file>]",
-			"        [--command-display full|name|none] -- <command> [args...]",
+			"        [--command-display full|name|none] [--lock <name|path>] [--no-overlap]",
+			"        -- <command> [args...]",
 		},
 		options: []optionDoc{
 			{"--dir <dir>", "cli.log_history.option.dir"},
@@ -881,6 +882,8 @@ var commandDocs = []commandDoc{
 			{"--restart-delay 5s", "command.log.option.restart_delay"},
 			{"--timeout 0s", "command.log.option.timeout"},
 			{"--kill-after 5s", "command.log.option.kill_after"},
+			{"--lock <name|path>", "command.log.option.lock"},
+			{"--no-overlap", "command.log.option.no_overlap"},
 		},
 		subcommands: []subcommandDoc{
 			{"run", "edc log -- <command> [args...]"},
@@ -890,6 +893,7 @@ var commandDocs = []commandDoc{
 		examples: []string{
 			"edc log -- ls -l /tmp",
 			"edc log --restart on-failure -- /path/to/job",
+			"edc log --lock backup --no-overlap -- /path/to/backup",
 			"edc log history",
 			"edc log history --failed ls -l /tmp",
 			"edc log prune --older-than 30d --dry-run",

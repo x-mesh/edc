@@ -355,7 +355,7 @@ curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web
 
 ### Run serve as a service
 
-Use `edc top serve install` to start serve at boot and keep it running. It takes the options of `edc top serve`.
+Use `edc top serve install` to start serve as a service and keep it running. On Linux, it starts at boot. On macOS, it starts when the user logs in. It takes the options of `edc top serve`.
 
 | OS | Service | File | Records | Log |
 |---|---|---|---|---|
@@ -372,6 +372,7 @@ edc top serve uninstall              # macOS: run as the user, not with sudo
 - install always records. Give `-w <path>` to use another database. The unit holds absolute paths, because the service does not know the shell directory or `HOME`.
 - If the token file is not there, install writes a new random token with mode 0600 and does not show the value. An existing token file stays.
 - `edc top --group` reads all hosts with one token file. If you read hosts together, put the same token on each host before install.
+- `--listen` must name a fixed port. install refuses port 0.
 - install waits until the service runs and the port is open. If serve stops, install exits 1 and names the log.
 - If you run install again, it writes the new file and restarts the service.
 - On Linux, serve does not restart after exit status 2, the status of an option or token error. On macOS, launchd starts it again after 10 seconds.

@@ -41,6 +41,8 @@ topserve:
       no_systemd: "this host does not run systemd"
       root: "installing the Linux service needs root. Run it with sudo, or use -n to see the plan."
       darwin_root: "on macOS, run install as the user who owns the agent, not as root"
+      home: "edc could not find the home directory, so it cannot place the LaunchAgent"
+      port: "install needs a fixed port in --listen, not port 0"
       unsupported: "service install supports Linux with systemd and macOS only"
       gui: "launchd has no login session for user %d. Log in to the Mac, then run install again."
       value: "a value holds a line break or a control character: %q"

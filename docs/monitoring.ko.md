@@ -321,7 +321,7 @@ curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web
 
 ### serve를 service로 실행
 
-`edc top serve install`은 serve가 부팅 때 시작되고 계속 돌도록 등록합니다. `edc top serve`의 옵션을 그대로 받습니다.
+`edc top serve install`은 serve를 service로 등록해 계속 돌게 합니다. Linux에서는 부팅 때, macOS에서는 사용자가 로그인할 때 시작됩니다. `edc top serve`의 옵션을 그대로 받습니다.
 
 | OS | service | 파일 | 기록 | log |
 |---|---|---|---|---|
@@ -338,6 +338,7 @@ edc top serve uninstall              # macOS는 sudo 없이 사용자로 실행
 - install은 늘 기록합니다. 다른 DB를 쓰려면 `-w <경로>`를 줍니다. service는 셸의 작업 디렉터리와 `HOME`을 모르므로 unit에는 절대 경로를 씁니다.
 - token 파일이 없으면 install이 권한 0600으로 무작위 token을 새로 쓰고, 값은 보이지 않습니다. 이미 있는 token 파일은 그대로 씁니다.
 - `edc top --group`은 token 파일 하나로 모든 호스트를 읽습니다. 여러 호스트를 함께 읽으려면 install 전에 각 호스트에 같은 token을 둡니다.
+- `--listen`에는 정해진 port를 줍니다. install은 port 0을 거절합니다.
 - install은 service가 돌고 port가 열릴 때까지 기다립니다. serve가 멈추면 install은 종료 코드 1로 끝나고 log 위치를 알려 줍니다.
 - install을 다시 실행하면 새 파일을 쓰고 service를 다시 시작합니다.
 - Linux에서는 옵션이나 token 오류로 종료 코드 2가 나면 다시 시작하지 않습니다. macOS에서는 launchd가 10초 뒤에 다시 시작합니다.

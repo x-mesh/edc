@@ -41,6 +41,8 @@ topserve:
       no_systemd: "이 호스트는 systemd로 돌지 않습니다"
       root: "Linux service 설치에는 root가 필요합니다. sudo로 실행하거나 -n으로 계획만 보세요."
       darwin_root: "macOS에서는 root가 아니라 agent를 둘 사용자로 install을 실행하세요"
+      home: "홈 디렉터리를 찾지 못해 LaunchAgent를 둘 곳을 정할 수 없습니다"
+      port: "install에는 --listen에 정해진 port가 필요합니다. port 0은 쓸 수 없습니다"
       unsupported: "service 설치는 systemd가 있는 Linux와 macOS만 지원합니다"
       gui: "launchd에 사용자 %d의 로그인 세션이 없습니다. Mac에 로그인한 뒤 install을 다시 실행하세요."
       value: "값에 줄바꿈이나 제어 문자가 있습니다: %q"

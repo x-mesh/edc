@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,15 +62,24 @@ func newTopServeInstallHost() (topServeInstallHost, error) {
 			}
 			return err
 		}}
+	return host, host.setPaths(home)
+}
+
+// setPaths는 OS별 파일 위치를 정한다. macOS의 LaunchAgent는 사용자의 홈 아래에 두므로 홈을 모르면 멈춘다.
+// 상대 경로로 이어 가면 install한 디렉터리 아래에 쓰게 된다.
+func (host *topServeInstallHost) setPaths(home string) error {
 	switch host.goos {
 	case "linux":
 		host.servicePath, host.stateDir = "/etc/systemd/system/"+topServeUnitName, "/var/lib/edc"
 	case "darwin":
+		if !filepath.IsAbs(home) {
+			return fmt.Errorf("%s", T("topserve.install.error.home"))
+		}
 		host.servicePath = filepath.Join(home, "Library", "LaunchAgents", topServeLaunchdLabel+".plist")
 		host.stateDir = filepath.Join(home, "Library", "Application Support", "edc")
 		host.logPath = filepath.Join(home, "Library", "Logs", "edc", "top-serve.log")
 	}
-	return host, nil
+	return nil
 }
 
 func topServeTerminalConfirm(detail, question string) (bool, error) {
@@ -202,6 +212,10 @@ func topServeLocalAddress(listen string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// port 0은 serve가 고른 port를 install이 알 수 없어, 시작했는지 확인하지 못한다.
+	if number, err := strconv.Atoi(port); err == nil && number == 0 {
+		return "", fmt.Errorf("%s", T("topserve.install.error.port"))
+	}
 	ip := net.ParseIP(hostPart)
 	if hostPart == "" || (ip != nil && ip.IsUnspecified()) {
 		hostPart = "127.0.0.1"
@@ -320,7 +334,7 @@ func runTopServeInstall(args []string, host topServeInstallHost) int {
 	}
 	address, err := topServeLocalAddress(options.listen)
 	if err != nil {
-		fmt.Fprintln(host.stderr, T("topserve.error.listen", err))
+		fmt.Fprintln(host.stderr, err)
 		return 2
 	}
 	_, err = readTopServeToken(options.tokenFile)

@@ -278,6 +278,59 @@ func TestTopServeInstallDarwinNeedsALoginSession(t *testing.T) {
 	}
 }
 
+func TestTopServeInstallNeedsAFixedPort(t *testing.T) {
+	for _, listen := range []string{":0", "127.0.0.1:0"} {
+		fake := &topServeFakeHost{state: "active"}
+		host, _, stderr := fake.host(t, "linux")
+		if code := runTopServeInstall(topServeInstallArgs(t.TempDir(), "--yes", "--listen", listen), host); code != 2 || !strings.Contains(stderr.String(), "fixed port") {
+			t.Fatalf("%s: exit %d: %s", listen, code, stderr)
+		}
+		if _, err := os.Lstat(host.servicePath); !errors.Is(err, os.ErrNotExist) || len(fake.calls) != 0 {
+			t.Fatalf("%s: unit %v, calls %v", listen, err, fake.calls)
+		}
+	}
+}
+
+func TestTopServeInstallPathsNeedAHome(t *testing.T) {
+	for _, home := range []string{"", "relative"} {
+		host := topServeInstallHost{goos: "darwin"}
+		if err := host.setPaths(home); err == nil {
+			t.Fatalf("home %q: paths %q %q", home, host.servicePath, host.stateDir)
+		}
+	}
+	host := topServeInstallHost{goos: "darwin"}
+	if err := host.setPaths("/Users/a"); err != nil || host.servicePath != "/Users/a/Library/LaunchAgents/"+topServeLaunchdLabel+".plist" {
+		t.Fatalf("%v %s", err, host.servicePath)
+	}
+	host = topServeInstallHost{goos: "linux"}
+	if err := host.setPaths(""); err != nil || host.stateDir != "/var/lib/edc" {
+		t.Fatalf("linux without home: %v %s", err, host.stateDir)
+	}
+}
+
+func TestTopServeUninstallDarwin(t *testing.T) {
+	for _, loaded := range []bool{true, false} {
+		fake := &topServeFakeHost{loaded: loaded}
+		host, _, stderr := fake.host(t, "darwin")
+		os.MkdirAll(filepath.Dir(host.servicePath), 0o755)
+		os.WriteFile(host.servicePath, []byte("<plist/>\n"), 0o644)
+		if code := runTopServeUninstall([]string{"--yes"}, host); code != 0 {
+			t.Fatalf("loaded %v: exit %d: %s", loaded, code, stderr)
+		}
+		target := "launchctl print gui/501/" + topServeLaunchdLabel
+		want := target
+		if loaded {
+			want = target + "|launchctl bootout gui/501/" + topServeLaunchdLabel + "|" + target
+		}
+		if got := strings.Join(fake.calls, "|"); got != want {
+			t.Fatalf("loaded %v: calls %s", loaded, got)
+		}
+		if _, err := os.Lstat(host.servicePath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("plist left: %v", err)
+		}
+	}
+}
+
 func TestTopServeUninstall(t *testing.T) {
 	fake := &topServeFakeHost{state: "active"}
 	host, stdout, _ := fake.host(t, "linux")

@@ -184,7 +184,11 @@ _edc() {
           ;;
         top)
           if [[ $words[2] == setup ]] && (( CURRENT > 2 )); then return 1; fi
-          if [[ $words[2] == serve ]] && (( CURRENT > 2 )) && [[ $words[3] == (install|uninstall) ]]; then
+          if [[ $words[2] == serve ]] && (( CURRENT > 3 )) && [[ $words[3] == uninstall ]]; then
+            _arguments '(-n --dry-run)'{-n,--dry-run}'[바꾸지 않고 계획만 출력]' '--yes[확인 생략]'
+            return
+          fi
+          if [[ $words[2] == serve ]] && (( CURRENT > 3 )) && [[ $words[3] == install ]]; then
             _arguments '(-n --dry-run)'{-n,--dry-run}'[바꾸지 않고 계획만 출력]' '--yes[확인 생략]' '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록 경로]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
             return
           fi

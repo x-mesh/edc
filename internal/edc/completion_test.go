@@ -102,6 +102,29 @@ func TestCompletionGroupsUsesConfiguredInventory(t *testing.T) {
 	}
 }
 
+func TestBashCodecCompletion(t *testing.T) {
+	dir := t.TempDir()
+	name := "sample file.gz"
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ words, want string }{
+		{`(edc compress sam)`, name},
+		{`(edc decompress sam)`, name},
+		{`(edc decompress -o sam)`, name},
+		{`(edc compress --z)`, "--zstd"},
+		{`(edc decompress --z)`, ""},
+	} {
+		script := bashCompletion + "\nCOMP_WORDS=" + test.words + "\nCOMP_CWORD=$((${#COMP_WORDS[@]}-1))\n_edc\nprintf '%s\\n' \"${COMPREPLY[@]}\"\n"
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil || strings.TrimSuffix(string(out), "\n") != test.want {
+			t.Fatalf("%s: got %q, %v, want %q", test.words, out, err, test.want)
+		}
+	}
+}
+
 func TestBashHistoryCompletionHonorsArgumentBoundary(t *testing.T) {
 	for _, row := range []struct {
 		words      string

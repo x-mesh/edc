@@ -252,7 +252,65 @@ func newTopServeServer(handler http.Handler) *http.Server {
 	}
 }
 
+// topServeSettings는 serve 옵션을 검사한 결과다. install도 같은 검사를 거쳐, 등록한 service가 옵션 오류로 시작하자마자 끝나지 않게 한다.
+type topServeSettings struct {
+	given          map[string]bool
+	recordInterval time.Duration
+	retain         time.Duration
+}
+
+func checkTopServeOptions(set *flag.FlagSet, options *topServeFlags, writePath string) (topServeSettings, bool) {
+	settings := topServeSettings{given: map[string]bool{}}
+	set.Visit(func(option *flag.Flag) { settings.given[option.Name] = true })
+	given := settings.given
+	if options.interval < topMinInterval {
+		fmt.Fprintln(os.Stderr, T("observe.top.interval_minimum", topMinInterval))
+		return settings, false
+	}
+	if (options.tlsCert == "") != (options.tlsKey == "") {
+		fmt.Fprintln(os.Stderr, T("topserve.error.tls_pair"))
+		return settings, false
+	}
+	if (given["write"] || given["w"]) && (writePath == "" || writePath == "-") {
+		fmt.Fprintln(os.Stderr, T("history.error.path"))
+		return settings, false
+	}
+	for _, name := range []string{"record-interval", "record-top", "retain"} {
+		if given[name] && writePath == "" {
+			fmt.Fprintln(os.Stderr, T("topserve.error.needs_write", "--"+name))
+			return settings, false
+		}
+	}
+	recordInterval, ok := topServeRecordEvery(options.interval, options.recordInterval, given["record-interval"])
+	if !ok {
+		fmt.Fprintln(os.Stderr, T("topserve.error.record_interval"))
+		return settings, false
+	}
+	if options.recordTop < 0 || options.recordTop > topServeMaxTop {
+		fmt.Fprintln(os.Stderr, T("topserve.error.record_top", topServeMaxTop))
+		return settings, false
+	}
+	retain, err := parseLogAge(options.retain)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, T("observe.top.retain_invalid"))
+		return settings, false
+	}
+	settings.recordInterval, settings.retain = recordInterval, retain
+	return settings, true
+}
+
 func runTopServe(args []string, version string) int {
+	if len(args) > 0 && (args[0] == "install" || args[0] == "uninstall") {
+		host, err := newTopServeInstallHost()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if args[0] == "install" {
+			return runTopServeInstall(args[1:], host)
+		}
+		return runTopServeUninstall(args[1:], host)
+	}
 	set, options := newTopServeFlagSet()
 	args, defaultWrite := normalizeTopWriteArgs(args, set)
 	if err := set.Parse(args); err != nil {
@@ -260,14 +318,6 @@ func runTopServe(args []string, version string) int {
 	}
 	if set.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, T("topserve.usage"))
-		return 2
-	}
-	if options.interval < topMinInterval {
-		fmt.Fprintln(os.Stderr, T("observe.top.interval_minimum", topMinInterval))
-		return 2
-	}
-	if (options.tlsCert == "") != (options.tlsKey == "") {
-		fmt.Fprintln(os.Stderr, T("topserve.error.tls_pair"))
 		return 2
 	}
 	writePath := options.write
@@ -279,32 +329,11 @@ func runTopServe(args []string, version string) int {
 		}
 		writePath = path
 	}
-	given := map[string]bool{}
-	set.Visit(func(option *flag.Flag) { given[option.Name] = true })
-	if (given["write"] || given["w"]) && (writePath == "" || writePath == "-") {
-		fmt.Fprintln(os.Stderr, T("history.error.path"))
-		return 2
-	}
-	for _, name := range []string{"record-interval", "record-top", "retain"} {
-		if given[name] && writePath == "" {
-			fmt.Fprintln(os.Stderr, T("topserve.error.needs_write", "--"+name))
-			return 2
-		}
-	}
-	recordInterval, ok := topServeRecordEvery(options.interval, options.recordInterval, given["record-interval"])
+	settings, ok := checkTopServeOptions(set, options, writePath)
 	if !ok {
-		fmt.Fprintln(os.Stderr, T("topserve.error.record_interval"))
 		return 2
 	}
-	if options.recordTop < 0 || options.recordTop > topServeMaxTop {
-		fmt.Fprintln(os.Stderr, T("topserve.error.record_top", topServeMaxTop))
-		return 2
-	}
-	retain, err := parseLogAge(options.retain)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, T("observe.top.retain_invalid"))
-		return 2
-	}
+	recordInterval, retain := settings.recordInterval, settings.retain
 	token, err := readTopServeToken(options.tokenFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

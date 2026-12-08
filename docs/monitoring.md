@@ -353,9 +353,30 @@ The reply has `schema_version`, `name`, `from`, `to`, and `samples`. Each sample
 curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'
 ```
 
-Limits of this version:
+### Run serve as a service
 
-- No service install. Start `edc top serve` with your own supervisor.
+Use `edc top serve install` to start serve at boot and keep it running. It takes the options of `edc top serve`.
+
+| OS | Service | File | Records | Log |
+|---|---|---|---|---|
+| Linux | systemd unit, run as root | `/etc/systemd/system/edc-top-serve.service` | `/var/lib/edc/top.db` | `journalctl -u edc-top-serve.service` |
+| macOS | LaunchAgent of the user | `~/Library/LaunchAgents/org.x-mesh.edc.top-serve.plist` | `~/Library/Application Support/edc/top.db` | `~/Library/Logs/edc/top-serve.log` |
+
+```bash
+sudo edc top serve install -n        # show the unit and the steps, change nothing
+sudo edc top serve install --name web-1
+edc top serve uninstall              # macOS: run as the user, not with sudo
+```
+
+- install shows the service file and asks before the change. `--yes` does not ask. `-n` changes nothing.
+- install always records. Give `-w <path>` to use another database. The unit holds absolute paths, because the service does not know the shell directory or `HOME`.
+- If the token file is not there, install writes a new random token with mode 0600 and does not show the value. An existing token file stays.
+- `edc top --group` reads all hosts with one token file. If you read hosts together, put the same token on each host before install.
+- install waits until the service runs and the port is open. If serve stops, install exits 1 and names the log.
+- If you run install again, it writes the new file and restarts the service.
+- On Linux, serve does not restart after exit status 2, the status of an option or token error. On macOS, launchd starts it again after 10 seconds.
+- On macOS, the agent runs while the user is logged in. Over SSH with no login session, install stops before it writes a file.
+- uninstall stops the service and removes the file. The token file and the records stay.
 
 ## Filter processes in top
 

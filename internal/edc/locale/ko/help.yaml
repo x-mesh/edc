@@ -214,6 +214,7 @@ command:
       - "--tls-cert와 --tls-key가 없으면 token과 데이터가 암호화되지 않습니다."
       - "--group은 같은 token 파일을 읽습니다. 다른 파일은 --token-file로 지정합니다."
       - "serve -w는 10초마다 표본 하나와 CPU와 메모리 순위에서 각각 상위 프로세스 20개를 기록하고, 기록한 run을 7일 뒤에 지웁니다."
+      - "edc top serve install은 serve를 Linux에서는 systemd unit(root)으로, macOS에서는 LaunchAgent로 등록하고 top.db에 기록합니다. uninstall은 등록을 지웁니다."
   watch:
     summary: "HTTP·파일 변경 관측과 조건별 action 실행"
     sub:

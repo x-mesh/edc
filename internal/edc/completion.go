@@ -184,6 +184,14 @@ _edc() {
           ;;
         top)
           if [[ $words[2] == setup ]] && (( CURRENT > 2 )); then return 1; fi
+          if [[ $words[2] == serve ]] && (( CURRENT > 2 )) && [[ $words[3] == (install|uninstall) ]]; then
+            _arguments '(-n --dry-run)'{-n,--dry-run}'[바꾸지 않고 계획만 출력]' '--yes[확인 생략]' '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록 경로]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
+            return
+          fi
+          if [[ $words[2] == serve ]] && (( CURRENT == 3 )) && [[ $PREFIX != -* ]]; then
+            _arguments '1::subcommand:(install uninstall)'
+            return
+          fi
           if [[ $words[2] == serve ]] && (( CURRENT > 2 )); then
             _arguments '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
             return
@@ -544,6 +552,9 @@ _edc() {
         --columns) COMPREPLY=($(compgen -W "all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+" -- "$cur")); return ;;
       esac
       if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then COMPREPLY=($(compgen -W "setup serve" -- "$cur")); return; fi
+      if [[ ${COMP_WORDS[2]} == serve && $COMP_CWORD -eq 3 && $cur != -* ]]; then COMPREPLY=($(compgen -W "install uninstall" -- "$cur")); return; fi
+      if [[ ${COMP_WORDS[2]} == serve && ${COMP_WORDS[3]} == uninstall ]]; then COMPREPLY=($(compgen -W "-n --dry-run --yes" -- "$cur")); return; fi
+      if [[ ${COMP_WORDS[2]} == serve && ${COMP_WORDS[3]} == install ]]; then COMPREPLY=($(compgen -W "-n --dry-run --yes --listen --token-file --name --interval --tls-cert --tls-key -w --write --record-interval --record-top --retain" -- "$cur")); return; fi
       if [[ ${COMP_WORDS[2]} == serve ]]; then COMPREPLY=($(compgen -W "--listen --token-file --name --interval --tls-cert --tls-key -w --write --record-interval --record-top --retain" -- "$cur")); return; fi
       COMPREPLY=($(compgen -W "--group --inventory --token-file --port --ca --interactive --interval --count --auto-record --retain --top --sort --full --no-header --process --split --view --panels --columns --interface -d --detail --ebpf -w --write --json" -- "$cur")) ;;
     history)

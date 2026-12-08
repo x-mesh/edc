@@ -1,0 +1,16 @@
+topserve:
+  usage: "사용법: edc top serve [--listen :9797] [--token-file <경로>] [--name <이름>] [--interval <시간>] [--tls-cert <파일> --tls-key <파일>] [-w [DB]]"
+  option:
+    listen: "수신할 주소, 기본값은 모든 인터페이스의 9797 포트"
+    token_file: "접근 토큰이 든 파일, 권한은 0600"
+    name: "모든 표본에 적을 호스트 이름, 기본값은 호스트 이름"
+    tls_cert: "TLS 인증서 파일, --tls-key와 함께 지정"
+    tls_key: "TLS 개인 키 파일, --tls-cert와 함께 지정"
+  error:
+    tls_pair: "--tls-cert와 --tls-key는 함께 지정해야 합니다"
+    token_hint: "토큰 파일은 다음으로 만들 수 있습니다: umask 077; head -c 32 /dev/urandom | base64 > %s"
+    cert: "edc가 TLS 인증서를 읽지 못했습니다: %v"
+    listen: "edc가 주소를 열지 못했습니다: %v"
+    serve: "서버가 멈췄습니다: %v"
+  listening: "%s에서 수신 중"
+  plaintext: "TLS 없음: 토큰과 데이터가 암호화되지 않고 전송됩니다"

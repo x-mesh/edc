@@ -11,7 +11,7 @@ import (
 
 func TestCompletionScriptsCoverCommandsAndRemoteFlags(t *testing.T) {
 	for name, script := range map[string]string{"zsh": zshCompletion, "bash": bashCompletion} {
-		for _, expected := range []string{"remote", "--dry-run", "--list", "--min-days", "--expect-status", "report", "diff", "edc completion groups", "log", "--stream", "--command-display", "--lock", "--no-overlap", "stdout stderr", "full name none"} {
+		for _, expected := range []string{"remote", "--dry-run", "--list", "--min-days", "--expect-status", "report", "diff", "edc completion groups", "log", "--stream", "--command-display", "--lock", "--no-overlap", "--max-size", "--keep-files", "--restart", "--max-restarts", "--restart-delay", "--kill-after", "never on-failure always", "stdout stderr both", "full name none"} {
 			if !strings.Contains(script, expected) {
 				t.Fatalf("%s completion does not mention %q", name, expected)
 			}
@@ -146,6 +146,16 @@ func TestBashPathAndOptionCompletion(t *testing.T) {
 		{`(edc log --no)`, "--no-overlap"},
 		{`(edc log --lock "sample f")`, name},
 		{`(edc log --lock x -- --no)`, ""},
+		{`(edc log --max-s)`, "--max-size"},
+		{`(edc log --ke)`, "--keep-files"},
+		{`(edc log --restart-d)`, "--restart-delay"},
+		{`(edc log --max-r)`, "--max-restarts"},
+		{`(edc log --ti)`, "--timeout"},
+		{`(edc log --ki)`, "--kill-after"},
+		{`(edc log --restart on)`, "on-failure"},
+		{`(edc log --stream b)`, "both"},
+		{`(edc log --timeout "")`, ""},
+		{`(edc log --max-size "")`, ""},
 		{`(edc log history --ke)`, "--key"},
 		{`(edc history log --ke)`, "--key"},
 		{`(edc history log --file "sample f")`, name},

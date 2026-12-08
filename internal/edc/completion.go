@@ -185,7 +185,7 @@ _edc() {
         top)
           if [[ $words[2] == setup ]] && (( CURRENT > 2 )); then return 1; fi
           if [[ $words[2] == serve ]] && (( CURRENT > 2 )); then
-            _arguments '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files'
+            _arguments '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
             return
           fi
           _arguments '1::subcommand:(setup serve)' '--group[inventory group의 top serve를 읽음]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '--token-file[토큰 파일]:path:_files' '--port[top serve port]:port' '--ca[serve 인증서 CA PEM]:path:_files' '--interval[sampling interval]:duration' '--count[출력 row 수]:count' '--auto-record[이상 감지 시 기록]' '--retain[이력 보존 기간]:age' '--top[표시할 process 수]:count' '--sort[process 정렬]:order:(cpu mem)' '--full[전체 명령줄]' '--interactive[NO_COLOR에서도 터미널 대시보드]' '--no-header[header 생략]' '--process[process filter]:filter' '--split=-[박스 화면, =all은 전체]::views:(all none cpu mem disk net psi)' '--interface[net 값에 더할 interface]:interfaces:(all physical)' '--view[처음 보기]:view:(all cpu memory disk network pressure split)' '--panels[표 아래 패널]:panels:(none cpu mem disk net psi ai events)' '--columns[all 보기 열 그룹, +는 자세히]:columns:(all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+)' '(-d --detail)'{-d,--detail}'[eBPF details]' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--json[sample당 한 줄 JSON 출력 경로]:path:_files'
@@ -544,7 +544,7 @@ _edc() {
         --columns) COMPREPLY=($(compgen -W "all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+" -- "$cur")); return ;;
       esac
       if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then COMPREPLY=($(compgen -W "setup serve" -- "$cur")); return; fi
-      if [[ ${COMP_WORDS[2]} == serve ]]; then COMPREPLY=($(compgen -W "--listen --token-file --name --interval --tls-cert --tls-key -w --write" -- "$cur")); return; fi
+      if [[ ${COMP_WORDS[2]} == serve ]]; then COMPREPLY=($(compgen -W "--listen --token-file --name --interval --tls-cert --tls-key -w --write --record-interval --record-top --retain" -- "$cur")); return; fi
       COMPREPLY=($(compgen -W "--group --inventory --token-file --port --ca --interactive --interval --count --auto-record --retain --top --sort --full --no-header --process --split --view --panels --columns --interface -d --detail --ebpf -w --write --json" -- "$cur")) ;;
     history)
       local history_commands="list top process overview export trend growth prune log"

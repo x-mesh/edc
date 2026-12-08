@@ -213,6 +213,7 @@ command:
       - "serve API は読み取り専用です。GET /v1/sample と GET /v1/stream だけに応答します。"
       - "--tls-cert と --tls-key がないと、token とデータは暗号化されません。"
       - "--group は同じ token ファイルを読みます。別のファイルは --token-file で指定します。"
+      - "serve -wは10秒ごとにサンプル1件とCPUとメモリの順位からそれぞれ上位プロセス20件を記録し、記録したrunを7日後に削除します。"
   watch:
     summary: "HTTP・ファイル変更の観測と条件付きaction実行"
     sub:

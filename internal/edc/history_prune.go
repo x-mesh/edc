@@ -16,8 +16,10 @@ import (
 // 공간을 알리고, --vacuum일 때만 파일을 줄인다.
 
 type historyPruneOptions struct {
-	olderThan           time.Duration
-	command             string
+	olderThan time.Duration
+	command   string
+	// source가 있으면 payload의 source가 같은 실행만 고른다.
+	source              string
 	dryRun, yes, vacuum bool
 }
 
@@ -182,6 +184,10 @@ func planHistoryPrune(db historyPruneReader, options historyPruneOptions, now ti
 	if options.command != "" {
 		query += " AND r.command = ?"
 		values = append(values, options.command)
+	}
+	if options.source != "" {
+		query += " AND json_extract(r.payload, '$.source') = ?"
+		values = append(values, options.source)
 	}
 	rows, err := db.Query(query+" ORDER BY r.started_ns", values...)
 	if err != nil {

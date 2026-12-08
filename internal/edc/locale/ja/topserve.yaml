@@ -1,16 +1,22 @@
 topserve:
-  usage: "使い方: edc top serve [--listen :9797] [--token-file <パス>] [--name <名前>] [--interval <時間>] [--tls-cert <ファイル> --tls-key <ファイル>] [-w [DB]]"
+  usage: "使い方: edc top serve [--listen :9797] [--token-file <パス>] [--name <名前>] [--interval <時間>] [--tls-cert <ファイル> --tls-key <ファイル>] [-w [DB] [--record-interval <時間>] [--record-top <n>] [--retain <期間>]]"
   option:
     listen: "待ち受けるアドレス。既定は全インターフェースの9797番ポート"
     token_file: "アクセストークンを入れたファイル。権限は0600"
     name: "すべてのサンプルに書くホスト名。既定はホスト名"
     tls_cert: "TLS証明書ファイル。--tls-keyと一緒に指定"
     tls_key: "TLS秘密鍵ファイル。--tls-certと一緒に指定"
+    record_interval: "-wと一緒に指定。記録するサンプルの間隔。既定は10s"
+    record_top: "-wと一緒に指定。CPU順位とメモリ順位からそれぞれ記録するプロセス数。既定は20、0は記録なし"
+    retain: "-wと一緒に指定。serveが記録したrunを削除するまでの期間。既定は7d"
   error:
     tls_pair: "--tls-certと--tls-keyは一緒に指定してください"
     token_hint: "トークンファイルは次で作れます: umask 077; head -c 32 /dev/urandom | base64 > %s"
     cert: "edcがTLS証明書を読み込めませんでした: %v"
     listen: "edcがアドレスを開けませんでした: %v"
     serve: "サーバーが停止しました: %v"
+    needs_write: "%s には --write が必要です"
+    record_interval: "--record-intervalは--intervalより短くできません"
+    record_top: "--record-topは0から%dまでです"
   listening: "%s で待ち受け中"
   plaintext: "TLSなし: トークンとデータは暗号化されずに送られます"

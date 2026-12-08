@@ -294,11 +294,20 @@ terminal에서는 목록으로 엽니다. `s`로 정렬, `/`로 필터, `q`로 �
 | `schema_mismatch` | host의 `schema_version`이 다릅니다. |
 | `invalid` | 본문이 올바른 sample이 아닙니다. |
 
+`serve`는 `-w`를 줄 때만 SQLite에 기록합니다. 이 기록은 `edc top -w`의 기록보다 작습니다.
+
+| 옵션 | 기본값 | 동작 |
+|---|---|---|
+| `--record-interval` | `10s` | 간격마다 sample 하나를 씁니다. host 값은 그 간격의 평균이고, process 값은 마지막 sampling 간격의 값입니다. |
+| `--record-top` | `20` | CPU 순위와 memory 순위에서 각각 위쪽 process를 씁니다. `0`이면 process를 쓰지 않습니다. |
+| `--retain` | `7d` | 하루마다 새 run을 열고, `serve`가 기록한 run 중 이 기간이 지난 것을 지웁니다. `edc top -w`의 run은 지우지 않습니다. |
+
+이 옵션들은 `-w`가 있어야 합니다. `--record-interval`은 `--interval`보다 짧을 수 없습니다. process 하나를 따라가는 `edc history` 화면에는 그 process가 순위 안에 든 sample만 나옵니다.
+
 이 버전의 제한은 다음과 같습니다.
 
 - 기간 조회가 없습니다. 요청마다 최신 sample 하나를 돌려줍니다.
 - service 설치가 없습니다. `edc top serve`는 직접 supervisor로 실행합니다.
-- `serve`는 `-w`를 줄 때만 SQLite에 기록합니다.
 
 ## Top process 필터
 

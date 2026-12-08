@@ -318,7 +318,7 @@ edc top --group web
 edc top --group web --count 1 --json -
 ```
 
-In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. With `--count` or `--json`, edc prints one row for each host and sample. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
+In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. With `--count` or `--json`, edc prints one row for each host in each round. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
 
 | State | Meaning |
 |---|---|
@@ -328,6 +328,28 @@ In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q`
 | `not_ready` | The host has no sample yet. |
 | `schema_mismatch` | The host uses another `schema_version`. |
 | `invalid` | The body is not a valid sample. |
+
+To read the recorded samples of a period, add `--since`, or `--from` and `--to`, to `--group`. Each host must run serve with `-w`.
+
+```bash
+edc top --group web --since 6h
+edc top --group web --from 2026-12-08T00:00:00Z --to 2026-12-08T06:00:00Z --json -
+```
+
+`--since` reads the last period up to now. `--from` and `--to` take RFC3339 times. Without `--from`, the period starts 1 hour before `--to`. Without `--to`, the period ends now. You cannot use `--since` with `--from` or `--to`. You cannot use `--count`, `--interval`, `--interactive`, `--top`, or `--sort` with a period.
+
+The table shows one row for each host. `SAMPLES` is the number of samples. The other columns show the average and the maximum for the period. `DISK` adds read and write, and `NET` adds in and out. The average is the mean of the samples. It does not use the window of each sample.
+
+With `--json`, edc writes one line for each sample as it reads the samples: `{"host", "state": "ok", "sample"}`. The sample has the fields of `/v1/history`. If a host fails, edc writes one more line for that host with `state` and `detail`.
+
+edc reads a maximum of 10000 samples from each host. Use `--limit` to change this number. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. To read the remaining samples, run the command again with `--from` set to `next`.
+
+The exit code is 0 if each host is `ok` or `truncated`, and 1 if not. A period adds these states:
+
+| State | Meaning |
+|---|---|
+| `no_history` | The host answered 404 for `/v1/history`. Serve runs without `-w`, or the edc on the host is older. |
+| `truncated` | edc stopped at `--limit` samples. |
 
 `serve` records to SQLite only with `-w`. This record is smaller than the record of `edc top -w`.
 

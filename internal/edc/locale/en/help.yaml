@@ -198,6 +198,10 @@ command:
       token_file: "token file, default is top-serve.token next to the config"
       port: "port of edc top serve on each host, default 9797"
       ca: "PEM file of the CA that signed the serve certificate, enables https"
+      since: "with --group, read the recorded samples of this last period, such as 1h"
+      from: "with --group, start of the recorded period (RFC3339), default --to minus 1h"
+      to: "with --group, end of the recorded period (RFC3339), default now"
+      limit: "with --since, --from, or --to, the most samples to read from each host"
       write: "append to SQLite; omit path for the default DB"
       auto_record: "record load, swap out, or memory pressure spikes"
       retain: "while recording, delete top runs idle longer than this (30d, 2w)"
@@ -213,6 +217,7 @@ command:
       - "The serve API is read-only. It answers GET /v1/sample and GET /v1/stream, and GET /v1/history with -w."
       - "Without --tls-cert and --tls-key, the token and the data are not encrypted."
       - "--group reads the same token file. Use --token-file to point to another file."
+      - "--group with --since, --from, or --to reads the records of serve -w: one row per host with the average and the maximum."
       - "serve -w records one sample each 10s with the top 20 processes by CPU and by memory, and deletes its runs after 7 days."
       - "edc top serve install registers serve as a systemd unit on Linux (root) or a LaunchAgent on macOS, and records to top.db. uninstall removes it."
   watch:

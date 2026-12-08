@@ -198,6 +198,10 @@ command:
       token_file: "token ファイル、既定は設定の隣の top-serve.token"
       port: "各 host の edc top serve の port、既定は 9797"
       ca: "serve 証明書に署名した CA の PEM ファイル、https を有効にする"
+      since: "--group で直近のこの期間の記録を読む、例: 1h"
+      from: "--group で読む記録の開始 (RFC3339)、既定は --to の 1 時間前"
+      to: "--group で読む記録の終了 (RFC3339)、既定は現在"
+      limit: "--since、--from、--to で各ホストから読む最大サンプル数"
       write: "SQLite に追記、path 省略時は既定 DB"
       auto_record: "高負荷・swap out・メモリ圧迫で5分前から自動記録"
       retain: "記録中、この期間より長く動きのない top 実行を削除 (30d, 2w)"
@@ -213,6 +217,7 @@ command:
       - "serve API は読み取り専用です。GET /v1/sample と GET /v1/stream に応答し、-w があれば GET /v1/history にも応答します。"
       - "--tls-cert と --tls-key がないと、token とデータは暗号化されません。"
       - "--group は同じ token ファイルを読みます。別のファイルは --token-file で指定します。"
+      - "--group に --since、--from、--to を付けると serve -w の記録を読み、ホストごとに平均と最大を 1 行で表示します。"
       - "serve -wは10秒ごとにサンプル1件とCPUとメモリの順位からそれぞれ上位プロセス20件を記録し、記録したrunを7日後に削除します。"
       - "edc top serve install は serve を Linux では systemd unit (root)、macOS では LaunchAgent として登録し、top.db に記録します。uninstall は登録を削除します。"
   watch:

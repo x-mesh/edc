@@ -52,6 +52,10 @@ func runTop(args []string, version string) (code int) {
 	tokenFileValue := set.String("token-file", "", T("command.top.option.token_file"))
 	portValue := set.Int("port", topServeDefaultPort, T("command.top.option.port"))
 	caValue := set.String("ca", "", T("command.top.option.ca"))
+	sinceValue := durationFlag(set, "since", 0, T("command.top.option.since"))
+	fromValue := set.String("from", "", T("command.top.option.from"))
+	toValue := set.String("to", "", T("command.top.option.to"))
+	limitValue := set.Int("limit", topGroupHistoryLimit, T("command.top.option.limit"))
 	args, defaultWrite := normalizeTopWriteArgs(args, set)
 	if err := set.Parse(args); err != nil {
 		return 2
@@ -82,7 +86,7 @@ func runTop(args []string, version string) (code int) {
 			}
 		}
 	} else {
-		for _, name := range []string{"inventory", "token-file", "port", "ca"} {
+		for _, name := range []string{"inventory", "token-file", "port", "ca", "since", "from", "to", "limit"} {
 			if given[name] {
 				fmt.Fprintln(os.Stderr, T("observe.top.group_needed", "--"+name))
 				return 2
@@ -91,6 +95,37 @@ func runTop(args []string, version string) (code int) {
 	}
 	if *portValue < 1 || *portValue > 65535 {
 		fmt.Fprintln(os.Stderr, T("observe.top.port_invalid"))
+		return 2
+	}
+	history := given["since"] || given["from"] || given["to"]
+	var historyFrom, historyTo time.Time
+	if *groupValue != "" && history {
+		for _, name := range topGroupHistoryConflicts {
+			if given[name] {
+				fmt.Fprintln(os.Stderr, T("observe.top.history_conflict", "--"+name))
+				return 2
+			}
+		}
+		if given["since"] && (given["from"] || given["to"]) {
+			fmt.Fprintln(os.Stderr, T("observe.top.since_conflict"))
+			return 2
+		}
+		if given["since"] && *sinceValue <= 0 {
+			fmt.Fprintln(os.Stderr, T("observe.top.since_minimum"))
+			return 2
+		}
+		if *limitValue < 1 {
+			fmt.Fprintln(os.Stderr, T("observe.top.limit_minimum"))
+			return 2
+		}
+		var err error
+		historyFrom, historyTo, err = topGroupHistoryRange(*sinceValue, *fromValue, *toValue, time.Now())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, T("history.error.time"))
+			return 2
+		}
+	} else if *groupValue != "" && given["limit"] {
+		fmt.Fprintln(os.Stderr, T("observe.top.history_needed"))
 		return 2
 	}
 	if *groupValue != "" {
@@ -111,6 +146,7 @@ func runTop(args []string, version string) (code int) {
 			port: *portValue, interval: *interval, count: *count,
 			json: *jsonPath != "", jsonPath: *jsonPath, top: *topValue, rank: rank,
 			noHeader: *noHeader, interactive: *interactive, version: version,
+			history: history, from: historyFrom, to: historyTo, limit: *limitValue,
 		})
 	}
 	if defaultWrite {
@@ -384,6 +420,9 @@ func runTop(args []string, version string) (code int) {
 }
 
 // topGroupConflicts는 --group과 함께 쓸 수 없는 옵션이다. 검사 순서가 첫 충돌로 알릴 옵션을 정한다.
+// topGroupHistoryConflicts는 --since, --from, --to와 함께 쓸 수 없는 옵션이다. 기록된 sample에는 process 순위가 없고, 구간은 한 번만 읽는다.
+var topGroupHistoryConflicts = []string{"count", "interval", "interactive", "top", "sort"}
+
 var topGroupConflicts = []string{"process", "write", "w", "auto-record", "retain", "split", "view", "panels", "columns", "interface", "detail", "d", "ebpf", "full"}
 
 func normalizeTopWriteArgs(args []string, set *flag.FlagSet) ([]string, bool) {

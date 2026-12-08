@@ -753,6 +753,10 @@ func streamTop(ctx context.Context, writer io.Writer, options topOptions) int {
 		return 1
 	}
 	previous = options.interfaces.apply(previous, topInterfacePhysical)
+	// Linux의 process CPU는 두 번 읽은 차이라 처음 읽기는 valid가 아니다. 미리 한 번 읽어야 첫 sample에도 process가 있다.
+	if options.process || options.top > 0 {
+		processSampler.refreshNow()
+	}
 	encoder := json.NewEncoder(writer)
 	ticker := time.NewTicker(options.interval)
 	defer ticker.Stop()

@@ -269,6 +269,7 @@ edc top serve
 |---|---|
 | `/v1/sample` | `--json`과 같은 필드에 `schema_version`과 `name`을 더한 JSON sample 하나 |
 | `/v1/stream` | server-sent events, 간격마다 `sample` 이벤트 하나 |
+| `/v1/history` | 기간 안에 기록된 sample, `-w`가 있을 때만 |
 
 두 endpoint 모두 process 목록 수를 정하는 `top=N`(0~100)과 `sort=cpu|mem`을 받습니다. 다른 parameter는 400입니다. 상태 코드는 token이 틀리면 401, GET이 아니면 405, 다른 경로는 404, 첫 sample 전에는 503입니다.
 
@@ -304,9 +305,22 @@ terminal에서는 목록으로 엽니다. `s`로 정렬, `/`로 필터, `q`로 �
 
 이 옵션들은 `-w`가 있어야 합니다. `--record-interval`은 `--interval`보다 짧을 수 없습니다. process 하나를 따라가는 `edc history` 화면에는 그 process가 순위 안에 든 sample만 나옵니다.
 
+`/v1/history`는 `serve -w`가 기록한 sample을 읽습니다. `-w`가 없으면 이 경로는 404입니다.
+
+| parameter | 기본값 | 값 |
+|---|---|---|
+| `from` | `to`에서 1시간 전 | RFC 3339 시각, 포함 |
+| `to` | 지금 | RFC 3339 시각, 포함하지 않음 |
+| `limit` | `360` | 1~2000건 |
+
+응답에는 `schema_version`, `name`, `from`, `to`, `samples`가 들어갑니다. 각 sample은 `/v1/sample`의 host 필드에 그 sample이 덮는 초 단위 시간 `window_s`를 더한 모양이고, process 목록은 없습니다. `serve`가 연 run의 sample만 시간순으로 돌려줍니다. 기간 안에 sample이 더 남아 있으면 `next`에 다음 요청의 `from`으로 줄 시각이 들어갑니다. 다른 parameter, 잘못된 시각, `to`보다 늦거나 같은 `from`은 400입니다.
+
+```bash
+curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'
+```
+
 이 버전의 제한은 다음과 같습니다.
 
-- 기간 조회가 없습니다. 요청마다 최신 sample 하나를 돌려줍니다.
 - service 설치가 없습니다. `edc top serve`는 직접 supervisor로 실행합니다.
 
 ## Top process 필터

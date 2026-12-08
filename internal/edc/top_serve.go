@@ -3,6 +3,7 @@ package edc
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -365,7 +366,18 @@ func runTopServe(args []string, version string) int {
 	}
 
 	hub := newTopServeHub()
-	server := newTopServeServer(newTopServeHandler(token, hub))
+	var history *topServeHistory
+	if recording != nil {
+		db, err := openHistoryDB(writePath, false)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, T("history.error.write", err))
+			recording.recorder.Close("error")
+			return 1
+		}
+		defer db.Close()
+		history = &topServeHistory{db: db, name: name}
+	}
+	server := newTopServeServer(newTopServeHandler(token, hub, history))
 	processSampler.setCandidateLimit(topServeMaxTop)
 	defer processSampler.setCandidateLimit(0)
 
@@ -513,7 +525,8 @@ func parseTopServeQuery(raw string) (topServeQuery, bool) {
 }
 
 // newTopServeHandler는 검사를 인증, 메서드, 경로 순으로 한다. 인증 전에는 어떤 경로가 있는지도 알리지 않는다.
-func newTopServeHandler(token string, source topServeSource) http.Handler {
+// newTopServeHandler는 history가 nil이면 /v1/history를 404로 둔다. serve가 -w 없이 돌면 읽을 기록이 없다.
+func newTopServeHandler(token string, source topServeSource, history *topServeHistory) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !topServeAuthorized(r.Header.Get("Authorization"), token) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
@@ -523,6 +536,10 @@ func newTopServeHandler(token string, source topServeSource) http.Handler {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
 			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path == topServeHistoryPath && history != nil {
+			serveTopHistory(w, r, history)
 			return
 		}
 		if r.URL.Path != topServeSamplePath && r.URL.Path != topServeStreamPath {
@@ -600,4 +617,132 @@ func serveTopStream(w http.ResponseWriter, r *http.Request, source topServeSourc
 			}
 		}
 	}
+}
+
+const (
+	topServeHistoryPath    = "/v1/history"
+	topServeHistoryDefault = 360
+	topServeHistoryMax     = 2000
+	topServeHistorySpan    = time.Hour
+	topServeHistoryTimeout = 10 * time.Second
+)
+
+// topServeHistory는 serve가 -w로 쓴 DB를 읽기 전용 연결로 연다. WAL이라 읽는 동안에도 기록은 기다리지 않는다.
+type topServeHistory struct {
+	db   *sql.DB
+	name string
+}
+
+type topServeHistorySample struct {
+	topSample
+	WindowS float64 `json:"window_s"`
+}
+
+type topServeHistoryReply struct {
+	SchemaVersion int                     `json:"schema_version"`
+	Name          string                  `json:"name"`
+	From          time.Time               `json:"from"`
+	To            time.Time               `json:"to"`
+	Samples       []topServeHistorySample `json:"samples"`
+	// Next는 limit에서 끊겼을 때 다음 요청에 from으로 줄 시각이다.
+	Next *time.Time `json:"next,omitempty"`
+}
+
+type topServeHistoryQuery struct {
+	from, to time.Time
+	limit    int
+}
+
+func parseTopServeHistoryQuery(raw string, now time.Time) (topServeHistoryQuery, bool) {
+	query := topServeHistoryQuery{to: now, limit: topServeHistoryDefault}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return query, false
+	}
+	fromGiven := false
+	for key, list := range values {
+		if len(list) != 1 {
+			return query, false
+		}
+		switch key {
+		case "from", "to":
+			at, err := time.Parse(time.RFC3339Nano, list[0])
+			if err != nil {
+				return query, false
+			}
+			if key == "from" {
+				query.from, fromGiven = at, true
+			} else {
+				query.to = at
+			}
+		case "limit":
+			limit, err := strconv.Atoi(list[0])
+			if err != nil || limit < 1 || limit > topServeHistoryMax {
+				return query, false
+			}
+			query.limit = limit
+		default:
+			return query, false
+		}
+	}
+	if !fromGiven {
+		query.from = query.to.Add(-topServeHistorySpan)
+	}
+	return query, query.from.Before(query.to)
+}
+
+// read는 serve가 연 run의 sample만 시간순으로 읽는다. 같은 DB에 있는 edc top -w의 run은 간격과 process 범위가 달라 섞지 않는다.
+func (history *topServeHistory) read(ctx context.Context, query topServeHistoryQuery) (topServeHistoryReply, error) {
+	reply := topServeHistoryReply{SchemaVersion: topServeSchemaVersion, Name: history.name, From: query.from.UTC(), To: query.to.UTC(), Samples: []topServeHistorySample{}}
+	rows, err := history.db.QueryContext(ctx, `SELECT s.time_ns, s.payload FROM top_samples s JOIN runs r ON r.id = s.run_id
+		WHERE s.time_ns >= ? AND s.time_ns < ? AND json_extract(r.payload, '$.source') = ? ORDER BY s.time_ns, s.id LIMIT ?`,
+		query.from.UnixNano(), query.to.UnixNano(), historySourceServe, query.limit+1)
+	if err != nil {
+		return reply, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at int64
+		var payload string
+		if err := rows.Scan(&at, &payload); err != nil {
+			return reply, err
+		}
+		if len(reply.Samples) == query.limit {
+			next := time.Unix(0, at).UTC()
+			reply.Next = &next
+			break
+		}
+		var sample historyTopSample
+		if err := json.Unmarshal([]byte(payload), &sample); err != nil {
+			return reply, err
+		}
+		sample.Processes, sample.ProcessTotal = nil, nil
+		reply.Samples = append(reply.Samples, topServeHistorySample{topSample: sample.topSample, WindowS: sample.WindowS})
+	}
+	return reply, rows.Err()
+}
+
+func serveTopHistory(w http.ResponseWriter, r *http.Request, history *topServeHistory) {
+	query, ok := parseTopServeHistoryQuery(r.URL.RawQuery, time.Now())
+	if !ok {
+		http.Error(w, "bad query", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), topServeHistoryTimeout)
+	defer cancel()
+	reply, err := history.read(ctx, query)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	data, err := json.Marshal(reply)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	// 서버에는 stream 때문에 WriteTimeout이 없어서, 응답을 읽지 않는 client가 연결을 붙잡지 않게 여기서 끊는다.
+	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(topServeWriteDeadline))
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(append(data, '\n'))
 }

@@ -41,7 +41,7 @@ func topServeTestFrame(index int) *topServeFrame {
 func topServeTestServer(t *testing.T) (*httptest.Server, *topServeHub) {
 	t.Helper()
 	hub := newTopServeHub()
-	server := httptest.NewServer(newTopServeHandler(topServeTestToken, hub))
+	server := httptest.NewServer(newTopServeHandler(topServeTestToken, hub, nil))
 	t.Cleanup(func() {
 		hub.Close()
 		server.Close()
@@ -620,7 +620,7 @@ func TestTopServeTLSListenerAnswersOverHTTPS(t *testing.T) {
 	}
 	hub := newTopServeHub()
 	hub.Publish(topServeTestFrame(1))
-	server := newTopServeServer(newTopServeHandler(topServeTestToken, hub))
+	server := newTopServeServer(newTopServeHandler(topServeTestToken, hub, nil))
 	go server.Serve(tls.NewListener(listener, config))
 	t.Cleanup(func() { hub.Close(); server.Close() })
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}

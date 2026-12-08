@@ -210,7 +210,7 @@ command:
       - "f で signal を追跡 (表示→最も忙しい process)。/ で絞り込み、Esc で解除。"
       - "edc top setup は実際の画面を見ながら表示、枠、パネルを選びます。"
       - "edc top serve には権限 0600 の token ファイルが必要です。既定は設定の隣の top-serve.token です。"
-      - "serve API は読み取り専用です。GET /v1/sample と GET /v1/stream だけに応答します。"
+      - "serve API は読み取り専用です。GET /v1/sample と GET /v1/stream に応答し、-w があれば GET /v1/history にも応答します。"
       - "--tls-cert と --tls-key がないと、token とデータは暗号化されません。"
       - "--group は同じ token ファイルを読みます。別のファイルは --token-file で指定します。"
       - "serve -wは10秒ごとにサンプル1件とCPUとメモリの順位からそれぞれ上位プロセス20件を記録し、記録したrunを7日後に削除します。"

@@ -53,6 +53,46 @@ func topGroupHistoryRange(since time.Duration, from, to string, now time.Time) (
 	return start, end, nil
 }
 
+// checkTopGroupHistory는 기간 옵션을 검사해 읽을 구간을 정한다. 잘못이면 stderr에 쓸 문구를 돌려준다.
+func checkTopGroupHistory(given map[string]bool, group bool, since time.Duration, from, to string, limit int, now time.Time) (history bool, start, end time.Time, problem string) {
+	history = given["since"] || given["from"] || given["to"]
+	if !group {
+		for _, name := range []string{"since", "from", "to", "limit"} {
+			if given[name] {
+				return false, start, end, T("observe.top.group_needed", "--"+name)
+			}
+		}
+		return false, start, end, ""
+	}
+	if !history {
+		if given["limit"] {
+			return false, start, end, T("observe.top.history_needed")
+		}
+		return false, start, end, ""
+	}
+	for _, name := range topGroupHistoryConflicts {
+		if given[name] {
+			return true, start, end, T("observe.top.history_conflict", "--"+name)
+		}
+	}
+	switch {
+	case given["since"] && (given["from"] || given["to"]):
+		return true, start, end, T("observe.top.since_conflict")
+	case given["since"] && since <= 0:
+		return true, start, end, T("observe.top.since_minimum")
+	case limit < 1:
+		return true, start, end, T("observe.top.limit_minimum")
+	}
+	start, end, err := topGroupHistoryRange(since, from, to, now)
+	if err != nil {
+		return true, start, end, T("history.error.time")
+	}
+	return true, start, end, ""
+}
+
+// topGroupHistoryConflicts는 --since, --from, --to와 함께 쓸 수 없는 옵션이다. 기록된 sample에는 process 순위가 없고, 구간은 한 번만 읽는다.
+var topGroupHistoryConflicts = []string{"count", "interval", "interactive", "top", "sort"}
+
 // topGroupHistoryLine은 --json의 한 줄이다. sample 줄은 state가 ok다. 실패하거나 limit에서 멈춘 호스트는 마지막에 sample 없는 줄을 하나 더 쓴다.
 type topGroupHistoryLine struct {
 	Host   string          `json:"host"`
@@ -246,7 +286,8 @@ func runTopGroupHistory(ctx context.Context, options topGroupOptions, client top
 				}
 				return nil
 			})
-			if err != nil {
+			// 취소된 요청은 호스트의 실패가 아니므로 끝줄을 쓰지 않는다.
+			if err != nil || ctx.Err() != nil {
 				return
 			}
 			summary.end = end

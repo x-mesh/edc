@@ -274,24 +274,84 @@ func TestTopGroupHistoryRange(t *testing.T) {
 	}
 }
 
-func TestTopGroupHistoryOptionErrors(t *testing.T) {
-	for _, args := range [][]string{
-		{"--since", "1h"},
-		{"--from", "2026-12-08T10:00:00Z"},
-		{"--limit", "5"},
-		{"--group", "web", "--limit", "5"},
-		{"--group", "web", "--since", "1h", "--count", "1"},
-		{"--group", "web", "--since", "1h", "--interval", "5s"},
-		{"--group", "web", "--since", "1h", "--interactive"},
-		{"--group", "web", "--since", "1h", "--top", "5"},
-		{"--group", "web", "--since", "1h", "--sort", "mem"},
-		{"--group", "web", "--since", "1h", "--to", "2026-12-08T10:00:00Z"},
-		{"--group", "web", "--since", "0s"},
-		{"--group", "web", "--since", "1h", "--limit", "0"},
-		{"--group", "web", "--from", "yesterday"},
-	} {
-		if code := runTop(args, "test"); code != 2 {
-			t.Errorf("%q: exit %d, want 2", args, code)
+func TestCheckTopGroupHistory(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	cases := []struct {
+		given      []string
+		group      bool
+		since      time.Duration
+		from, to   string
+		limit      int
+		history    bool
+		problem    string
+		start, end time.Time
+	}{
+		{given: []string{"since"}, since: time.Hour, limit: 5, problem: T("observe.top.group_needed", "--since")},
+		{given: []string{"from"}, from: "2026-12-08T09:00:00Z", limit: 5, problem: T("observe.top.group_needed", "--from")},
+		{given: []string{"limit"}, limit: 5, problem: T("observe.top.group_needed", "--limit")},
+		{given: []string{"limit"}, group: true, limit: 5, problem: T("observe.top.history_needed")},
+		{given: []string{"since", "count"}, group: true, since: time.Hour, limit: 5, history: true, problem: T("observe.top.history_conflict", "--count")},
+		{given: []string{"since", "interval"}, group: true, since: time.Hour, limit: 5, history: true, problem: T("observe.top.history_conflict", "--interval")},
+		{given: []string{"to", "interactive"}, group: true, to: "2026-12-08T09:00:00Z", limit: 5, history: true, problem: T("observe.top.history_conflict", "--interactive")},
+		{given: []string{"since", "top"}, group: true, since: time.Hour, limit: 5, history: true, problem: T("observe.top.history_conflict", "--top")},
+		{given: []string{"since", "sort"}, group: true, since: time.Hour, limit: 5, history: true, problem: T("observe.top.history_conflict", "--sort")},
+		{given: []string{"since", "to"}, group: true, since: time.Hour, to: "2026-12-08T09:00:00Z", limit: 5, history: true, problem: T("observe.top.since_conflict")},
+		{given: []string{"since"}, group: true, limit: 5, history: true, problem: T("observe.top.since_minimum")},
+		{given: []string{"since", "limit"}, group: true, since: time.Hour, history: true, problem: T("observe.top.limit_minimum")},
+		{given: []string{"from"}, group: true, from: "yesterday", limit: 5, history: true, problem: T("history.error.time")},
+		{group: true, limit: topGroupHistoryLimit},
+		{given: []string{"since"}, group: true, since: 30 * time.Minute, limit: 5, history: true, start: now.Add(-30 * time.Minute), end: now},
+		{given: []string{"from", "to"}, group: true, from: "2026-12-08T08:00:00Z", to: "2026-12-08T09:00:00Z", limit: 5, history: true,
+			start: now.Add(-2 * time.Hour), end: now.Add(-time.Hour)},
+	}
+	for _, test := range cases {
+		given := map[string]bool{}
+		for _, name := range test.given {
+			given[name] = true
 		}
+		history, start, end, problem := checkTopGroupHistory(given, test.group, test.since, test.from, test.to, test.limit, now)
+		if history != test.history || problem != test.problem || !start.Equal(test.start) || !end.Equal(test.end) {
+			t.Errorf("%v group=%v: got %v %v %v %q, want %v %v %v %q", test.given, test.group, history, start, end, problem, test.history, test.start, test.end, test.problem)
+		}
+	}
+}
+
+func TestTopGroupHistoryCancelWritesNoFailure(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-r.Context().Done()
+	})
+	fixture := newTopGroupFixture(t, map[string]http.Handler{"a": handler}, "a")
+	options := topGroupHistoryOptions(fixture, time.Now(), topGroupHistoryLimit, true)
+	options.stderr = fixture.stderr
+	targets := []topGroupTarget{{name: "a", endpoint: options.endpoint(remoteHost{Name: "a"}, false, 0)}}
+	client, err := newTopGroupClient("", topGroupTestToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-entered
+		cancel()
+	}()
+	if code := runTopGroupHistory(ctx, options, client, targets, fixture.stdout); code != 0 {
+		t.Fatalf("exit %d after Ctrl-C", code)
+	}
+	if fixture.stdout.Len() != 0 {
+		t.Fatalf("a cancelled read wrote %q", fixture.stdout)
+	}
+}
+
+func TestTopGroupHistoryTableShowsTruncated(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)
+	handler, _ := topGroupHistoryHandler(t, "a", base, []float64{10, 20, 30})
+	fixture := newTopGroupFixture(t, map[string]http.Handler{"a": handler}, "a")
+	if code := runTopGroup(topGroupHistoryOptions(fixture, base, 2, false)); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	row := strings.Fields(strings.Split(strings.TrimSpace(fixture.stdout.String()), "\n")[1])
+	if row[1] != T("topgroup.state.truncated") || row[2] != "2" || !strings.Contains(fixture.stdout.String(), base.Add(2*time.Second).Format(time.RFC3339Nano)) {
+		t.Fatalf("table:\n%s", fixture.stdout)
 	}
 }

@@ -340,7 +340,7 @@ edc top --group web --from 2026-12-08T00:00:00Z --to 2026-12-08T06:00:00Z --json
 
 The table shows one row for each host. `SAMPLES` is the number of samples. The other columns show the average and the maximum for the period. `DISK` adds read and write, and `NET` adds in and out. The average is the mean of the samples. It does not use the window of each sample.
 
-With `--json`, edc writes one line for each sample as it reads the samples: `{"host", "state": "ok", "sample"}`. The sample has the fields of `/v1/history`. If a host fails, edc writes one more line for that host with `state` and `detail`.
+With `--json`, edc writes one line for each sample as it reads the samples: `{"host", "state": "ok", "sample"}`. The sample has the fields of `/v1/history`. If a host fails, edc writes one more line for that host with `state` and `detail`. A host that is `ok` and has no samples in the period gets no line.
 
 edc reads a maximum of 10000 samples from each host. Use `--limit` to change this number. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. To read the remaining samples, run the command again with `--from` set to `next`.
 

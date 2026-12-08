@@ -306,7 +306,7 @@ edc top --group web --from 2026-12-08T00:00:00Z --to 2026-12-08T06:00:00Z --json
 
 표는 host마다 한 줄입니다. `표본`은 sample 수이고, 나머지 열은 기간의 평균과 최대입니다. `DISK`는 읽기와 쓰기를, `NET`은 받기와 보내기를 더한 값입니다. 평균은 sample 값의 단순 평균이며 sample마다 다른 구간 길이로 가중하지 않습니다.
 
-`--json`을 주면 읽는 대로 sample마다 `{"host", "state": "ok", "sample"}` 한 줄을 씁니다. `sample`은 `/v1/history`의 필드를 그대로 담습니다. host가 실패하면 그 host에 `state`와 `detail`을 담은 줄을 하나 더 씁니다.
+`--json`을 주면 읽는 대로 sample마다 `{"host", "state": "ok", "sample"}` 한 줄을 씁니다. `sample`은 `/v1/history`의 필드를 그대로 담습니다. host가 실패하면 그 host에 `state`와 `detail`을 담은 줄을 하나 더 씁니다. 기간 안에 sample이 없는 `ok` host는 줄이 없습니다.
 
 host마다 최대 10000건을 읽습니다. `--limit`으로 바꿀 수 있습니다. 더 많으면 상태가 `truncated`이고, 그 host의 마지막 JSON 줄에 `next`가 있습니다. 나머지는 `--from`에 `next`를 주고 다시 실행해 읽습니다.
 

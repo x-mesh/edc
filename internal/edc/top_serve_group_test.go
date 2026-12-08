@@ -13,7 +13,7 @@ import (
 
 func TestTopServeGroupRoundTrip(t *testing.T) {
 	hub := newTopServeHub()
-	server := httptest.NewServer(newTopServeHandler(topServeTestToken, hub))
+	server := httptest.NewServer(newTopServeHandler(topServeTestToken, hub, nil))
 	t.Cleanup(func() {
 		hub.Close()
 		server.Close()
@@ -62,7 +62,7 @@ func (topGroupBrokenWriter) Write([]byte) (int, error) { return 0, errors.New("d
 
 func TestTopGroupWriteFailureExitsOne(t *testing.T) {
 	hub := newTopServeHub()
-	server := httptest.NewServer(newTopServeHandler(topServeTestToken, hub))
+	server := httptest.NewServer(newTopServeHandler(topServeTestToken, hub, nil))
 	t.Cleanup(func() {
 		hub.Close()
 		server.Close()

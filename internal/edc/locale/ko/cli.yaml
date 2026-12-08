@@ -191,6 +191,12 @@ cli:
     wait_failed: "command 종료를 기다리지 못했습니다: %v"
     signal_failed: "signal을 전달하지 못했습니다: %v"
     output_path: "로그 파일: %s"
+    lock_name: "--lock은 영문자, 숫자, '.', '_', '-'로 된 64자 이하 이름이거나 /가 든 경로여야 합니다: %s"
+    lock_directory: "lock 디렉터리를 쓸 수 없습니다. --lock에 경로를 지정하십시오"
+    run_lock_failed: "lock %s를 잡지 못했습니다: %v"
+    lock_skipped: "edc log: 건너뜀: 다른 실행이 %s를 잡고 있습니다"
+    lock_queue_full: "edc log: 건너뜀: 다른 실행이 %s를 잡고 있고 한 실행이 이미 기다리고 있습니다"
+    lock_waiting: "edc log: %s 대기 중"
   setup:
     title: "edc 기본값 설정"
     path: "config file: %s"

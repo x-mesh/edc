@@ -25,6 +25,11 @@ type logOptions struct {
 	maxSizeMB, keepFiles, maxRestarts int
 	restart                           string
 	restartDelay, timeout, killAfter  time.Duration
+	lock                              string
+	noOverlap                         bool
+	// runLock is the held --lock file. The command inherits it, as with flock(1), so the lock stays held
+	// if edc log itself is killed while the command runs on.
+	runLock *os.File
 }
 
 type logStreams struct {
@@ -64,6 +69,15 @@ func runLogWithStreams(args []string, streams logStreams) int {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
+	if options.lock != "" || options.noOverlap {
+		terminal, _ := streams.stderr.(*os.File)
+		runLock, code, done := acquireLogRunLock(options, streams.stderr, signals, terminal != nil && isTerminal(terminal))
+		if done {
+			return code
+		}
+		defer runLock.Close()
+		options.runLock = runLock
+	}
 	if options.output == "" {
 		path, err := createDefaultLogOutput(options.command[0], defaultLogDirectory())
 		if err != nil {
@@ -195,6 +209,8 @@ func parseLogOptions(args []string, stderr io.Writer) (logOptions, bool) {
 	durationFlagVar(set, &options.restartDelay, "restart-delay", options.restartDelay, T("command.log.option.restart_delay"))
 	durationFlagVar(set, &options.timeout, "timeout", options.timeout, T("command.log.option.timeout"))
 	durationFlagVar(set, &options.killAfter, "kill-after", options.killAfter, T("command.log.option.kill_after"))
+	set.StringVar(&options.lock, "lock", options.lock, T("command.log.option.lock"))
+	set.BoolVar(&options.noOverlap, "no-overlap", options.noOverlap, T("command.log.option.no_overlap"))
 	if err := set.Parse(args[:separator]); err != nil {
 		return logOptions{}, false
 	}
@@ -217,6 +233,10 @@ func parseLogOptions(args []string, stderr io.Writer) (logOptions, bool) {
 	}
 	if len(options.command) == 0 {
 		fmt.Fprintln(stderr, T("cli.log.command_required"))
+		return logOptions{}, false
+	}
+	if !validLogLock(options.lock) {
+		fmt.Fprintln(stderr, T("cli.log.lock_name", options.lock))
 		return logOptions{}, false
 	}
 	if err := validateLogPolicy(options); err != nil {

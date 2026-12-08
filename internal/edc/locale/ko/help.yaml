@@ -801,6 +801,8 @@ command:
       restart_delay: "다음 실행 전 대기 시간 (기본 5s)"
       timeout: "시도별 시간 제한; 0은 제한 없음 (기본 0s)"
       kill_after: "종료 신호 뒤 SIGKILL 전 대기 시간 (기본 5s)"
+      lock: "lock 이름이나 경로. 두 번째 실행은 기다리고 세 번째는 건너뜀"
+      no_overlap: "기다리지 않고 건너뜀. 단독으로 쓰면 이 argv로 잠금"
     notes:
       - "edc history log도 같은 화면을 엽니다."
       - "history는 인자별 키 목록을 보여주며 선택하면 실행 이력을 엽니다."
@@ -821,6 +823,9 @@ command:
       - "회전은 지정한 로그의 .edc.N 파일만 정리합니다."
       - "다른 실행의 파일은 삭제하지 않습니다."
       - "인자에 인증 정보가 있으면 command-display name 또는 none을 사용하십시오."
+      - "--lock은 명령을 한 번에 하나만 실행합니다. 한 실행만 기다리고 나머지는 건너뜁니다."
+      - "--no-overlap은 lock이 잡혀 있으면 건너뜁니다. 건너뛴 실행은 0으로 끝나고 기록하지 않습니다."
+      - "--lock 이름은 edc lock 디렉터리에 두고, /가 든 값은 lock 파일 경로로 씁니다."
   remote:
     summary: "inventory group에 recipe 실행"
     option:

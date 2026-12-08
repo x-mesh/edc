@@ -801,6 +801,8 @@ command:
       restart_delay: "delay before another attempt (default 5s)"
       timeout: "limit per attempt; 0 disables (default 0s)"
       kill_after: "SIGKILL grace period (default 5s)"
+      lock: "lock name or path; a second run waits, a third skips"
+      no_overlap: "skip instead of waiting; alone, it locks this argv"
     notes:
       - "edc history log opens the same viewer."
       - "history lists argument keys; select one to view its runs."
@@ -821,6 +823,9 @@ command:
       - "Rotation keeps only this log's .edc.N archives."
       - "It does not expire files from other runs."
       - "Use name or none when arguments can contain credentials."
+      - "--lock runs one command at a time. One more run waits; any other skips."
+      - "--no-overlap skips while the lock is held. A skip exits 0 and is not recorded."
+      - "A --lock name lives in edc's lock directory; a value with / is a lock file path."
   remote:
     summary: "Run a recipe on an inventory group"
     option:

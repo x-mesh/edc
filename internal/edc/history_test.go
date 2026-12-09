@@ -182,7 +182,8 @@ func TestHistoryFailedSampleRollsBack(t *testing.T) {
 	if _, err := recorder.db.Exec("CREATE TRIGGER reject_process BEFORE INSERT ON top_process_samples BEGIN SELECT RAISE(ABORT, 'injected failure'); END"); err != nil {
 		t.Fatal(err)
 	}
-	if err := recorder.Record(historyFixtureSample(1, 90, topProcess{PID: 7})); err != nil {
+	// Record는 queue에 넣은 뒤 writer의 오류를 돌려준다. writer가 그 사이에 먼저 실패하면 주입한 실패가 여기서 나온다.
+	if err := recorder.Record(historyFixtureSample(1, 90, topProcess{PID: 7})); err != nil && !strings.Contains(err.Error(), "injected failure") {
 		t.Fatal(err)
 	}
 	select {

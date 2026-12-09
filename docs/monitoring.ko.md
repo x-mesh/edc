@@ -12,7 +12,7 @@
 
 `edc top`은 색을 둘만 씁니다. 노란색은 경고, 빨간색은 위험입니다. 정상 값은 terminal 기본색으로 두므로 색이 붙은 값만 살피면 됩니다.
 
-표는 load, `usr%`, `sys%`, `i/o`, `mem_%`에 색을 넣습니다. 대시보드는 이 값에 더해 `hot core`, `await`, `err`, `drop`, pressure 값에도 색을 넣습니다.
+표는 load, `usr%`, `sys%`, `i/o`, `mem_%`에 색을 넣습니다. `edc top --group`도 같은 임계값을 씁니다. 대시보드는 이 값에 더해 `hot core`, `await`, `err`, `drop`, pressure 값에도 색을 넣습니다.
 
 load 임계값은 host의 core 수를 따릅니다.
 
@@ -284,7 +284,7 @@ edc top --group web
 edc top --group web --count 1 --json -
 ```
 
-terminal에서는 목록으로 엽니다. `s`로 정렬, `/`로 필터, `q`로 종료합니다. `c`를 누를 때마다 열 묶음이 `overview`, `cpu`, `mem`, `disk`, `net`, `psi` 순으로 바뀝니다. 호스트가 재지 못하는 값은 `-`로 나옵니다. 예를 들어 macOS에는 PSI가 없습니다. `overview`는 terminal이 넓으면 `edc top` all 보기와 같은 순서로 열을 더합니다. 순서는 disk IOPS와 await, 패킷, 네트워크 오류와 drop, disk busy, PSI, swap out입니다. 보이는 호스트가 모두 재지 못하는 열은 더하지 않습니다. 위아래 화살표로 호스트를 고르고 Enter를 누르면 상세 화면이 열립니다. 상세 화면은 묶음마다 모든 값과 CPU 상위 프로세스 10개를 보여 주고, Esc를 누르면 목록으로 돌아갑니다. 이전 판 serve도 프로세스 목록을 보냅니다. `--count`나 `--json`을 주면 주기마다 host당 한 줄을 출력합니다. 마지막 주기에서 모든 host가 `ok`면 종료 코드는 0, 아니면 1입니다. DETAIL 열에 이유가 나옵니다.
+terminal에서는 목록으로 엽니다. `s`로 정렬, `/`로 필터, `q`로 종료합니다. `c`를 누를 때마다 열 묶음이 `overview`, `cpu`, `mem`, `disk`, `net`, `psi` 순으로 바뀝니다. 호스트가 재지 못하는 값은 `-`로 나옵니다. 예를 들어 macOS에는 PSI가 없습니다. `overview`는 terminal이 넓으면 `edc top` all 보기와 같은 순서로 열을 더합니다. 순서는 disk IOPS와 await, 패킷, 네트워크 오류와 drop, disk busy, PSI, swap out입니다. 보이는 호스트가 모두 재지 못하는 열은 더하지 않습니다. 값은 `edc top`과 같은 임계값([Top 임계값](#top-임계값))으로 노란색(경고)과 빨간색(위험)을 칠합니다. 상태가 `ok`가 아닌 호스트는 값이 오래되었으므로 칠하지 않습니다. 위아래 화살표로 호스트를 고르고 Enter를 누르면 상세 화면이 열립니다. 상세 화면은 묶음마다 모든 값과 CPU 상위 프로세스 10개를 보여 주고, Esc를 누르면 목록으로 돌아갑니다. 이전 판 serve도 프로세스 목록을 보냅니다. `--count`나 `--json`을 주면 주기마다 host당 한 줄을 출력합니다. 마지막 주기에서 모든 host가 `ok`면 종료 코드는 0, 아니면 1입니다. DETAIL 열에 이유가 나옵니다.
 
 | 상태 | 뜻 |
 |---|---|

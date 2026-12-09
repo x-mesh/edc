@@ -385,6 +385,17 @@ The reply has `schema_version`, `name`, `from`, `to`, and `samples`. Each sample
 curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'
 ```
 
+### Show this machine without serve
+
+Add `--local` to show this machine in one more row. `edc` measures this machine inside its own process, so this machine needs no serve. The row is named `local` and comes after the hosts of the group. Without `--group`, the output has only this row, and `edc` reads no inventory and no token file.
+
+```bash
+edc top --group lab --local
+edc top --local --count 1 --json -
+```
+
+The first row waits for one sample, about one interval. With `--since`, `--from`, or `--to`, the `local` row reads the serve records on this machine: first the `top.db` of `edc top serve install`, then the default DB of `edc top serve -w`. If neither file exists, the row is `no_history`. If this machine also runs serve and is in the group, the machine shows in two rows. `edc` does not merge them.
+
 ### Run serve as a service
 
 Use `edc top serve install` to start serve as a service and keep it running. On Linux, it starts at boot. On macOS, it starts when the user logs in. It takes the options of `edc top serve`.

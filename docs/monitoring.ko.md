@@ -351,6 +351,17 @@ host마다 10000건을 읽으면 멈춥니다. `--limit`으로 바꿀 수 있습
 curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'
 ```
 
+### serve 없이 이 머신 보기
+
+`--local`을 더하면 이 머신을 한 행 더 보여 줍니다. `edc`가 자기 프로세스 안에서 이 머신을 측정하므로 serve가 필요 없습니다. 행 이름은 `local`이고 그룹 호스트 뒤에 붙습니다. `--group` 없이 쓰면 이 행만 나오고, inventory와 token 파일을 읽지 않습니다.
+
+```bash
+edc top --group lab --local
+edc top --local --count 1 --json -
+```
+
+첫 행은 표본 하나, 약 한 주기를 기다린 뒤 나옵니다. `--since`, `--from`, `--to`와 함께 쓰면 `local` 행은 이 머신의 serve 기록을 읽습니다. `edc top serve install`의 `top.db`를 먼저 보고, 없으면 `edc top serve -w`의 기본 DB를 봅니다. 둘 다 없으면 이 행은 `no_history`입니다. 이 머신이 serve도 돌리고 그룹에도 들어 있으면 두 행으로 나오며, `edc`는 둘을 합치지 않습니다.
+
 ### serve를 service로 실행
 
 `edc top serve install`은 serve를 service로 등록해 계속 돌게 합니다. Linux에서는 부팅 때, macOS에서는 사용자가 로그인할 때 시작됩니다. `edc top serve`의 옵션을 그대로 받습니다.

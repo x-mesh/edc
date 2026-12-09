@@ -156,3 +156,65 @@ func TestTopServeAfterUpdateLeavesOtherCases(t *testing.T) {
 		}
 	}
 }
+
+// 안내하는 업데이트 명령은 공백이나 셸 문자가 있는 경로를 한 단어로 감싼다.
+func TestTopServeUpdateCommandQuotesThePath(t *testing.T) {
+	host := topServeInstallHost{goos: "linux", euid: 1000}
+	for binary, want := range map[string]string{
+		"/opt/other/edc":          "sudo /opt/other/edc update",
+		"/opt/my tools/edc":       "sudo '/opt/my tools/edc' update",
+		"/opt/it's; rm -rf ~/edc": `sudo '/opt/it'"'"'s; rm -rf ~/edc' update`,
+	} {
+		if got := host.updateCommand(binary); got != want {
+			t.Errorf("%q: %q, want %q", binary, got, want)
+		}
+	}
+	host.goos = "darwin"
+	if got := host.updateCommand("/Applications/My Tools/edc"); got != "'/Applications/My Tools/edc' update" {
+		t.Errorf("darwin: %q", got)
+	}
+}
+
+// sudo 경로를 받지 못한 일반 사용자는 알려진 경로에서 sudo를 찾고, 없으면 다시 시작하지 않고 명령을 안내한다.
+func TestTopServeAfterUpdateFindsSudo(t *testing.T) {
+	saved, savedPaths := captureExecutable, captureSudoPaths
+	t.Cleanup(func() { captureExecutable, captureSudoPaths = saved, savedPaths })
+	captureSudoPaths = []string{"/nonexistent/sudo", "/found/sudo"}
+	captureExecutable = func(path string) bool { return path == "/found/sudo" }
+	fake := &topServeFakeHost{state: "active"}
+	host, stdout, _ := fake.host(t, "linux")
+	host.euid = 1000
+	target := topServeUpdateTarget(t)
+	topServeWriteService(t, host, target)
+	host.afterUpdate(target, "")
+	if !slices.Contains(fake.calls, "sudo -n systemctl restart "+topServeUnitName) || !strings.Contains(stdout.String(), T("cli.update.serve_restarted", topServeUnitName)) {
+		t.Fatalf("found: calls %v stdout %s", fake.calls, stdout)
+	}
+
+	captureExecutable = func(string) bool { return false }
+	fake = &topServeFakeHost{state: "active"}
+	host, stdout, stderr := fake.host(t, "linux")
+	host.euid = 1000
+	topServeWriteService(t, host, target)
+	host.afterUpdate(target, "")
+	if slices.ContainsFunc(fake.calls, func(call string) bool { return strings.Contains(call, "restart") }) || stdout.Len() != 0 ||
+		!strings.Contains(stderr.String(), "sudo systemctl restart "+topServeUnitName) {
+		t.Fatalf("missing: calls %v stdout %s stderr %s", fake.calls, stdout, stderr)
+	}
+}
+
+// macOS에서 kickstart가 실패하거나 다시 시작한 뒤 port가 열리지 않으면 성공이라 하지 않고 launchctl 명령을 안내한다.
+func TestTopServeAfterUpdateReportsLaunchAgentFailures(t *testing.T) {
+	target := topServeUpdateTarget(t)
+	for name, fake := range map[string]*topServeFakeHost{
+		"kickstart": {state: "running", loaded: true, failStep: "launchctl kickstart"},
+		"port":      {state: "running", loaded: true, dialErr: os.ErrDeadlineExceeded},
+	} {
+		host, stdout, stderr := fake.host(t, "darwin")
+		topServeWriteService(t, host, target)
+		host.afterUpdate(target, "")
+		if stdout.Len() != 0 || !strings.Contains(stderr.String(), "launchctl kickstart -k gui/501/"+topServeLaunchdLabel) {
+			t.Errorf("%s: stdout %s stderr %s", name, stdout, stderr)
+		}
+	}
+}

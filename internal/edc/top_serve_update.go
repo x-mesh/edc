@@ -94,11 +94,13 @@ func (host topServeInstallHost) restartCommand() string {
 	return "sudo systemctl restart " + topServeUnitName
 }
 
+// updateCommand는 복사해 바로 실행할 명령이다. 경로에 공백이나 셸 문자가 있으면 따옴표로 감싼다.
 func (host topServeInstallHost) updateCommand(binary string) string {
+	command := quoteLocalShellWord(binary) + " update"
 	if host.goos == "linux" && host.euid != 0 {
-		return "sudo " + binary + " update"
+		return "sudo " + command
 	}
-	return binary + " update"
+	return command
 }
 
 // serviceArgs는 install이 쓴 unit의 ExecStart나 plist의 ProgramArguments를 읽는다. 파일이 없으면 serve를 등록하지 않은 것이다.

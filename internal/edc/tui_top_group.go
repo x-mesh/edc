@@ -220,7 +220,8 @@ func (model topGroupModel) View() tea.View {
 	}
 	shown := model.visible()
 	cursor := min(model.cursor, max(0, len(shown)-1))
-	rows, widths := model.table(shown, model.layout(shown))
+	columns := model.layout(shown)
+	rows, widths := model.table(shown, columns)
 	lines := []string{liveTitleHints(T("topgroup.title", viewSanitize(model.group), len(model.hosts)), model.color)}
 	status := T("topgroup.sort_label", T("topgroup.order."+model.order.name())) + "  " + T("topgroup.columns_label", model.columns.name())
 	switch {
@@ -241,6 +242,8 @@ func (model topGroupModel) View() tea.View {
 			switch {
 			case column < 2:
 				line.WriteString(padRight(ansi.Truncate(cell, widths[column], "…"), widths[column]))
+			case position > 0 && column-2 < len(columns):
+				line.WriteString(model.tint(padLeft(cell, widths[column]), columns[column-2], model.hosts[shown[position-1]]))
 			default:
 				line.WriteString(padLeft(cell, widths[column]))
 			}
@@ -269,6 +272,16 @@ func (model topGroupModel) finish(lines []string) tea.View {
 	view := tea.NewView(strings.Join(lines, "\n") + "\n")
 	view.AltScreen = true
 	return view
+}
+
+// tint는 칸에 edc top의 임계값 색을 입힌다. 오래된 값이나 받지 못한 호스트는 지금 상태가 아니므로 칠하지 않는다.
+func (model topGroupModel) tint(cell string, column topGroupColumn, host topGroupHostRow) string {
+	return topTint(cell, column.level(host.result), model.tinted(host))
+}
+
+func (model topGroupModel) tinted(host topGroupHostRow) bool {
+	state, _ := model.display(host)
+	return liveRich(model.color) && state == topGroupStateOK
 }
 
 // layout은 이 화면에 그릴 칸이다. overview는 terminal 너비에 들어가는 가장 높은 tier까지 칸을 늘리고, 다른 묶음은 칸 전체다.
@@ -330,7 +343,7 @@ func (model topGroupModel) detailView() []string {
 		lines = append(lines, liveMuted(line, model.color))
 	}
 	lines = append(lines, "")
-	lines = append(lines, topGroupDetailLines(host.result, model.width)...)
+	lines = append(lines, topGroupDetailLines(host.result, model.width, model.tinted(host))...)
 	lines = append(lines, "")
 	rows := topGroupProcessRows(host.result.Sample)
 	if len(rows) == 0 {

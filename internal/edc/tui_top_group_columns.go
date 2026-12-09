@@ -106,6 +106,66 @@ func topGroupBaseColumns(columns ...topGroupColumn) []topGroupColumn {
 	return columns
 }
 
+// level은 칸 값이 edc top 임계값(topLimits)을 넘은 정도다. edc top이 색을 넣지 않는 칸과 표본이 없는 호스트는 정상이다.
+func (column topGroupColumn) level(result topGroupResult) topLevel {
+	sample, metrics := result.Sample, result.metrics
+	if sample == nil {
+		return topLevelNormal
+	}
+	limits := newTopLimits(sample.Cores, false)
+	switch column.key {
+	case "cpu":
+		return topGroupLevel(metrics.cpu(), limits.cpu)
+	case "cpu_user":
+		return topGroupLevel(metrics.CPUUser, limits.cpu)
+	case "cpu_system":
+		return topGroupLevel(metrics.CPUSystem, limits.cpu)
+	case "iowait":
+		return topGroupLevel(sample.CPUIOWait, limits.io)
+	case "load":
+		return topGroupLevel(metrics.Load, limits.load)
+	case "mem":
+		return topGroupLevel(metrics.Memory, limits.memory)
+	case "swap":
+		if sample.SwapUsed == nil || sample.SwapTotal == nil || *sample.SwapTotal == 0 {
+			return topLevelNormal
+		}
+		percent := float64(*sample.SwapUsed) / float64(*sample.SwapTotal) * 100
+		return topGroupLevel(&percent, limits.swap)
+	case "pressure":
+		switch sample.MemoryPressure {
+		case topMemoryPressureCritical.String():
+			return topLevelDanger
+		case topMemoryPressureWarn.String():
+			return topLevelWarn
+		}
+	case "await":
+		return topGroupLevel(sample.DiskAwait, limits.await)
+	case "errors":
+		return topGroupLevel(sample.NetErrors, limits.network)
+	case "drops":
+		return topGroupLevel(sample.NetDrops, limits.network)
+	case "psi_cpu":
+		return topGroupLevel(sample.PSICPU, limits.psi)
+	case "psi_memory":
+		return topGroupLevel(sample.PSIMemory, limits.psi)
+	case "psi_memory_full":
+		return topGroupLevel(sample.PSIMemoryFull, limits.psi)
+	case "psi_io":
+		return topGroupLevel(sample.PSIIO, limits.psi)
+	case "psi_io_full":
+		return topGroupLevel(sample.PSIIOFull, limits.psi)
+	}
+	return topLevelNormal
+}
+
+func topGroupLevel(value *float64, threshold topThreshold) topLevel {
+	if value == nil {
+		return topLevelNormal
+	}
+	return threshold.level(*value)
+}
+
 func (column topGroupColumn) text(result topGroupResult) string {
 	if column.metric != nil {
 		return column.metric(result.metrics)
@@ -179,14 +239,16 @@ func topGroupTextCell(value string) string {
 
 // detailLines는 상세 화면의 지표 줄이다. 개요를 뺀 묶음마다 "이름 값"을 잇고, width를 넘으면 묶음 이름 너비만큼 들여 다음 줄로 넘긴다.
 // 상세 화면에는 가로 스크롤이 없어, 자르면 뒤쪽 지표를 볼 수 없다.
-func topGroupDetailLines(result topGroupResult, width int) []string {
+// color가 참이면 값에 임계값 색을 입힌다. 너비는 색을 뺀 글자로 잰다.
+func topGroupDetailLines(result topGroupResult, width int, color bool) []string {
 	const indent = 7
 	var lines []string
 	for columns := topGroupColumnsCPU; columns < topGroupColumnSets; columns++ {
-		header, cells := topGroupHeader(columns.all()), topGroupRowCells(columns.all(), result)
+		all := columns.all()
+		header, cells := topGroupHeader(all), topGroupRowCells(all, result)
 		line := padRight(columns.name(), indent-2) + "  "
 		for index := range header {
-			part := header[index] + " " + cells[index]
+			part := header[index] + " " + topTint(cells[index], all[index].level(result), color)
 			switch {
 			case index == 0:
 				line += part

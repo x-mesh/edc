@@ -411,3 +411,98 @@ func TestTopGroupDetailProcessFallsBackToRSS(t *testing.T) {
 		t.Fatalf("view: %q", view)
 	}
 }
+
+// 각 칸은 edc top과 같은 임계값으로 단계를 나눈다. load는 코어 수를 따른다.
+func TestTopGroupColumnLevels(t *testing.T) {
+	_, start := topGroupTestModel()
+	result := topGroupFullResult("alpha", true, start)
+	sample := result.Sample
+	sample.Cores = 4
+	user, system, memory, load := 60.0, 35.0, 92.0, 4.5
+	result.metrics.CPUUser, result.metrics.CPUSystem, result.metrics.Memory, result.metrics.Load = &user, &system, &memory, &load
+	iowait, await, errors, psi, psiFull := 12.0, 60.0, 0.5, 30.0, 11.0
+	sample.CPUIOWait, sample.DiskAwait, sample.NetErrors, sample.PSIIO, sample.PSIIOFull = &iowait, &await, &errors, &psi, &psiFull
+	swapUsed, swapTotal := uint64(85), uint64(100)
+	sample.SwapUsed, sample.SwapTotal, sample.MemoryPressure = &swapUsed, &swapTotal, "warn"
+	want := map[string]topLevel{
+		"cpu": topLevelDanger, "cpu_user": topLevelNormal, "cpu_system": topLevelNormal, "iowait": topLevelWarn,
+		"load": topLevelDanger, "mem": topLevelWarn, "swap": topLevelWarn, "pressure": topLevelWarn,
+		"await": topLevelDanger, "errors": topLevelNormal, "psi_io": topLevelDanger, "psi_io_full": topLevelWarn,
+		"iops": topLevelNormal, "busy": topLevelNormal, "swap_out": topLevelNormal, "disk": topLevelNormal,
+	}
+	seen := map[string]bool{}
+	for set := topGroupColumnsOverview; set < topGroupColumnSets; set++ {
+		for _, column := range set.all() {
+			if level, ok := want[column.key]; ok {
+				seen[column.key] = true
+				if got := column.level(result); got != level {
+					t.Errorf("%s: level %d, want %d", column.key, got, level)
+				}
+			}
+		}
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("columns checked: %v", seen)
+	}
+	// 코어가 많으면 같은 load도 정상이다. 표본이 없으면 칠하지 않는다.
+	sample.Cores = 16
+	if level := topGroupColumnLoad.level(result); level != topLevelNormal {
+		t.Fatalf("load 4.5 on 16 cores: %d", level)
+	}
+	if level := topGroupColumnMemory.level(topGroupResult{Host: "beta", State: topGroupStateDown}); level != topLevelNormal {
+		t.Fatalf("down host: %d", level)
+	}
+	sample.MemoryPressure = "critical"
+	for _, column := range topGroupColumnsMemory.all() {
+		if column.key == "pressure" && column.level(result) != topLevelDanger {
+			t.Fatalf("critical pressure: %d", column.level(result))
+		}
+	}
+}
+
+// 목록과 상세 화면은 임계값을 넘은 칸에만 색을 입힌다. 오래된 값과 색을 끈 화면에는 입히지 않는다.
+func TestTopGroupViewTintsOverThreshold(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	model := newTopGroupModel("fleet", []string{"alpha", "beta", "gamma"}, time.Second, true)
+	start := time.Unix(1700000000, 0)
+	model.now = start
+	for index, cpu := range []float64{5, 95, 5} {
+		model = topGroupSend(model, topGroupResultMsg{index: index, result: topGroupOKResult([]string{"alpha", "beta", "gamma"}[index], cpu, 40, start), at: start})
+	}
+	red := richPaint("95.0", richRed, false)
+	line := func(view, host string) string {
+		for _, line := range strings.Split(view, "\n") {
+			if strings.Contains(ansi.Strip(line), " "+host+" ") {
+				return line
+			}
+		}
+		t.Fatalf("no %s row:\n%s", host, view)
+		return ""
+	}
+	view := model.View().Content
+	if !strings.Contains(line(view, "beta"), red) {
+		t.Fatalf("beta not red: %q", line(view, "beta"))
+	}
+	if gamma := line(view, "gamma"); strings.Contains(gamma, "\x1b") {
+		t.Fatalf("gamma tinted: %q", gamma)
+	}
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyDown})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if detail := model.View().Content; !strings.Contains(detail, red) {
+		t.Fatalf("detail not red: %q", detail)
+	}
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEscape})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyUp})
+	if !strings.Contains(line(model.View().Content, "beta"), red) {
+		t.Fatalf("beta not red after Esc")
+	}
+	model = topGroupSend(model, topGroupTickMsg(start.Add(time.Hour)))
+	if view := model.View().Content; strings.Contains(line(view, "beta"), red) {
+		t.Fatalf("stale beta still red: %q", line(view, "beta"))
+	}
+	model.color = false
+	model.now = start
+	if view := model.View().Content; strings.Contains(view, "\x1b") {
+		t.Fatalf("color off: %q", view)
+	}
+}

@@ -32,7 +32,15 @@ func TestCompletionScriptsCoverCommandsAndRemoteFlags(t *testing.T) {
 	if !strings.Contains(zshCompletion, "--group-by[그룹 기준]:group:(source target port process event)") {
 		t.Fatal("zsh trace completion must offer source, target, port, process, and event group values")
 	}
-	if !strings.Contains(zshCompletion, "'--timeout[시도별 시간 제한, 0은 제한 없음]:duration'") {
+	_, zshLog, found := strings.Cut(zshCompletion, "\n        log)\n")
+	if !found {
+		t.Fatal("zsh completion has no log case")
+	}
+	zshLog, _, found = strings.Cut(zshLog, "\n          ;;\n")
+	if !found {
+		t.Fatal("zsh log case has no end")
+	}
+	if !strings.Contains(zshLog, "'--timeout[") {
 		t.Fatal("zsh log completion must offer --timeout")
 	}
 	if !strings.Contains(bashCompletion, "--group-by") {

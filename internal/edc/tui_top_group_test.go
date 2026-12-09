@@ -141,8 +141,15 @@ func TestTopGroupModelEscapesHostText(t *testing.T) {
 	if strings.Contains(view, "\x1b") || strings.Contains(view, "\x07") {
 		t.Fatalf("view holds an escape: %q", view)
 	}
-	if !strings.Contains(view, "unreachable") || !strings.Contains(view, "dial failed") {
-		t.Fatalf("state or detail missing:\n%s", view)
+	if !strings.Contains(view, "unreachable") {
+		t.Fatalf("state missing:\n%s", view)
+	}
+	// 목록의 STATE 열은 좁아서 원인이 잘린다. 원인 전체는 상세 화면에서 본다.
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyDown})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	detail := model.View().Content
+	if strings.Contains(detail, "\x1b") || strings.Contains(detail, "\x07") || !strings.Contains(detail, "dial failed") {
+		t.Fatalf("detail: %q", detail)
 	}
 }
 
@@ -153,5 +160,74 @@ func TestTopGroupModelStateIsNotOnlyColor(t *testing.T) {
 		if !strings.Contains(model.View().Content, T("topgroup.state."+state)) {
 			t.Fatalf("%s is not named", state)
 		}
+	}
+}
+
+func TestTopGroupModelCyclesColumnsOnC(t *testing.T) {
+	model, start := topGroupTestModel()
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupOKResult("alpha", 5, 5, start), at: start})
+	want := []string{T("topgroup.column.cpu"), T("topgroup.column.cpu_user"), T("topgroup.column.swap_out"), T("topgroup.column.iops"),
+		T("topgroup.column.packets"), T("topgroup.column.psi_io_full"), T("topgroup.column.cpu")}
+	for step, header := range want {
+		if step > 0 {
+			model = topGroupKey(model, "c")
+		}
+		if view := model.View().Content; !strings.Contains(view, header) {
+			t.Fatalf("step %d (%s): no %q in\n%s", step, model.columns.name(), header, view)
+		}
+	}
+}
+
+// 묶음마다 칸 수가 머리글 수와 같아야 표가 어긋나지 않는다. 표본이 없는 호스트도 마찬가지다.
+func TestTopGroupColumnsMatchHeader(t *testing.T) {
+	_, start := topGroupTestModel()
+	for columns := topGroupColumnsOverview; columns < topGroupColumnSets; columns++ {
+		for _, result := range []topGroupResult{topGroupOKResult("alpha", 5, 5, start), {Host: "beta", State: topGroupStateDown}} {
+			if cells, header := columns.cells(result), columns.header(); len(cells) != len(header) {
+				t.Errorf("%s: %d cells, %d headers", columns.name(), len(cells), len(header))
+			}
+		}
+	}
+}
+
+func TestTopGroupModelOpensDetailOnEnter(t *testing.T) {
+	model, start := topGroupTestModel()
+	for index, name := range []string{"alpha", "beta", "gamma"} {
+		result := topGroupOKResult(name, 5, 5, start)
+		memory := uint64(64 << 20)
+		result.Sample.Processes = &[]topProcessSample{{PID: 42, Command: name + "-worker", CPU: 12.5, MemoryBytes: &memory}}
+		model = topGroupSend(model, topGroupResultMsg{index: index, result: result, at: start})
+	}
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyDown})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	view := model.View().Content
+	if model.detail != 1 || !strings.Contains(view, "beta-worker") || !strings.Contains(view, "12.5") || strings.Contains(view, "alpha-worker") {
+		t.Fatalf("detail %d:\n%s", model.detail, view)
+	}
+	for _, set := range []string{"cpu", "mem", "disk", "net", "psi"} {
+		if !strings.Contains(view, set+" ") {
+			t.Fatalf("no %s line:\n%s", set, view)
+		}
+	}
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if model.detail != -1 || !strings.Contains(model.View().Content, "gamma") {
+		t.Fatalf("Esc did not return to the list: %d", model.detail)
+	}
+	// 커서는 보이는 행 수를 넘지 않는다.
+	for range 5 {
+		model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if model.detail != 2 {
+		t.Fatalf("detail after moving past the end: %d", model.detail)
+	}
+}
+
+func TestTopGroupDetailWithoutProcesses(t *testing.T) {
+	model, start := topGroupTestModel()
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupOKResult("alpha", 5, 5, start), at: start})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if view := model.View().Content; !strings.Contains(view, T("topgroup.no_processes")) {
+		t.Fatalf("view:\n%s", view)
 	}
 }

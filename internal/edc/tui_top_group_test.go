@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -183,7 +184,7 @@ func TestTopGroupColumnsMatchHeader(t *testing.T) {
 	_, start := topGroupTestModel()
 	for columns := topGroupColumnsOverview; columns < topGroupColumnSets; columns++ {
 		for _, result := range []topGroupResult{topGroupOKResult("alpha", 5, 5, start), {Host: "beta", State: topGroupStateDown}} {
-			if cells, header := columns.cells(result), columns.header(); len(cells) != len(header) {
+			if cells, header := topGroupRowCells(columns.all(), result), topGroupHeader(columns.all()); len(cells) != len(header) {
 				t.Errorf("%s: %d cells, %d headers", columns.name(), len(cells), len(header))
 			}
 		}
@@ -229,5 +230,118 @@ func TestTopGroupDetailWithoutProcesses(t *testing.T) {
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if view := model.View().Content; !strings.Contains(view, T("topgroup.no_processes")) {
 		t.Fatalf("view:\n%s", view)
+	}
+}
+
+// topGroupFullResult는 Linux 호스트처럼 PSI와 disk busy까지 채운 표본이다. linux가 false면 macOS처럼 둘 다 비운다.
+func topGroupFullResult(name string, linux bool, at time.Time) topGroupResult {
+	result := topGroupOKResult(name, 30, 40, at)
+	value := 1.5
+	sample := result.Sample
+	sample.DiskIOPS, sample.DiskAwait, sample.NetErrors, sample.NetDrops = &value, &value, &value, &value
+	sample.PacketsIn, sample.PacketsOut, sample.SwapOut = 1200, 3400, 2048
+	if linux {
+		sample.DiskBusy, sample.PSICPU, sample.PSIMemory, sample.PSIIO = &value, &value, &value, &value
+	}
+	return result
+}
+
+func topGroupLayoutKeys(model topGroupModel) []string {
+	var keys []string
+	for _, column := range model.layout(model.visible()) {
+		keys = append(keys, column.key)
+	}
+	return keys
+}
+
+// overview는 넓을수록 edc top의 tier 순서대로 칸이 늘고, 어느 너비에서도 행이 화면을 넘지 않는다.
+func TestTopGroupOverviewWidensWithTerminal(t *testing.T) {
+	model, start := topGroupTestModel()
+	for index, name := range []string{"alpha", "beta", "gamma"} {
+		model = topGroupSend(model, topGroupResultMsg{index: index, result: topGroupFullResult(name, true, start), at: start})
+	}
+	base := []string{"cpu", "mem", "load", "disk", "net"}
+	previous := 0
+	for width := 40; width <= 300; width++ {
+		model = topGroupSend(model, tea.WindowSizeMsg{Width: width, Height: 40})
+		keys := topGroupLayoutKeys(model)
+		if len(keys) < previous {
+			t.Fatalf("width %d: %d columns after %d", width, len(keys), previous)
+		}
+		previous = len(keys)
+		if len(keys) == len(base) {
+			continue
+		}
+		for _, line := range strings.Split(model.View().Content, "\n") {
+			if strings.Contains(line, "…") && !strings.Contains(line, T("topgroup.keys")[:4]) {
+				t.Fatalf("width %d, %v: a row is cut\n%s", width, keys, model.View().Content)
+			}
+		}
+	}
+	keys := topGroupLayoutKeys(model)
+	for _, key := range []string{"iops", "await", "busy", "packets", "errors", "drops", "psi_cpu", "psi_memory", "psi_io", "swap_out"} {
+		if !slices.Contains(keys, key) {
+			t.Fatalf("width 300: no %s in %v", key, keys)
+		}
+	}
+	for _, width := range []int{0, 50} {
+		model.width = width
+		if keys := topGroupLayoutKeys(model); !slices.Equal(keys, base) {
+			t.Fatalf("width %d: %v", width, keys)
+		}
+	}
+}
+
+// tier는 edc top과 같은 순서로 붙는다. disk iops가 패킷보다, 패킷이 PSI보다 먼저 나온다.
+func TestTopGroupOverviewAddsColumnsInTierOrder(t *testing.T) {
+	model, start := topGroupTestModel()
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupFullResult("alpha", true, start), at: start})
+	seen := map[string]int{}
+	for width := 40; width <= 300; width++ {
+		model = topGroupSend(model, tea.WindowSizeMsg{Width: width, Height: 40})
+		for _, key := range topGroupLayoutKeys(model) {
+			if _, ok := seen[key]; !ok {
+				seen[key] = width
+			}
+		}
+	}
+	for _, pair := range [][2]string{{"iops", "packets"}, {"packets", "errors"}, {"errors", "busy"}, {"busy", "psi_cpu"}, {"psi_cpu", "swap_out"}} {
+		if seen[pair[0]] == 0 || seen[pair[0]] > seen[pair[1]] {
+			t.Fatalf("%s at %d, %s at %d", pair[0], seen[pair[0]], pair[1], seen[pair[1]])
+		}
+	}
+}
+
+// 보이는 모든 호스트에서 "-"인 칸은 넓어도 붙지 않는다. Linux 호스트가 하나라도 있으면 붙는다.
+func TestTopGroupOverviewSkipsColumnsNoHostMeasures(t *testing.T) {
+	model, start := topGroupTestModel()
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 300, Height: 40})
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupFullResult("alpha", false, start), at: start})
+	model = topGroupSend(model, topGroupResultMsg{index: 1, result: topGroupResult{Host: "beta", State: topGroupStateDown}, at: start})
+	keys := topGroupLayoutKeys(model)
+	if slices.Contains(keys, "psi_cpu") || slices.Contains(keys, "busy") || !slices.Contains(keys, "iops") {
+		t.Fatalf("macOS only: %v", keys)
+	}
+	model = topGroupSend(model, topGroupResultMsg{index: 2, result: topGroupFullResult("gamma", true, start), at: start})
+	if keys := topGroupLayoutKeys(model); !slices.Contains(keys, "psi_cpu") || !slices.Contains(keys, "busy") {
+		t.Fatalf("with a Linux host: %v", keys)
+	}
+	// 필터로 Linux 호스트가 숨으면 PSI 칸도 빠진다.
+	model.filter = "alpha"
+	if keys := topGroupLayoutKeys(model); slices.Contains(keys, "psi_cpu") {
+		t.Fatalf("filtered to alpha: %v", keys)
+	}
+}
+
+// 다른 묶음은 너비와 상관없이 칸 전체를 보인다.
+func TestTopGroupSetsIgnoreWidth(t *testing.T) {
+	model, start := topGroupTestModel()
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupFullResult("alpha", false, start), at: start})
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 300, Height: 40})
+	for range 5 {
+		model = topGroupKey(model, "c")
+	}
+	if keys := topGroupLayoutKeys(model); len(keys) != len(topGroupColumnsPSI.all()) {
+		t.Fatalf("psi set: %v", keys)
 	}
 }

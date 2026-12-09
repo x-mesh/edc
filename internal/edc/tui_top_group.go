@@ -220,25 +220,7 @@ func (model topGroupModel) View() tea.View {
 	}
 	shown := model.visible()
 	cursor := min(model.cursor, max(0, len(shown)-1))
-	header := append(append([]string{T("topgroup.column.host"), T("topgroup.column.state")}, model.columns.header()...), T("topgroup.column.age"))
-	rows := [][]string{header}
-	for _, index := range shown {
-		host := model.hosts[index]
-		state, age := model.display(host)
-		cells := model.columns.cells(host.result)
-		stateText := T("topgroup.state." + state)
-		if host.result.Detail != "" && state != topGroupStateStale {
-			stateText += " (" + viewSanitize(host.result.Detail) + ")"
-		}
-		rows = append(rows, append(append([]string{viewSanitize(host.name), stateText}, cells...), age))
-	}
-	widths := make([]int, len(header))
-	for _, row := range rows {
-		for column, cell := range row {
-			widths[column] = max(widths[column], liveWidth(cell))
-		}
-	}
-	widths[0], widths[1] = min(widths[0], 24), min(widths[1], 24)
+	rows, widths := model.table(shown, model.layout(shown))
 	lines := []string{liveTitleHints(T("topgroup.title", viewSanitize(model.group), len(model.hosts)), model.color)}
 	status := T("topgroup.sort_label", T("topgroup.order."+model.order.name())) + "  " + T("topgroup.columns_label", model.columns.name())
 	switch {
@@ -287,6 +269,51 @@ func (model topGroupModel) finish(lines []string) tea.View {
 	view := tea.NewView(strings.Join(lines, "\n") + "\n")
 	view.AltScreen = true
 	return view
+}
+
+// layout은 이 화면에 그릴 칸이다. overview는 terminal 너비에 들어가는 가장 높은 tier까지 칸을 늘리고, 다른 묶음은 칸 전체다.
+func (model topGroupModel) layout(shown []int) []topGroupColumn {
+	columns := model.columns.all()
+	if model.columns != topGroupColumnsOverview {
+		return columns
+	}
+	results := make([]topGroupResult, len(shown))
+	for position, index := range shown {
+		results[position] = model.hosts[index].result
+	}
+	return topGroupFit(columns, results, func(chosen []topGroupColumn) bool {
+		_, widths := model.table(shown, chosen)
+		// 행은 선택 표시 2칸에 칸마다 너비와 사이 2칸이 붙고, 끝의 공백은 잘린다.
+		total := 0
+		for _, width := range widths {
+			total += width + 2
+		}
+		return model.width > 0 && total <= model.width
+	})
+}
+
+// table은 머리글과 행, 그리고 칸마다의 너비다. HOST와 STATE는 24칸에서 자른다. 긴 원인은 상세 화면에서 본다.
+func (model topGroupModel) table(shown []int, columns []topGroupColumn) ([][]string, []int) {
+	header := append(append([]string{T("topgroup.column.host"), T("topgroup.column.state")}, topGroupHeader(columns)...), T("topgroup.column.age"))
+	rows := [][]string{header}
+	for _, index := range shown {
+		host := model.hosts[index]
+		state, age := model.display(host)
+		stateText := T("topgroup.state." + state)
+		if host.result.Detail != "" && state != topGroupStateStale {
+			stateText += " (" + viewSanitize(host.result.Detail) + ")"
+		}
+		cells := topGroupRowCells(columns, host.result)
+		rows = append(rows, append(append([]string{viewSanitize(host.name), stateText}, cells...), age))
+	}
+	widths := make([]int, len(header))
+	for _, row := range rows {
+		for column, cell := range row {
+			widths[column] = max(widths[column], liveWidth(cell))
+		}
+	}
+	widths[0], widths[1] = min(widths[0], 24), min(widths[1], 24)
+	return rows, widths
 }
 
 // detailView는 호스트 하나의 지표 전체와 CPU 상위 process다.

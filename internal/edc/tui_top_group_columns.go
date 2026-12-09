@@ -25,20 +25,142 @@ func (columns topGroupColumns) name() string {
 	return []string{"overview", "cpu", "mem", "disk", "net", "psi"}[columns]
 }
 
-func (columns topGroupColumns) header() []string {
-	keys := map[topGroupColumns][]string{
-		topGroupColumnsOverview: {"cpu", "mem", "load", "disk", "net"},
-		topGroupColumnsCPU:      {"cpu_user", "cpu_system", "iowait", "load", "throttle", "procs"},
-		topGroupColumnsMemory:   {"mem", "swap", "swap_out", "pressure", "compressor"},
-		topGroupColumnsDisk:     {"disk", "iops", "await", "busy"},
-		topGroupColumnsNet:      {"net", "packets", "errors", "drops"},
-		topGroupColumnsPSI:      {"psi_cpu", "psi_memory", "psi_memory_full", "psi_io", "psi_io_full"},
-	}[columns]
-	header := make([]string, len(keys))
-	for index, key := range keys {
-		header[index] = T("topgroup.column." + key)
+// topGroupColumn은 그룹 화면의 칸 하나다. tier 0은 늘 보이고, overview에서는 terminal이 넓어질수록 tier 순서대로 칸이 늘어난다.
+// tier 순서는 edc top의 all 보기(topAllColumns)를 따른다. 표본에 코어별 CPU가 없어 hot core 칸은 없다.
+// metric이 있으면 표 출력(topGroupCells)과 같은 값을 읽는다. 응답에 없는 지표가 0이 아니라 "-"로 나온다.
+type topGroupColumn struct {
+	key    string
+	tier   int
+	cell   func(sample *topServeSample) string
+	metric func(metrics topGroupMetrics) string
+}
+
+var (
+	topGroupColumnIOPS     = topGroupColumn{key: "iops", tier: 2, cell: func(s *topServeSample) string { return topGroupCell(s.DiskIOPS, "%.0f") }}
+	topGroupColumnAwait    = topGroupColumn{key: "await", tier: 2, cell: func(s *topServeSample) string { return topGroupCell(s.DiskAwait, "%.1f") }}
+	topGroupColumnPackets  = topGroupColumn{key: "packets", tier: 3, cell: func(s *topServeSample) string { return fmt.Sprintf("%.0f/%.0f", s.PacketsIn, s.PacketsOut) }}
+	topGroupColumnErrors   = topGroupColumn{key: "errors", tier: 4, cell: func(s *topServeSample) string { return topGroupCell(s.NetErrors, "%.1f") }}
+	topGroupColumnDrops    = topGroupColumn{key: "drops", tier: 4, cell: func(s *topServeSample) string { return topGroupCell(s.NetDrops, "%.1f") }}
+	topGroupColumnBusy     = topGroupColumn{key: "busy", tier: 5, cell: func(s *topServeSample) string { return topGroupCell(s.DiskBusy, "%.1f") }}
+	topGroupColumnPSICPU   = topGroupColumn{key: "psi_cpu", tier: 6, cell: func(s *topServeSample) string { return topGroupCell(s.PSICPU, "%.1f") }}
+	topGroupColumnPSIMem   = topGroupColumn{key: "psi_memory", tier: 6, cell: func(s *topServeSample) string { return topGroupCell(s.PSIMemory, "%.1f") }}
+	topGroupColumnPSIIO    = topGroupColumn{key: "psi_io", tier: 6, cell: func(s *topServeSample) string { return topGroupCell(s.PSIIO, "%.1f") }}
+	topGroupColumnSwapOut  = topGroupColumn{key: "swap_out", tier: 7, cell: func(s *topServeSample) string { return formatRate(s.SwapOut) }}
+	topGroupColumnMemory   = topGroupColumn{key: "mem", metric: func(m topGroupMetrics) string { return topGroupCell(m.Memory, "%.1f") }}
+	topGroupColumnLoad     = topGroupColumn{key: "load", metric: func(m topGroupMetrics) string { return topGroupCell(m.Load, "%.2f") }}
+	topGroupColumnDiskRW   = topGroupColumn{key: "disk", metric: func(m topGroupMetrics) string { return topGroupPair(m.DiskRead, m.DiskWrite) }}
+	topGroupColumnNetInOut = topGroupColumn{key: "net", metric: func(m topGroupMetrics) string { return topGroupPair(m.NetIn, m.NetOut) }}
+)
+
+// topGroupOverviewColumns는 overview의 칸 전체다. 기본 다섯 칸은 표 출력(topGroupCells)과 같은 지표를 같은 모양으로 쓴다.
+var topGroupOverviewColumns = []topGroupColumn{
+	{key: "cpu", metric: func(m topGroupMetrics) string { return topGroupCell(m.cpu(), "%.1f") }},
+	topGroupColumnMemory, topGroupColumnSwapOut, topGroupColumnLoad,
+	topGroupColumnDiskRW, topGroupColumnIOPS, topGroupColumnAwait, topGroupColumnBusy,
+	topGroupColumnNetInOut, topGroupColumnPackets, topGroupColumnErrors, topGroupColumnDrops,
+	topGroupColumnPSICPU, topGroupColumnPSIMem, topGroupColumnPSIIO,
+}
+
+func (columns topGroupColumns) all() []topGroupColumn {
+	switch columns {
+	case topGroupColumnsCPU:
+		return []topGroupColumn{
+			{key: "cpu_user", metric: func(m topGroupMetrics) string { return topGroupCell(m.CPUUser, "%.1f") }},
+			{key: "cpu_system", metric: func(m topGroupMetrics) string { return topGroupCell(m.CPUSystem, "%.1f") }},
+			{key: "iowait", cell: func(s *topServeSample) string { return topGroupCell(s.CPUIOWait, "%.1f") }},
+			topGroupColumnLoad,
+			{key: "throttle", cell: func(s *topServeSample) string { return topGroupCell(s.CPUThrottlePct, "%.1f") }},
+			{key: "procs", cell: func(s *topServeSample) string { return topGroupCell(s.ProcsCreated, "%.0f") }},
+		}
+	case topGroupColumnsMemory:
+		return []topGroupColumn{
+			topGroupColumnMemory,
+			{key: "swap", cell: func(s *topServeSample) string {
+				if s.SwapUsed == nil || s.SwapTotal == nil {
+					return "-"
+				}
+				return formatBytes(*s.SwapUsed) + "/" + formatBytes(*s.SwapTotal)
+			}},
+			{key: "swap_out", cell: topGroupColumnSwapOut.cell},
+			{key: "pressure", cell: func(s *topServeSample) string { return topGroupTextCell(s.MemoryPressure) }},
+			{key: "compressor", cell: func(s *topServeSample) string { return topGroupBytesCell(s.Compressor) }},
+		}
+	case topGroupColumnsDisk:
+		return topGroupBaseColumns(topGroupColumnDiskRW, topGroupColumnIOPS, topGroupColumnAwait, topGroupColumnBusy)
+	case topGroupColumnsNet:
+		return topGroupBaseColumns(topGroupColumnNetInOut, topGroupColumnPackets, topGroupColumnErrors, topGroupColumnDrops)
+	case topGroupColumnsPSI:
+		return topGroupBaseColumns(topGroupColumnPSICPU, topGroupColumnPSIMem,
+			topGroupColumn{key: "psi_memory_full", cell: func(s *topServeSample) string { return topGroupCell(s.PSIMemoryFull, "%.1f") }},
+			topGroupColumnPSIIO,
+			topGroupColumn{key: "psi_io_full", cell: func(s *topServeSample) string { return topGroupCell(s.PSIIOFull, "%.1f") }})
+	}
+	return topGroupOverviewColumns
+}
+
+// topGroupBaseColumns는 묶음 안에서 모든 칸을 늘 보이게 한다. overview에서 쓰는 tier는 묶음 화면에는 해당하지 않는다.
+func topGroupBaseColumns(columns ...topGroupColumn) []topGroupColumn {
+	for index := range columns {
+		columns[index].tier = 0
+	}
+	return columns
+}
+
+func (column topGroupColumn) text(result topGroupResult) string {
+	if column.metric != nil {
+		return column.metric(result.metrics)
+	}
+	if result.Sample == nil {
+		return "-"
+	}
+	return column.cell(result.Sample)
+}
+
+func topGroupHeader(columns []topGroupColumn) []string {
+	header := make([]string, len(columns))
+	for index, column := range columns {
+		header[index] = T("topgroup.column." + column.key)
 	}
 	return header
+}
+
+func topGroupRowCells(columns []topGroupColumn, result topGroupResult) []string {
+	cells := make([]string, len(columns))
+	for index, column := range columns {
+		cells[index] = column.text(result)
+	}
+	return cells
+}
+
+// topGroupFit은 fits가 받아들이는 가장 높은 tier까지의 칸이다. 보이는 모든 호스트에서 "-"인 칸은 넓어도 더하지 않는다.
+// 예를 들어 Mac만 있는 그룹에는 PSI 칸이 없다. tier 0 칸은 값이 없어도 늘 둔다.
+func topGroupFit(columns []topGroupColumn, results []topGroupResult, fits func([]topGroupColumn) bool) []topGroupColumn {
+	var useful []topGroupColumn
+	top := 0
+	for _, column := range columns {
+		measured := column.tier == 0
+		for _, result := range results {
+			if !measured && column.text(result) != "-" {
+				measured = true
+			}
+		}
+		if measured {
+			useful = append(useful, column)
+			top = max(top, column.tier)
+		}
+	}
+	for tier := top; tier >= 0; tier-- {
+		var chosen []topGroupColumn
+		for _, column := range useful {
+			if column.tier <= tier {
+				chosen = append(chosen, column)
+			}
+		}
+		if tier == 0 || fits(chosen) {
+			return chosen
+		}
+	}
+	return nil
 }
 
 func topGroupBytesCell(value *uint64) string {
@@ -55,46 +177,11 @@ func topGroupTextCell(value string) string {
 	return viewSanitize(value)
 }
 
-// cells는 이 묶음의 칸이다. 표본이 없는 호스트는 모두 "-"다. 재지 못한 지표(nil)도 "-"로 0과 구분한다.
-func (columns topGroupColumns) cells(result topGroupResult) []string {
-	if columns == topGroupColumnsOverview {
-		return topGroupCells(result.metrics)
-	}
-	sample := result.Sample
-	if sample == nil {
-		cells := make([]string, len(columns.header()))
-		for index := range cells {
-			cells[index] = "-"
-		}
-		return cells
-	}
-	rate := func(value float64) *float64 { return &value }
-	switch columns {
-	case topGroupColumnsCPU:
-		return []string{topGroupCell(rate(sample.CPUUser), "%.1f"), topGroupCell(rate(sample.CPUSystem), "%.1f"), topGroupCell(sample.CPUIOWait, "%.1f"),
-			topGroupCell(rate(sample.Load1), "%.2f"), topGroupCell(sample.CPUThrottlePct, "%.1f"), topGroupCell(sample.ProcsCreated, "%.0f")}
-	case topGroupColumnsMemory:
-		swap := "-"
-		if sample.SwapUsed != nil && sample.SwapTotal != nil {
-			swap = formatBytes(*sample.SwapUsed) + "/" + formatBytes(*sample.SwapTotal)
-		}
-		return []string{topGroupCell(rate(sample.MemoryPct), "%.1f"), swap, formatRate(sample.SwapOut), topGroupTextCell(sample.MemoryPressure), topGroupBytesCell(sample.Compressor)}
-	case topGroupColumnsDisk:
-		return []string{topGroupPair(rate(sample.DiskRead), rate(sample.DiskWrite)), topGroupCell(sample.DiskIOPS, "%.0f"), topGroupCell(sample.DiskAwait, "%.1f"), topGroupCell(sample.DiskBusy, "%.1f")}
-	case topGroupColumnsNet:
-		return []string{topGroupPair(rate(sample.NetIn), rate(sample.NetOut)), fmt.Sprintf("%.0f/%.0f", sample.PacketsIn, sample.PacketsOut),
-			topGroupCell(sample.NetErrors, "%.1f"), topGroupCell(sample.NetDrops, "%.1f")}
-	default:
-		return []string{topGroupCell(sample.PSICPU, "%.1f"), topGroupCell(sample.PSIMemory, "%.1f"), topGroupCell(sample.PSIMemoryFull, "%.1f"),
-			topGroupCell(sample.PSIIO, "%.1f"), topGroupCell(sample.PSIIOFull, "%.1f")}
-	}
-}
-
 // detailLines는 상세 화면의 지표 줄이다. 개요를 뺀 묶음마다 한 줄에 "이름 값"을 잇는다.
 func topGroupDetailLines(result topGroupResult) []string {
 	var lines []string
 	for columns := topGroupColumnsCPU; columns < topGroupColumnSets; columns++ {
-		header, cells := columns.header(), columns.cells(result)
+		header, cells := topGroupHeader(columns.all()), topGroupRowCells(columns.all(), result)
 		parts := make([]string, len(header))
 		for index := range header {
 			parts[index] = header[index] + " " + cells[index]

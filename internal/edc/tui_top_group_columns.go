@@ -177,23 +177,34 @@ func topGroupTextCell(value string) string {
 	return viewSanitize(value)
 }
 
-// detailLines는 상세 화면의 지표 줄이다. 개요를 뺀 묶음마다 한 줄에 "이름 값"을 잇는다.
-func topGroupDetailLines(result topGroupResult) []string {
+// detailLines는 상세 화면의 지표 줄이다. 개요를 뺀 묶음마다 "이름 값"을 잇고, width를 넘으면 묶음 이름 너비만큼 들여 다음 줄로 넘긴다.
+// 상세 화면에는 가로 스크롤이 없어, 자르면 뒤쪽 지표를 볼 수 없다.
+func topGroupDetailLines(result topGroupResult, width int) []string {
+	const indent = 7
 	var lines []string
 	for columns := topGroupColumnsCPU; columns < topGroupColumnSets; columns++ {
 		header, cells := topGroupHeader(columns.all()), topGroupRowCells(columns.all(), result)
-		parts := make([]string, len(header))
+		line := padRight(columns.name(), indent-2) + "  "
 		for index := range header {
-			parts[index] = header[index] + " " + cells[index]
+			part := header[index] + " " + cells[index]
+			switch {
+			case index == 0:
+				line += part
+			case width > 0 && liveWidth(line)+3+liveWidth(part) > width:
+				lines = append(lines, line)
+				line = strings.Repeat(" ", indent) + part
+			default:
+				line += "   " + part
+			}
 		}
-		lines = append(lines, padRight(columns.name(), 5)+"  "+strings.Join(parts, "   "))
+		lines = append(lines, line)
 	}
 	return lines
 }
 
 // topGroupProcessRows는 상세 화면의 process 표다. 메모리는 phys_footprint나 RSS+swap을, 없으면 RSS를 쓴다.
 func topGroupProcessRows(sample *topServeSample) [][]string {
-	if sample == nil || sample.Processes == nil {
+	if sample == nil || sample.Processes == nil || len(*sample.Processes) == 0 {
 		return nil
 	}
 	rows := [][]string{{T("topgroup.column.pid"), T("topgroup.column.cpu"), T("topgroup.column.memory_bytes"), T("topgroup.column.command")}}

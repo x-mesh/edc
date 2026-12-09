@@ -324,9 +324,13 @@ func (model topGroupModel) detailView() []string {
 	if host.result.Detail != "" && state != topGroupStateStale {
 		stateText += " (" + viewSanitize(host.result.Detail) + ")"
 	}
-	lines := []string{liveTitleHints(T("topgroup.detail_title", viewSanitize(host.name)), model.color),
-		liveMuted(T("topgroup.detail_state", stateText, age), model.color), ""}
-	lines = append(lines, topGroupDetailLines(host.result)...)
+	lines := []string{liveTitleHints(T("topgroup.detail_title", viewSanitize(host.name)), model.color)}
+	// 연결 실패 원인은 길다. 목록에서는 잘리므로 여기서는 줄을 바꿔 전부 보인다.
+	for _, line := range strings.Split(ansi.Wrap(T("topgroup.detail_state", stateText, age), max(1, model.width), ""), "\n") {
+		lines = append(lines, liveMuted(line, model.color))
+	}
+	lines = append(lines, "")
+	lines = append(lines, topGroupDetailLines(host.result, model.width)...)
 	lines = append(lines, "")
 	rows := topGroupProcessRows(host.result.Sample)
 	if len(rows) == 0 {

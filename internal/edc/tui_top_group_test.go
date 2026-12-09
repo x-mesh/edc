@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func topGroupTestModel() (topGroupModel, time.Time) {
@@ -269,11 +270,20 @@ func TestTopGroupOverviewWidensWithTerminal(t *testing.T) {
 			t.Fatalf("width %d: %d columns after %d", width, len(keys), previous)
 		}
 		previous = len(keys)
-		if len(keys) == len(base) {
+		// 기본 다섯 칸도 들어가지 않는 너비에서만 행이 잘릴 수 있다.
+		_, widths := model.table(model.visible(), model.layout(model.visible()))
+		total := 0
+		for _, column := range widths {
+			total += column + 2
+		}
+		if total > width {
+			if len(keys) != len(base) {
+				t.Fatalf("width %d: %v do not fit", width, keys)
+			}
 			continue
 		}
-		for _, line := range strings.Split(model.View().Content, "\n") {
-			if strings.Contains(line, "…") && !strings.Contains(line, T("topgroup.keys")[:4]) {
+		for _, line := range strings.Split(model.View().Content, "\n")[:6] {
+			if strings.Contains(line, "…") || ansi.StringWidth(line) > width {
 				t.Fatalf("width %d, %v: a row is cut\n%s", width, keys, model.View().Content)
 			}
 		}
@@ -343,5 +353,61 @@ func TestTopGroupSetsIgnoreWidth(t *testing.T) {
 	}
 	if keys := topGroupLayoutKeys(model); len(keys) != len(topGroupColumnsPSI.all()) {
 		t.Fatalf("psi set: %v", keys)
+	}
+}
+
+// 상세 화면은 좁은 terminal에서도 모든 지표와 긴 원인을 줄을 바꿔 보인다.
+func TestTopGroupDetailWrapsToWidth(t *testing.T) {
+	model, start := topGroupTestModel()
+	result := topGroupFullResult("alpha", true, start)
+	result.Detail = "dial tcp 192.0.2.10:9797: connect: connection refused after three attempts"
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: result, at: start})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	for _, width := range []int{40, 60, 80} {
+		model = topGroupSend(model, tea.WindowSizeMsg{Width: width, Height: 40})
+		view := model.View().Content
+		for _, line := range strings.Split(view, "\n") {
+			if strings.Contains(line, "…") || ansi.StringWidth(line) > width {
+				t.Fatalf("width %d: cut line %q\n%s", width, line, view)
+			}
+		}
+		flat := strings.Join(strings.Fields(view), " ")
+		for columns := topGroupColumnsCPU; columns < topGroupColumnSets; columns++ {
+			for _, label := range topGroupHeader(columns.all()) {
+				if !strings.Contains(flat, label) {
+					t.Fatalf("width %d: no %q\n%s", width, label, view)
+				}
+			}
+		}
+		if !strings.Contains(flat, "after three attempts") {
+			t.Fatalf("width %d: reason cut\n%s", width, view)
+		}
+	}
+}
+
+// 빈 목록도 목록이 없을 때와 같은 안내를 보인다.
+func TestTopGroupDetailEmptyProcessList(t *testing.T) {
+	model, start := topGroupTestModel()
+	result := topGroupOKResult("alpha", 5, 5, start)
+	result.Sample.Processes = &[]topProcessSample{}
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: result, at: start})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	view := model.View().Content
+	if !strings.Contains(view, T("topgroup.no_processes")) || strings.Contains(view, T("topgroup.column.command")) {
+		t.Fatalf("view:\n%s", view)
+	}
+}
+
+// memory_bytes가 없으면 RSS를 보이고, 명령의 escape는 지운다.
+func TestTopGroupDetailProcessFallsBackToRSS(t *testing.T) {
+	model, start := topGroupTestModel()
+	result := topGroupOKResult("alpha", 5, 5, start)
+	rss := uint64(3 << 30)
+	result.Sample.Processes = &[]topProcessSample{{PID: 7, Command: "evil\x1b]0;title\x07worker", CPU: 1, RSSBytes: &rss}}
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: result, at: start})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	view := model.View().Content
+	if !strings.Contains(view, formatBytes(rss)) || !strings.Contains(view, "worker") || strings.ContainsAny(view, "\x1b\x07") {
+		t.Fatalf("view: %q", view)
 	}
 }

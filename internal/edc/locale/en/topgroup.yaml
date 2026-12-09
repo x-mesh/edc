@@ -86,7 +86,10 @@ topgroup:
   trend:
     disk: "DISK R+W"
     net: "NET IN+OUT"
-    title: "trend, last %d samples"
+    title: "trend, %d-minute average, last %d min"
+    recorded: "recorded by serve"
+    since_open: "since this view opened"
+    summary: "avg %s  max %s"
   columns_label: "columns: %s"
   detail_title: "host %s"
   detail_state: "state: %s · age %s"

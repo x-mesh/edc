@@ -39,9 +39,11 @@ type topGroupHostRow struct {
 	last       time.Time
 	interval   time.Duration
 	sampleTime time.Time
-	// history는 최근 표본의 추이 값, cores는 마지막 표본의 코어 수다. load 추이의 맨 위 값으로 쓴다.
-	history []topGroupPoint
-	cores   int
+	// trend는 최근 구간의 추이, cores는 마지막 표본의 코어 수다. load 추이의 맨 위 값으로 쓴다.
+	// seeded는 serve 기록으로 화면을 열기 전의 구간을 채웠다는 뜻이다.
+	trend  []topGroupTrendBucket
+	cores  int
+	seeded bool
 }
 
 type topGroupResultMsg struct {
@@ -90,6 +92,13 @@ func (model topGroupModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case topGroupTickMsg:
 		model.now = time.Time(value)
 		return model, model.tick()
+	case topGroupTrendSeedMsg:
+		if value.index < 0 || value.index >= len(model.hosts) {
+			return model, nil
+		}
+		hosts := append([]topGroupHostRow(nil), model.hosts...)
+		hosts[value.index].seed(value.buckets)
+		model.hosts = hosts
 	case topGroupResultMsg:
 		if value.index < 0 || value.index >= len(model.hosts) {
 			return model, nil
@@ -283,6 +292,9 @@ func (model topGroupModel) finish(lines []string) tea.View {
 
 // tint는 칸에 edc top의 임계값 색을 입힌다. 오래된 값이나 받지 못한 호스트는 지금 상태가 아니므로 칠하지 않는다.
 func (model topGroupModel) tint(cell string, column topGroupColumn, host topGroupHostRow) string {
+	if column.trend != topGroupTrendNone {
+		return topTint(cell, host.trendLevel(column.trend), model.tinted(host))
+	}
 	return topTint(cell, column.level(host.result), model.tinted(host))
 }
 
@@ -397,6 +409,11 @@ func runTopGroupLive(ctx context.Context, options topGroupOptions, client topGro
 	client.streamQuery = fmt.Sprintf("?top=%d&sort=cpu", topGroupDetailTop)
 	for index, target := range targets {
 		go client.follow(streams, index, target, idle, program.Send)
+		go func() {
+			if buckets, ok := client.trendSeed(streams, target, time.Now()); ok {
+				program.Send(topGroupTrendSeedMsg{index: index, buckets: buckets})
+			}
+		}()
 	}
 	go func() {
 		<-streams.Done()

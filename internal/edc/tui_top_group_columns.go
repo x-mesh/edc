@@ -118,8 +118,7 @@ func (column topGroupColumn) level(result topGroupResult) topLevel {
 		return topLevelNormal
 	}
 	limits := newTopLimits(sample.Cores, false)
-	// 추이 칸은 같은 지표의 마지막 값으로 칠한다.
-	switch strings.TrimSuffix(column.key, "_trend") {
+	switch column.key {
 	case "cpu":
 		return topGroupLevel(metrics.cpu(), limits.cpu)
 	case "cpu_user":

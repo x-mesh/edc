@@ -184,7 +184,23 @@ _edc() {
           ;;
         top)
           if [[ $words[2] == setup ]] && (( CURRENT > 2 )); then return 1; fi
-          _arguments '1::subcommand:(setup)' '--interval[sampling interval]:duration' '--count[출력 row 수]:count' '--auto-record[이상 감지 시 기록]' '--retain[이력 보존 기간]:age' '--top[표시할 process 수]:count' '--sort[process 정렬]:order:(cpu mem)' '--full[전체 명령줄]' '--interactive[NO_COLOR에서도 터미널 대시보드]' '--no-header[header 생략]' '--process[process filter]:filter' '--split=-[박스 화면, =all은 전체]::views:(all none cpu mem disk net psi)' '--interface[net 값에 더할 interface]:interfaces:(all physical)' '--view[처음 보기]:view:(all cpu memory disk network pressure split)' '--panels[표 아래 패널]:panels:(none cpu mem disk net psi ai events)' '--columns[all 보기 열 그룹, +는 자세히]:columns:(all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+)' '(-d --detail)'{-d,--detail}'[eBPF details]' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--json[sample당 한 줄 JSON 출력 경로]:path:_files'
+          if [[ $words[2] == serve ]] && (( CURRENT > 3 )) && [[ $words[3] == uninstall ]]; then
+            _arguments '(-n --dry-run)'{-n,--dry-run}'[바꾸지 않고 계획만 출력]' '--yes[확인 생략]'
+            return
+          fi
+          if [[ $words[2] == serve ]] && (( CURRENT > 3 )) && [[ $words[3] == install ]]; then
+            _arguments '(-n --dry-run)'{-n,--dry-run}'[바꾸지 않고 계획만 출력]' '--yes[확인 생략]' '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록 경로]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
+            return
+          fi
+          if [[ $words[2] == serve ]] && (( CURRENT == 3 )) && [[ $PREFIX != -* ]]; then
+            _arguments '1::subcommand:(install uninstall)'
+            return
+          fi
+          if [[ $words[2] == serve ]] && (( CURRENT > 2 )); then
+            _arguments '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
+            return
+          fi
+          _arguments '1::subcommand:(setup serve)' '--group[inventory group의 top serve를 읽음]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '--token-file[토큰 파일]:path:_files' '--port[top serve port]:port' '--ca[serve 인증서 CA PEM]:path:_files' '--since[--group 기록을 읽을 최근 기간]:duration' '--from[--group 기록 시작 RFC3339]:time' '--to[--group 기록 끝 RFC3339]:time' '--limit[호스트마다 읽을 최대 표본 수]:count' '--step[--group 기록을 묶을 구간 길이]:duration' '--interval[sampling interval]:duration' '--count[출력 row 수]:count' '--auto-record[이상 감지 시 기록]' '--retain[이력 보존 기간]:age' '--top[표시할 process 수]:count' '--sort[process 정렬]:order:(cpu mem)' '--full[전체 명령줄]' '--interactive[NO_COLOR에서도 터미널 대시보드]' '--no-header[header 생략]' '--process[process filter]:filter' '--split=-[박스 화면, =all은 전체]::views:(all none cpu mem disk net psi)' '--interface[net 값에 더할 interface]:interfaces:(all physical)' '--view[처음 보기]:view:(all cpu memory disk network pressure split)' '--panels[표 아래 패널]:panels:(none cpu mem disk net psi ai events)' '--columns[all 보기 열 그룹, +는 자세히]:columns:(all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+)' '(-d --detail)'{-d,--detail}'[eBPF details]' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--json[sample당 한 줄 JSON 출력 경로]:path:_files'
           ;;
         history)
           local -a history_time history_run history_json history_limit history_metrics history_process
@@ -343,7 +359,7 @@ _edc() {
             return
           fi
           if (( CURRENT == 2 )); then compadd history prune; fi
-          _arguments -S '--stream[capture할 stream]:stream:(stdout stderr)' '--output[append log 경로]:path:_files' '--command-display[marker에 기록할 command 범위]:mode:(full name none)' '1:separator:(--)' '2:command:_command_names -e' '*::command argument'
+          _arguments -S '--stream[capture할 stream]:stream:(stdout stderr both)' '--output[append log 경로]:path:_files' '--command-display[marker에 기록할 command 범위]:mode:(full name none)' '--lock[한 번에 하나만 실행할 lock 이름이나 경로]:lock:_files' '--no-overlap[lock이 잡혀 있으면 건너뜀]' '--max-size[파일 최대 크기 MiB, 0은 회전 끄기]:MiB' '--keep-files[보관할 회전 파일 수]:count' '--restart[재시작 방식]:policy:(never on-failure always)' '--max-restarts[최대 추가 실행 횟수]:count' '--restart-delay[다음 실행 전 대기 시간]:duration' '--timeout[시도별 시간 제한, 0은 제한 없음]:duration' '--kill-after[종료 신호 뒤 SIGKILL 전 대기 시간]:duration' '1:separator:(--)' '2:command:_command_names -e' '*::command argument'
           ;;
         report)
           _arguments '--json[JSON 출력 경로]:path:_files' '--redact[민감정보 redaction]' '1:subcommand:(list show diff join)' '*:report file:_files -g "*.json"'
@@ -528,18 +544,23 @@ _edc() {
     top)
       if [[ ${COMP_WORDS[2]} == setup && $COMP_CWORD -gt 2 ]]; then COMPREPLY=(); return; fi
       case "$prev" in
-        --json) _edc_paths -f "$cur"; return ;;
+        --json|--inventory|--token-file|--ca|--tls-cert|--tls-key) _edc_paths -f "$cur"; return ;;
+        --group) COMPREPLY=($(compgen -W "$(edc completion groups 2>/dev/null)" -- "$cur")); return ;;
         -w|--write) if [[ $cur != -* ]]; then _edc_paths -f "$cur"; return; fi ;;
         --split) if [[ $cur != -* ]]; then COMPREPLY=($(compgen -W "all none cpu mem disk net psi" -- "$cur")); return; fi ;;
         --interface) COMPREPLY=($(compgen -W "all physical $(ls /sys/class/net 2>/dev/null)" -- "$cur")); return ;;
         --view) COMPREPLY=($(compgen -W "all cpu memory disk network pressure split" -- "$cur")); return ;;
         --panels) COMPREPLY=($(compgen -W "none cpu mem disk net psi ai events" -- "$cur")); return ;;
         --sort) COMPREPLY=($(compgen -W "cpu mem" -- "$cur")); return ;;
-        --count|--interval|--process|--retain|--top) COMPREPLY=(); return ;;
+        --count|--interval|--process|--retain|--top|--port|--listen|--name|--since|--from|--to|--limit|--step) COMPREPLY=(); return ;;
         --columns) COMPREPLY=($(compgen -W "all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+" -- "$cur")); return ;;
       esac
-      if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then COMPREPLY=($(compgen -W "setup" -- "$cur")); return; fi
-      COMPREPLY=($(compgen -W "--interactive --interval --count --auto-record --retain --top --sort --full --no-header --process --split --view --panels --columns --interface -d --detail --ebpf -w --write --json" -- "$cur")) ;;
+      if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then COMPREPLY=($(compgen -W "setup serve" -- "$cur")); return; fi
+      if [[ ${COMP_WORDS[2]} == serve && $COMP_CWORD -eq 3 && $cur != -* ]]; then COMPREPLY=($(compgen -W "install uninstall" -- "$cur")); return; fi
+      if [[ ${COMP_WORDS[2]} == serve && ${COMP_WORDS[3]} == uninstall ]]; then COMPREPLY=($(compgen -W "-n --dry-run --yes" -- "$cur")); return; fi
+      if [[ ${COMP_WORDS[2]} == serve && ${COMP_WORDS[3]} == install ]]; then COMPREPLY=($(compgen -W "-n --dry-run --yes --listen --token-file --name --interval --tls-cert --tls-key -w --write --record-interval --record-top --retain" -- "$cur")); return; fi
+      if [[ ${COMP_WORDS[2]} == serve ]]; then COMPREPLY=($(compgen -W "--listen --token-file --name --interval --tls-cert --tls-key -w --write --record-interval --record-top --retain" -- "$cur")); return; fi
+      COMPREPLY=($(compgen -W "--group --inventory --token-file --port --ca --since --from --to --limit --step --interactive --interval --count --auto-record --retain --top --sort --full --no-header --process --split --view --panels --columns --interface -d --detail --ebpf -w --write --json" -- "$cur")) ;;
     history)
       local history_commands="list top process overview export trend growth prune log"
       local history_flags="--run --from --to --limit --json --auto"
@@ -701,11 +722,13 @@ _edc() {
         fi
       done
       case "$prev" in
-        --stream) COMPREPLY=($(compgen -W "stdout stderr" -- "$cur")); return ;;
+        --stream) COMPREPLY=($(compgen -W "stdout stderr both" -- "$cur")); return ;;
         --command-display) COMPREPLY=($(compgen -W "full name none" -- "$cur")); return ;;
-        --output) _edc_paths -f "$cur"; return ;;
+        --restart) COMPREPLY=($(compgen -W "never on-failure always" -- "$cur")); return ;;
+        --output|--lock) _edc_paths -f "$cur"; return ;;
+        --max-size|--keep-files|--max-restarts|--restart-delay|--timeout|--kill-after) COMPREPLY=(); return ;;
       esac
-      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--stream --output --command-display --" -- "$cur")); fi ;;
+      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--stream --output --command-display --max-size --keep-files --restart --max-restarts --restart-delay --timeout --kill-after --lock --no-overlap --" -- "$cur")); fi ;;
     update) COMPREPLY=($(compgen -W "--check --yes --timeout" -- "$cur")) ;;
     report)
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "list show diff join" -- "$cur"))

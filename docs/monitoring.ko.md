@@ -2,7 +2,7 @@
 
 # 실시간 자원 관측
 
-[Top 임계값](#top-임계값) · [Top 대시보드](#top-대시보드) · [Top 이벤트](#top-이벤트) · [Top JSON 출력](#top-json-출력) · [Top process 필터](#top-process-필터) · [AI 도구 사용량](#ai-도구-사용량) · [로그 읽기](#로그-읽기) · [파일 읽기](#파일-읽기) · [로그 검색](#로그-검색) · [파일 찾기](#파일-찾기)
+[Top 임계값](#top-임계값) · [Top 대시보드](#top-대시보드) · [Top 이벤트](#top-이벤트) · [Top JSON 출력](#top-json-출력) · [다른 host에 top 제공](#다른-host에-top-제공) · [Top process 필터](#top-process-필터) · [AI 도구 사용량](#ai-도구-사용량) · [로그 읽기](#로그-읽기) · [파일 읽기](#파일-읽기) · [로그 검색](#로그-검색) · [파일 찾기](#파일-찾기)
 
 ![Live resource dashboard](media/top.png)
 
@@ -246,6 +246,136 @@ edc top --count 5 --json -
 ```
 
 각 줄에는 `time`, `hostname`, `cores`, 초당 byte 단위 network·disk rate, 퍼센트 단위 CPU 값, `load1`, `memory_pct`, 초당 byte 단위 `swap_out_bytes_per_s`가 들어갑니다. macOS와 Linux 모두 network errors·drops와 disk IOPS·await를 내보냅니다. Linux에서는 disk busy, PSI `some avg10`, memory·I/O PSI `full avg10`도 추가되며, `*_health_supported`, `disk_busy_supported`, `psi_supported`가 지원 여부를 표시합니다. `memory_pressure_supported`는 host가 memory 압박 단계를 알려 줬는지를 표시하고, 그때 macOS는 `memory_pressure`(`normal`, `warn`, `critical`)를 추가합니다. macOS는 열 압박 단계 `thermal`(`nominal`, `moderate`, `heavy`, `trapping`, `sleeping`)을, Linux는 CPU package가 열 때문에 속도를 낮춘 시간 비율 `cpu_throttle_pct`와 가장 높은 thermal zone 온도 `temp_c`를 추가합니다. macOS에서는 `defaults.top.columns`에 `temp`가 있으면 CPU 평균 온도를 `cpu_temp_c`로, CPU 코어 최고 온도를 `cpu_temp_max_c`로, GPU 평균 온도를 `gpu_temp_c`로 추가합니다. 기록 DB에는 `temp_c`만 남으므로 macOS 온도는 기록되지 않습니다. `gpu_busy_pct`는 가장 바쁜 GPU의 사용률이며 macOS는 IOAccelerator에서, Linux는 amdgpu의 `gpu_busy_percent`에서 읽습니다. host가 주지 않는 값은 생략합니다. cpu 패널도 같은 값을 보이며, `thermal`이 `heavy` 이상이면 경고합니다. `--json`은 표와 헤더를 없앱니다.
+
+## 다른 host에 top 제공
+
+`edc top serve`는 host 한 대의 sample을 HTTP로 제공합니다. `edc top --group`은 여러 host를 한 번에 읽습니다.
+
+권한 0600인 token 파일을 만듭니다. token은 16바이트 이상이고 공백이 없어야 합니다.
+
+```bash
+umask 077; head -c 32 /dev/urandom | base64 > ~/.config/edc/top-serve.token
+chmod 600 ~/.config/edc/top-serve.token
+edc top serve
+```
+
+기본 token 파일은 설정 옆의 `top-serve.token`이고, 기본 수신 주소는 `:9797`입니다. sample의 `name`은 host 이름이며 `--name`으로 바꿉니다. `--listen`과 `--interval`로 주소와 sampling 간격을 바꿉니다.
+
+기본값에서는 token과 데이터가 암호화되지 않습니다. TLS를 쓰려면 `--tls-cert`와 `--tls-key`를 함께 줍니다. 모든 host가 인증서 하나를 공유해도 됩니다. client에서는 그 인증서의 CA 파일을 `--ca`로 줍니다.
+
+모든 요청에 `Authorization: Bearer <token>` 헤더가 필요합니다. API는 읽기 전용이며 GET만 받습니다.
+
+| endpoint | 응답 |
+|---|---|
+| `/v1/sample` | `--json`과 같은 필드에 `schema_version`과 `name`을 더한 JSON sample 하나 |
+| `/v1/stream` | server-sent events, 간격마다 `sample` 이벤트 하나 |
+| `/v1/history` | 기간 안에 기록된 sample, `-w`가 있을 때만 |
+
+`/v1/sample`과 `/v1/stream`은 process 목록 수를 정하는 `top=N`(0~100)과 `sort=cpu|mem`을 받습니다. 다른 parameter는 400입니다. 상태 코드는 token이 틀리면 401, GET이 아니면 405, 다른 경로는 404, 첫 sample 전에는 503입니다.
+
+```bash
+curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/sample?top=5&sort=mem'
+```
+
+`edc top --group <group>`은 inventory group의 모든 host를 읽습니다. `--inventory`는 `check --group`처럼 inventory 파일을, `--token-file`은 token 파일(기본값은 serve와 같음)을, `--port`는 serve port를 고릅니다. `--ca`를 주면 https로 연결합니다. 주소는 inventory의 `target`이고, 없으면 host 이름입니다.
+
+```bash
+edc top --group web
+edc top --group web --count 1 --json -
+```
+
+terminal에서는 목록으로 엽니다. `s`로 정렬, `/`로 필터, `q`로 종료합니다. `--count`나 `--json`을 주면 주기마다 host당 한 줄을 출력합니다. 마지막 주기에서 모든 host가 `ok`면 종료 코드는 0, 아니면 1입니다. DETAIL 열에 이유가 나옵니다.
+
+| 상태 | 뜻 |
+|---|---|
+| `ok` | host가 sample로 응답했습니다. |
+| `unreachable` | 연결에 실패했거나 제때 응답하지 않았습니다. |
+| `unauthorized` | token이 틀립니다. |
+| `not_ready` | host에 아직 sample이 없습니다. |
+| `schema_mismatch` | host의 `schema_version`이 다릅니다. |
+| `invalid` | 본문이 올바른 sample이 아닙니다. |
+
+기간의 기록을 읽으려면 `--group`에 `--since`, `--from`, `--to` 중 하나 이상을 줍니다. 각 host는 serve를 `-w`와 함께 실행해야 합니다.
+
+```bash
+edc top --group web --since 6h
+edc top --group web --from 2026-12-08T00:00:00Z --to 2026-12-08T06:00:00Z --json -
+```
+
+`--since`는 지금까지의 최근 기간을 읽습니다. `--from`과 `--to`는 RFC3339 시각을 받습니다. `--from`이 없으면 `--to`의 1시간 전부터, `--to`가 없으면 지금까지 읽습니다. `--since`는 `--from`이나 `--to`와 함께 쓸 수 없습니다. 기간을 주면 `--count`, `--interval`, `--interactive`, `--top`, `--sort`를 쓸 수 없습니다.
+
+표는 host마다 한 줄입니다. `표본`은 sample 수이고, 나머지 열은 기간의 평균과 최대입니다. `DISK`는 읽기와 쓰기를, `NET`은 받기와 보내기를 더한 값입니다. 평균은 sample 값의 단순 평균이며 sample마다 다른 구간 길이로 가중하지 않습니다.
+
+`--json`을 주면 읽는 대로 sample마다 `{"host", "state": "ok", "sample"}` 한 줄을 씁니다. `sample`은 `/v1/history`의 필드를 그대로 담습니다. host가 실패하면 그 host에 `state`와 `detail`을 담은 줄을 하나 더 씁니다. 기간 안에 sample이 없는 `ok` host는 줄이 없습니다.
+
+일정한 길이의 구간마다 한 행을 읽으려면 `--step`을 줍니다. 각 host의 serve가 구간 값을 계산하므로 sample을 읽을 때보다 받는 데이터가 적습니다.
+
+```bash
+edc top --group web --since 24h --step 1h
+```
+
+구간은 1970-01-01 00:00 UTC부터 `--step`의 배수에서 시작합니다. `7m`처럼 하루를 나누어떨어지게 하지 않는 step이면 구간이 자정에서 시작하지 않습니다. 첫 구간과 마지막 구간은 `--from`과 `--to`에서 잘리므로 sample이 적을 수 있습니다. `--step`은 1s 이상이어야 합니다. 표는 host와 구간마다 시각순으로 한 행이고, `시작` 열은 구간의 시작을 로컬 시각으로 보여 줍니다. 실패했거나 구간이 없는 host는 상태와 원인을 담은 행이 하나 더 있습니다. `--json`을 주면 구간마다 `{"host", "state": "ok", "bucket"}` 한 줄을 씁니다. `bucket`에는 `start`, `count`, 그리고 `cpu_pct`, `memory_pct`, `load1`, `disk_bytes_per_s`, `net_bytes_per_s`마다 `avg`와 `max`가 들어갑니다. `--step`을 주면 `--limit`은 구간 수를 셉니다.
+
+host마다 10000건을 읽으면 멈춥니다. `--limit`으로 바꿀 수 있습니다. 같은 시각의 sample은 나누지 않으므로 상한보다 조금 더 읽을 수 있습니다. 더 많으면 상태가 `truncated`이고, 그 host의 마지막 JSON 줄에 `next`가 있습니다. `next`는 host마다 다릅니다. 한 host의 나머지는 `--from`에 그 host의 `next`를 주고 다시 실행해 읽습니다.
+
+모든 host가 `ok`나 `truncated`면 종료 코드는 0, 아니면 1입니다. 모든 host가 끝나기 전에 멈추면 1입니다. 기간을 주면 다음 상태가 더해집니다.
+
+| 상태 | 뜻 |
+|---|---|
+| `no_history` | host가 `/v1/history`에 404로 답했습니다. serve가 `-w` 없이 실행 중이거나 host의 edc가 이전 판입니다. |
+| `truncated` | `--limit`건(sample 또는 구간)에서 멈췄습니다. |
+| `unsupported` | host가 `--step` 요청에 400으로 답했습니다. host의 edc가 이전 판입니다. |
+
+`serve`는 `-w`를 줄 때만 SQLite에 기록합니다. 이 기록은 `edc top -w`의 기록보다 작습니다.
+
+| 옵션 | 기본값 | 동작 |
+|---|---|---|
+| `--record-interval` | `10s` | 간격마다 sample 하나를 씁니다. host 값은 그 간격의 평균이고, process 값은 마지막 sampling 간격의 값입니다. |
+| `--record-top` | `20` | CPU 순위와 memory 순위에서 각각 위쪽 process를 씁니다. `0`이면 process를 쓰지 않습니다. |
+| `--retain` | `7d` | 하루마다 새 run을 열고, `serve`가 기록한 run 중 이 기간이 지난 것을 지웁니다. `edc top -w`의 run은 지우지 않습니다. |
+
+이 옵션들은 `-w`가 있어야 합니다. `--record-interval`은 `--interval`보다 짧을 수 없습니다. process 하나를 따라가는 `edc history` 화면에는 그 process가 순위 안에 든 sample만 나옵니다.
+
+`/v1/history`는 `serve -w`가 기록한 sample을 읽습니다. `-w`가 없으면 이 경로는 404입니다.
+
+| parameter | 기본값 | 값 |
+|---|---|---|
+| `from` | `to`에서 1시간 전 | RFC 3339 시각, 포함 |
+| `to` | 지금 | RFC 3339 시각, 포함하지 않음 |
+| `limit` | `360` | 1~2000건, `step`이 있으면 구간 수 |
+| `step` | 없음 | 1s 이상의 Go duration, 예: `5m` |
+
+응답에는 `schema_version`, `name`, `from`, `to`, `samples`가 들어갑니다. 각 sample은 `/v1/sample`의 host 필드에 그 sample이 덮는 초 단위 시간 `window_s`를 더한 모양이고, process 목록은 없습니다. `serve`가 연 run의 sample만 시간순으로 돌려줍니다. 기간 안에 sample이 더 남아 있으면 `next`에 다음 요청의 `from`으로 줄 시각이 들어갑니다. 한 시각의 sample은 두 페이지로 나뉘지 않으므로, 한 시각의 sample이 `limit`보다 많을 때만 한 페이지가 `limit`을 넘습니다. `step`을 주면 `samples`는 비어 있고, 초 단위 step인 `step_s`와 sample이 있는 구간마다 한 항목인 `buckets`가 들어갑니다. 항목의 필드는 `--json`의 `bucket` 줄과 같습니다. 구간이 더 남아 있으면 `next`는 다음 구간의 시작입니다. 한 페이지는 sample을 100000건까지 읽고, 그 뒤에는 `limit`보다 구간이 적어도 다음 구간의 시작에서 끝납니다. 다른 parameter, 잘못된 시각, 1s보다 짧은 `step`, `to`보다 늦거나 같은 `from`은 400입니다.
+
+```bash
+curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'
+```
+
+### serve를 service로 실행
+
+`edc top serve install`은 serve를 service로 등록해 계속 돌게 합니다. Linux에서는 부팅 때, macOS에서는 사용자가 로그인할 때 시작됩니다. `edc top serve`의 옵션을 그대로 받습니다.
+
+| OS | service | 파일 | 기록 | log |
+|---|---|---|---|---|
+| Linux | root로 도는 systemd unit | `/etc/systemd/system/edc-top-serve.service` | `/var/lib/edc/top.db` | `journalctl -u edc-top-serve.service` |
+| macOS | 사용자의 LaunchAgent | `~/Library/LaunchAgents/org.x-mesh.edc.top-serve.plist` | `~/Library/Application Support/edc/top.db` | `~/Library/Logs/edc/top-serve.log` |
+
+```bash
+sudo edc top serve install -n        # unit과 단계만 보이고 아무것도 바꾸지 않음
+sudo edc top serve install --name web-1
+edc top serve uninstall              # macOS는 sudo 없이 사용자로 실행
+```
+
+- install은 service 파일을 보여 주고 바꾸기 전에 묻습니다. `--yes`는 묻지 않고, `-n`은 아무것도 바꾸지 않습니다.
+- install은 늘 기록합니다. 다른 DB를 쓰려면 `-w <경로>`를 줍니다. service는 셸의 작업 디렉터리와 `HOME`을 모르므로 unit에는 절대 경로를 씁니다.
+- token 파일이 없으면 install이 권한 0600으로 무작위 token을 새로 쓰고, 값은 보이지 않습니다. 이미 있는 token 파일은 그대로 씁니다.
+- `edc top --group`은 token 파일 하나로 모든 호스트를 읽습니다. 여러 호스트를 함께 읽으려면 install 전에 각 호스트에 같은 token을 둡니다.
+- `--listen`에는 정해진 port를 줍니다. install은 port 0을 거절합니다.
+- install은 service가 돌고 port가 열릴 때까지 기다립니다. serve가 멈추면 install은 종료 코드 1로 끝나고 log 위치를 알려 줍니다.
+- install을 다시 실행하면 새 파일을 쓰고 service를 다시 시작합니다.
+- Linux에서는 옵션이나 token 오류로 종료 코드 2가 나면 다시 시작하지 않습니다. macOS에서는 launchd가 10초 뒤에 다시 시작합니다.
+- macOS의 agent는 사용자가 로그인해 있는 동안 돕니다. 로그인 세션 없이 SSH로만 들어왔으면 install은 파일을 쓰기 전에 멈춥니다.
+- uninstall은 service를 멈추고 파일을 지웁니다. token 파일과 기록은 남깁니다.
 
 ## Top process 필터
 

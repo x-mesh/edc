@@ -2,7 +2,7 @@
 
 # Live resource monitoring
 
-[Top thresholds](#top-thresholds) · [Top dashboard](#top-dashboard) · [Top events](#top-events) · [Top JSON output](#top-json-output) · [Filter processes in top](#filter-processes-in-top) · [AI tool usage](#ai-tool-usage) · [Read logs](#read-logs) · [Read files](#read-files) · [Search logs](#search-logs) · [Find files](#find-files)
+[Top thresholds](#top-thresholds) · [Top dashboard](#top-dashboard) · [Top events](#top-events) · [Top JSON output](#top-json-output) · [Serve top to other hosts](#serve-top-to-other-hosts) · [Filter processes in top](#filter-processes-in-top) · [AI tool usage](#ai-tool-usage) · [Read logs](#read-logs) · [Read files](#read-files) · [Search logs](#search-logs) · [Find files](#find-files)
 
 ![Live resource dashboard](media/top.png)
 
@@ -280,6 +280,136 @@ edc top --count 5 --json -
 ```
 
 Each line has `time`, `hostname`, `cores`, the network and disk rates in bytes per second, the CPU values in percent, `load1`, `memory_pct`, and `swap_out_bytes_per_s`. macOS and Linux emit network errors and drops, and disk IOPS and await values. Linux additionally emits disk busy values, PSI `some avg10`, and memory and I/O PSI `full avg10`; `*_health_supported`, `disk_busy_supported`, and `psi_supported` tell consumers whether those values are supported. `memory_pressure_supported` tells whether the host reported a memory pressure level, and macOS then adds `memory_pressure` (`normal`, `warn`, or `critical`). macOS adds `thermal` (`nominal`, `moderate`, `heavy`, `trapping`, or `sleeping`). Linux adds `cpu_throttle_pct`, the time share of CPU package thermal throttling, and `temp_c`, the highest thermal zone temperature. On macOS, `cpu_temp_c` is the average CPU temperature, `cpu_temp_max_c` is the highest CPU core temperature, and `gpu_temp_c` is the average GPU temperature, but only if `defaults.top.columns` includes `temp`. The history database keeps only `temp_c`, so it keeps no macOS temperature. `gpu_busy_pct` is the busiest GPU. macOS reads it from IOAccelerator, and Linux reads it from the amdgpu `gpu_busy_percent` file. A value that the host does not report is omitted. The CPU panel shows the same values, and `thermal` from `heavy` up is a warning. The `--json` option removes the table and the header.
+
+## Serve top to other hosts
+
+Use `edc top serve` to publish the samples of one host over HTTP. Use `edc top --group` to read many hosts at once.
+
+Create a token file with mode 0600. The token needs at least 16 bytes and no whitespace.
+
+```bash
+umask 077; head -c 32 /dev/urandom | base64 > ~/.config/edc/top-serve.token
+chmod 600 ~/.config/edc/top-serve.token
+edc top serve
+```
+
+The default token file is `top-serve.token` next to the config. The default listen address is `:9797`. The sample `name` is the host name. Use `--name` to change it. Use `--listen` and `--interval` to change the address and the sampling interval.
+
+By default, the token and the data are not encrypted. For TLS, give `--tls-cert` and `--tls-key` together. All hosts can share one certificate. On the client, give the CA file of that certificate with `--ca`.
+
+Every request needs the header `Authorization: Bearer <token>`. The API is read-only and accepts GET only.
+
+| Endpoint | Reply |
+|---|---|
+| `/v1/sample` | One JSON sample, the same fields as `--json`, plus `schema_version` and `name` |
+| `/v1/stream` | Server-sent events, one `sample` event for each interval |
+| `/v1/history` | The recorded samples of a period, only with `-w` |
+
+`/v1/sample` and `/v1/stream` accept `top=N` (0 to 100) for the process list and `sort=cpu|mem`. Other parameters give 400. Status codes: 401 for a wrong token, 405 for a method other than GET, 404 for another path, 503 before the first sample.
+
+```bash
+curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/sample?top=5&sort=mem'
+```
+
+Use `edc top --group <group>` to read every host of an inventory group. `--inventory` selects the inventory file as in `check --group`. `--token-file` selects the token file, and the default is the same as for serve. `--port` selects the serve port. `--ca` switches the connection to https. Each host name comes from the `target` of the inventory, or from the name.
+
+```bash
+edc top --group web
+edc top --group web --count 1 --json -
+```
+
+In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. With `--count` or `--json`, edc prints one row for each host in each round. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
+
+| State | Meaning |
+|---|---|
+| `ok` | The host answered with a sample. |
+| `unreachable` | The connection failed or the host did not answer in time. |
+| `unauthorized` | The token is wrong. |
+| `not_ready` | The host has no sample yet. |
+| `schema_mismatch` | The host uses another `schema_version`. |
+| `invalid` | The body is not a valid sample. |
+
+To read the recorded samples of a period, add `--since`, `--from`, or `--to` to `--group`. Each host must run serve with `-w`.
+
+```bash
+edc top --group web --since 6h
+edc top --group web --from 2026-12-08T00:00:00Z --to 2026-12-08T06:00:00Z --json -
+```
+
+`--since` reads the last period up to now. `--from` and `--to` take RFC3339 times. Without `--from`, the period starts 1 hour before `--to`. Without `--to`, the period ends now. You cannot use `--since` with `--from` or `--to`. You cannot use `--count`, `--interval`, `--interactive`, `--top`, or `--sort` with a period.
+
+The table shows one row for each host. `SAMPLES` is the number of samples. The other columns show the average and the maximum for the period. `DISK` adds read and write, and `NET` adds in and out. The average is the mean of the samples. It does not use the window of each sample.
+
+With `--json`, edc writes one line for each sample as it reads the samples: `{"host", "state": "ok", "sample"}`. The sample has the fields of `/v1/history`. If a host fails, edc writes one more line for that host with `state` and `detail`. A host that is `ok` and has no samples in the period gets no line.
+
+To read one row for each period of a fixed length, add `--step`. The serve on each host computes the rows. Thus, edc reads less data than with the samples.
+
+```bash
+edc top --group web --since 24h --step 1h
+```
+
+The periods start at multiples of `--step` from 1970-01-01 00:00 UTC. If the step does not divide one day, such as `7m`, the periods do not start at midnight. The first period and the last period can be shorter, because `--from` and `--to` cut them. Thus, these periods can have fewer samples. `--step` must be 1s or more. The table shows one row for each host and period, in time order. The `START` column shows the start of the period in local time. A host that fails or has no periods gets one more row with its state and detail. With `--json`, edc writes one line for each period: `{"host", "state": "ok", "bucket"}`. The bucket has `start`, `count`, and `avg` and `max` for `cpu_pct`, `memory_pct`, `load1`, `disk_bytes_per_s`, and `net_bytes_per_s`. With `--step`, `--limit` counts periods.
+
+edc stops reading a host after 10000 samples. Use `--limit` to change this number. The samples of one time stay together, thus a host can give some more samples than the limit. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. Each host has its own `next`. To read the remaining samples of a host, run the command again with `--from` set to the `next` of that host.
+
+The exit code is 0 if each host is `ok` or `truncated`, and 1 if not. If you stop the command before all hosts end, the exit code is 1. A period adds these states:
+
+| State | Meaning |
+|---|---|
+| `no_history` | The host answered 404 for `/v1/history`. Serve runs without `-w`, or the edc on the host is older. |
+| `truncated` | edc stopped at `--limit` samples or periods. |
+| `unsupported` | The host answered 400 for `--step`. The edc on the host is older. |
+
+`serve` records to SQLite only with `-w`. This record is smaller than the record of `edc top -w`.
+
+| Option | Default | Effect |
+|---|---|---|
+| `--record-interval` | `10s` | edc writes one sample for each interval. The host values are the average of that interval. The process values are from the last sampling interval. |
+| `--record-top` | `20` | edc writes the top processes by CPU and the top processes by memory. `0` writes no process. |
+| `--retain` | `7d` | edc starts a new run each day and deletes the runs of `serve` that are older. It does not delete the runs of `edc top -w`. |
+
+These options need `-w`. `--record-interval` cannot be shorter than `--interval`. An `edc history` view that follows one process shows that process only for the samples where it is in the top list.
+
+Use `/v1/history` to read the samples that `serve -w` recorded. Without `-w`, the path gives 404.
+
+| Parameter | Default | Value |
+|---|---|---|
+| `from` | `to` minus 1 hour | RFC 3339 time, included |
+| `to` | now | RFC 3339 time, not included |
+| `limit` | `360` | 1 to 2000 samples, or periods with `step` |
+| `step` | none | Go duration of 1s or more, such as `5m` |
+
+The reply has `schema_version`, `name`, `from`, `to`, and `samples`. Each sample has the host fields of `/v1/sample` and `window_s`, the seconds that the sample covers. The samples have no process list. They come only from the runs of `serve`, in time order. If more samples are in the period, `next` is the time to give as `from` in the next request. A page does not split the samples of one time, so a page can hold more than `limit` samples only when one time holds more. With `step`, `samples` is empty. The reply then has `step_s`, the step in seconds, and `buckets`, one entry for each period that has samples. The entries have the fields of the `bucket` line of `--json`. If more periods are in the period, `next` is the start of the next period. A page reads at most 100000 samples. After this number, the page ends at the start of the next period, also with fewer than `limit` periods. Other parameters, a bad time, a `step` below 1s, or `from` not before `to` give 400.
+
+```bash
+curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'
+```
+
+### Run serve as a service
+
+Use `edc top serve install` to start serve as a service and keep it running. On Linux, it starts at boot. On macOS, it starts when the user logs in. It takes the options of `edc top serve`.
+
+| OS | Service | File | Records | Log |
+|---|---|---|---|---|
+| Linux | systemd unit, run as root | `/etc/systemd/system/edc-top-serve.service` | `/var/lib/edc/top.db` | `journalctl -u edc-top-serve.service` |
+| macOS | LaunchAgent of the user | `~/Library/LaunchAgents/org.x-mesh.edc.top-serve.plist` | `~/Library/Application Support/edc/top.db` | `~/Library/Logs/edc/top-serve.log` |
+
+```bash
+sudo edc top serve install -n        # show the unit and the steps, change nothing
+sudo edc top serve install --name web-1
+edc top serve uninstall              # macOS: run as the user, not with sudo
+```
+
+- install shows the service file and asks before the change. `--yes` does not ask. `-n` changes nothing.
+- install always records. Give `-w <path>` to use another database. The unit holds absolute paths, because the service does not know the shell directory or `HOME`.
+- If the token file is not there, install writes a new random token with mode 0600 and does not show the value. An existing token file stays.
+- `edc top --group` reads all hosts with one token file. If you read hosts together, put the same token on each host before install.
+- `--listen` must name a fixed port. install refuses port 0.
+- install waits until the service runs and the port is open. If serve stops, install exits 1 and names the log.
+- If you run install again, it writes the new file and restarts the service.
+- On Linux, serve does not restart after exit status 2, the status of an option or token error. On macOS, launchd starts it again after 10 seconds.
+- On macOS, the agent runs while the user is logged in. Over SSH with no login session, install stops before it writes a file.
+- uninstall stops the service and removes the file. The token file and the records stay.
 
 ## Filter processes in top
 

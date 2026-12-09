@@ -1099,7 +1099,7 @@ func TestHistoryListShowsAndFiltersAutoRecordTriggers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "record.db")
 	details := hostDetails{Hostname: "fixture", Cores: 8}
 	for _, trigger := range []string{"", "load 20 > 2×8"} {
-		recorder, err := newTriggeredTopRecorder(path, "test", details, time.Second, "", "", false, trigger, nil)
+		recorder, err := newTriggeredTopRecorder(path, "test", details, time.Second, "", "", false, trigger, nil, historyRunOrigin{})
 		if err != nil {
 			t.Fatal(err)
 		}

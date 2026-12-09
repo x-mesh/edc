@@ -19,6 +19,9 @@ func runTop(args []string, version string) (code int) {
 	if len(args) > 0 && args[0] == "setup" {
 		return runTopSetup(args[1:], version)
 	}
+	if len(args) > 0 && args[0] == "serve" {
+		return runTopServe(args[1:], version)
+	}
 	set := newFlagSet("top")
 	set.SetOutput(os.Stderr)
 	config := activeConfig.Defaults.Top
@@ -44,6 +47,16 @@ func runTop(args []string, version string) (code int) {
 	set.StringVar(writePath, "w", "", T("command.top.option.write"))
 	autoRecord := set.Bool("auto-record", configuredBool(config.AutoRecord, false), T("command.top.option.auto_record"))
 	retainValue := set.String("retain", configuredString(config.Retain, ""), T("command.top.option.retain"))
+	groupValue := set.String("group", "", T("command.top.option.group"))
+	inventoryValue := set.String("inventory", "", T("command.top.option.inventory"))
+	tokenFileValue := set.String("token-file", "", T("command.top.option.token_file"))
+	portValue := set.Int("port", topServeDefaultPort, T("command.top.option.port"))
+	caValue := set.String("ca", "", T("command.top.option.ca"))
+	sinceValue := durationFlag(set, "since", 0, T("command.top.option.since"))
+	fromValue := set.String("from", "", T("command.top.option.from"))
+	toValue := set.String("to", "", T("command.top.option.to"))
+	limitValue := set.Int("limit", topGroupHistoryLimit, T("command.top.option.limit"))
+	stepValue := durationFlag(set, "step", 0, T("command.top.option.step"))
 	args, defaultWrite := normalizeTopWriteArgs(args, set)
 	if err := set.Parse(args); err != nil {
 		return 2
@@ -59,6 +72,57 @@ func runTop(args []string, version string) (code int) {
 	if *count < 0 {
 		fmt.Fprintln(os.Stderr, T("observe.top.count_minimum"))
 		return 2
+	}
+	given := map[string]bool{}
+	set.Visit(func(option *flag.Flag) { given[option.Name] = true })
+	if *groupValue != "" {
+		for _, name := range topGroupConflicts {
+			if given[name] {
+				dashes := "--"
+				if len(name) == 1 {
+					dashes = "-"
+				}
+				fmt.Fprintln(os.Stderr, T("observe.top.group_conflict", dashes+name))
+				return 2
+			}
+		}
+	} else {
+		for _, name := range []string{"inventory", "token-file", "port", "ca"} {
+			if given[name] {
+				fmt.Fprintln(os.Stderr, T("observe.top.group_needed", "--"+name))
+				return 2
+			}
+		}
+	}
+	if *portValue < 1 || *portValue > 65535 {
+		fmt.Fprintln(os.Stderr, T("observe.top.port_invalid"))
+		return 2
+	}
+	history, historyFrom, historyTo, problem := checkTopGroupHistory(given, *groupValue != "", *sinceValue, *fromValue, *toValue, *limitValue, *stepValue, time.Now())
+	if problem != "" {
+		fmt.Fprintln(os.Stderr, problem)
+		return 2
+	}
+	if *groupValue != "" {
+		if *topValue < 0 {
+			fmt.Fprintln(os.Stderr, T("observe.top.top_minimum"))
+			return 2
+		}
+		if *sortValue != "cpu" && *sortValue != "mem" {
+			fmt.Fprintln(os.Stderr, T("observe.top.sort_invalid"))
+			return 2
+		}
+		rank := topViewCPU
+		if *sortValue == "mem" {
+			rank = topViewMemory
+		}
+		return runTopGroup(topGroupOptions{
+			group: *groupValue, inventoryPath: *inventoryValue, tokenFile: *tokenFileValue, caFile: *caValue,
+			port: *portValue, interval: *interval, count: *count,
+			json: *jsonPath != "", jsonPath: *jsonPath, top: *topValue, rank: rank,
+			noHeader: *noHeader, interactive: *interactive, version: version,
+			history: history, from: historyFrom, to: historyTo, limit: *limitValue, step: *stepValue,
+		})
 	}
 	if defaultWrite {
 		path, err := defaultHistoryPath()
@@ -329,6 +393,9 @@ func runTop(args []string, version string) (code int) {
 		color:  !jsonOutput && isTerminal(os.Stdout) && os.Getenv("NO_COLOR") == "",
 	})
 }
+
+// topGroupConflicts는 --group과 함께 쓸 수 없는 옵션이다. 검사 순서가 첫 충돌로 알릴 옵션을 정한다.
+var topGroupConflicts = []string{"process", "write", "w", "auto-record", "retain", "split", "view", "panels", "columns", "interface", "detail", "d", "ebpf", "full"}
 
 func normalizeTopWriteArgs(args []string, set *flag.FlagSet) ([]string, bool) {
 	normalized := make([]string, 0, len(args))
@@ -697,6 +764,10 @@ func streamTop(ctx context.Context, writer io.Writer, options topOptions) int {
 		return 1
 	}
 	previous = options.interfaces.apply(previous, topInterfacePhysical)
+	// Linux의 process CPU는 두 번 읽은 차이라 처음 읽기는 valid가 아니다. 미리 한 번 읽어야 첫 sample에도 process가 있다.
+	if options.process || options.top > 0 {
+		processSampler.refreshNow()
+	}
 	encoder := json.NewEncoder(writer)
 	ticker := time.NewTicker(options.interval)
 	defer ticker.Stop()

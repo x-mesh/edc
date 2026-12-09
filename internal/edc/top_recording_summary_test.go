@@ -27,7 +27,7 @@ func recordingSummarySample(second int64, cpu, memory float64, pid int, rss *uin
 
 func recordingSummaryRecorder(t *testing.T, path, trigger string, samples []historyTopSample) *topRecorder {
 	t.Helper()
-	recorder, err := newTriggeredTopRecorder(path, "test", hostDetails{Hostname: "fixture", Cores: 4}, time.Second, "", "", false, trigger, samples)
+	recorder, err := newTriggeredTopRecorder(path, "test", hostDetails{Hostname: "fixture", Cores: 4}, time.Second, "", "", false, trigger, samples, historyRunOrigin{})
 	if err != nil {
 		t.Fatal(err)
 	}

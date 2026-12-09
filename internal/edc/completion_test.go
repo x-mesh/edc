@@ -11,7 +11,7 @@ import (
 
 func TestCompletionScriptsCoverCommandsAndRemoteFlags(t *testing.T) {
 	for name, script := range map[string]string{"zsh": zshCompletion, "bash": bashCompletion} {
-		for _, expected := range []string{"remote", "--dry-run", "--list", "--min-days", "--expect-status", "report", "diff", "edc completion groups", "log", "--stream", "--command-display", "stdout stderr", "full name none"} {
+		for _, expected := range []string{"remote", "--dry-run", "--list", "--min-days", "--expect-status", "report", "diff", "edc completion groups", "log", "--stream", "--command-display", "--lock", "--no-overlap", "--max-size", "--keep-files", "--restart", "--max-restarts", "--restart-delay", "--kill-after", "never on-failure always", "stdout stderr both", "full name none"} {
 			if !strings.Contains(script, expected) {
 				t.Fatalf("%s completion does not mention %q", name, expected)
 			}
@@ -32,8 +32,29 @@ func TestCompletionScriptsCoverCommandsAndRemoteFlags(t *testing.T) {
 	if !strings.Contains(zshCompletion, "--group-by[그룹 기준]:group:(source target port process event)") {
 		t.Fatal("zsh trace completion must offer source, target, port, process, and event group values")
 	}
+	_, zshLog, found := strings.Cut(zshCompletion, "\n        log)\n")
+	if !found {
+		t.Fatal("zsh completion has no log case")
+	}
+	zshLog, _, found = strings.Cut(zshLog, "\n          ;;\n")
+	if !found {
+		t.Fatal("zsh log case has no end")
+	}
+	if !strings.Contains(zshLog, "'--timeout[") {
+		t.Fatal("zsh log completion must offer --timeout")
+	}
 	if !strings.Contains(bashCompletion, "--group-by") {
 		t.Fatal("bash trace completion must keep the group-by flag")
+	}
+	for _, line := range strings.Split(zshCompletion, "\n") {
+		if strings.Contains(line, "(install|uninstall)") || (strings.Contains(line, "uninstall") && strings.Contains(line, "--listen")) {
+			t.Fatalf("zsh serve completion offers serve options to uninstall: %s", line)
+		}
+	}
+	for _, expected := range []string{"1::subcommand:(setup serve)", "'--group[inventory group의 top serve를 읽음]:group:_edc_remote_groups'", "'--tls-cert[", "'--record-interval[", "'--since[", "'--limit[", "'--step["} {
+		if !strings.Contains(zshCompletion, expected) {
+			t.Fatalf("zsh top completion does not mention %q", expected)
+		}
 	}
 }
 
@@ -122,6 +143,16 @@ func TestBashPathAndOptionCompletion(t *testing.T) {
 		{`(edc snapshot --out)`, "--output"},
 		{`(edc top --auto)`, "--auto-record"},
 		{`(edc top --ret)`, "--retain"},
+		{`(edc top ser)`, "serve"},
+		{`(edc top serve --tok)`, "--token-file"},
+		{`(edc top serve --record-t)`, "--record-top"},
+		{`(edc top serve ins)`, "install"},
+		{`(edc top serve install --ye)`, "--yes"},
+		{`(edc top serve uninstall --dry)`, "--dry-run"},
+		{`(edc top --gro)`, "--group"},
+		{`(edc top --group web --sin)`, "--since"},
+		{`(edc top --group web --lim)`, "--limit"},
+		{`(edc top --group web --since 1h --st)`, "--step"},
 		{`(edc history --fr)`, "--from"},
 		{`(edc history overview --v)`, ""},
 		{`(edc history list --au)`, "--auto"},
@@ -142,12 +173,27 @@ func TestBashPathAndOptionCompletion(t *testing.T) {
 		{`(edc compress -- -first.log -s)`, "-second.log"},
 		{`(edc decompress -- -first.log -s)`, "-second.log"},
 		{`(edc compress -o -- --z)`, "--zstd"},
+		{`(edc log --lo)`, "--lock"},
+		{`(edc log --no)`, "--no-overlap"},
+		{`(edc log --lock "sample f")`, name},
+		{`(edc log --lock x -- --no)`, ""},
+		{`(edc log --max-s)`, "--max-size"},
+		{`(edc log --ke)`, "--keep-files"},
+		{`(edc log --restart-d)`, "--restart-delay"},
+		{`(edc log --max-r)`, "--max-restarts"},
+		{`(edc log --ti)`, "--timeout"},
+		{`(edc log --ki)`, "--kill-after"},
+		{`(edc log --restart on)`, "on-failure"},
+		{`(edc log --stream b)`, "both"},
+		{`(edc log --timeout "")`, ""},
+		{`(edc log --max-size "")`, ""},
 		{`(edc log history --ke)`, "--key"},
 		{`(edc history log --ke)`, "--key"},
 		{`(edc history log --file "sample f")`, name},
 		{`(edc history log ls --ke)`, ""},
 		{`(edc top --interval "")`, ""},
 		{`(edc top --count "")`, ""},
+		{`(edc top --since "")`, ""},
 		{`(edc top --process "")`, ""},
 		{`(edc top setup --vi)`, ""},
 		{`(edc find --js)`, "--json"},

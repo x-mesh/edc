@@ -33,10 +33,7 @@ func runCompletion(args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
-		configDir, err := os.UserConfigDir()
-		if err != nil {
-			configDir = ""
-		}
+		configDir := remoteConfigDir()
 		return writeCompletionGroupsWithPath(os.Stdout, cwd, configDir, configuredString(activeConfig.Defaults.Remote.Inventory, ""))
 	case "ai-tasks":
 		// 완성 script만 부르는 내부 하위 명령이다. usage 문구는 script가 읽으므로 고정해 두고 여기에 넣지 않는다.
@@ -104,7 +101,7 @@ func writeCompletionGroupsWithPath(writer io.Writer, cwd, configDir, configuredP
 		path, found = discoverRemoteInventory(cwd, configDir)
 	}
 	if !found {
-		fmt.Fprintln(os.Stderr, remoteInventoryNotFound(cwd))
+		fmt.Fprintln(os.Stderr, remoteInventoryNotFound(cwd, configDir))
 		return 2
 	}
 	inventory, err := loadRemoteInventory(path)

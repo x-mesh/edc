@@ -39,9 +39,10 @@ edc remote daily -f     # name the group and skip the confirmation
 
 1. `./.edc/`
 2. `./`
-3. `os.UserConfigDir()/edc/`. This path follows the operating system.
+3. The directory of `config.toml`: `$XDG_CONFIG_HOME/edc/`, or `~/.config/edc/` if `XDG_CONFIG_HOME` is not set. macOS uses the same path.
+4. On macOS, `~/Library/Application Support/edc/`. Releases up to v0.109.0 used only this path on macOS.
 
-The `recipe.yaml` file uses the same order. The file selectors list the YAML files of the same directories, in the same order.
+If edc does not find the file, the error names each path that edc read. The `recipe.yaml` file uses the same order. The file selectors list the YAML files of the same directories, in the same order.
 
 Keep the remote files of a project in `./.edc/`. Then the project root stays clean. To keep the directory out of git, put a `.gitignore` file in it. `edc` does not make this file.
 

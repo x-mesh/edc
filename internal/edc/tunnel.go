@@ -1132,7 +1132,7 @@ func newTunnelEnvironment(filePath string, connectTimeout time.Duration, allowMi
 	if err != nil {
 		return tunnelEnvironment{}, err
 	}
-	configDir, _ := os.UserConfigDir()
+	configDir := remoteConfigDir()
 	targets := tunnelHostTargets(cwd, configDir)
 	environment := tunnelEnvironment{manager: newTunnelManager(store, sshTunnelRunner{connectTimeout: connectTimeout}, targets), file: filePath}
 	if environment.file == "" {

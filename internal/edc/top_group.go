@@ -468,10 +468,10 @@ func topGroupHosts(options topGroupOptions, stderr io.Writer) (hosts []remoteHos
 			fmt.Fprintln(stderr, err)
 			return nil, false, false
 		}
-		configDir, _ := os.UserConfigDir()
+		configDir := remoteConfigDir()
 		path, found := discoverRemoteInventory(cwd, configDir)
 		if !found {
-			fmt.Fprintln(stderr, remoteInventoryNotFound(cwd))
+			fmt.Fprintln(stderr, remoteInventoryNotFound(cwd, configDir))
 			return nil, false, false
 		}
 		inventoryPath = path

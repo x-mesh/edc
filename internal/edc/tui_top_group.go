@@ -111,11 +111,11 @@ func (model topGroupModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				if gap := sample.Time.Sub(host.sampleTime); !host.sampleTime.IsZero() && gap > 0 {
 					host.interval = gap
 				}
-				// 같은 표본을 다시 받으면 추이에 두 번 넣지 않는다.
+				// 같은 표본이나 늦게 도착한 옛 표본은 추이에 넣지 않고, 기준 시각도 되돌리지 않는다.
 				if sample.Time.After(host.sampleTime) {
 					host.record(value.result)
+					host.sampleTime = sample.Time
 				}
-				host.sampleTime = sample.Time
 			}
 			host.last = value.at
 		}
@@ -380,9 +380,14 @@ func (model topGroupModel) detailView() []string {
 	for position, row := range rows {
 		prefix := padLeft(row[0], widths[0]) + "  " + padLeft(row[1], widths[1]) + "  " + padLeft(row[2], widths[2]) + "  "
 		// 긴 명령은 명령 열에서 줄을 바꾼다. 상세 화면에는 가로 스크롤이 없다.
-		command := []string{row[3]}
-		if room := model.width - indent; room >= 16 {
-			command = strings.Split(ansi.Hardwrap(row[3], room, true), "\n")
+		// 명령 열이 너무 좁으면 명령을 다음 줄부터 화면 너비로 바꿔 쓴다.
+		room, margin := model.width-indent, indent
+		if room < 16 {
+			room, margin = max(1, model.width-2), 2
+		}
+		command := strings.Split(ansi.Hardwrap(row[3], room, true), "\n")
+		if margin != indent {
+			prefix, command = strings.TrimRight(prefix, " "), append([]string{""}, command...)
 		}
 		text := prefix + command[0]
 		if position == 0 && liveRich(model.color) {
@@ -390,7 +395,7 @@ func (model topGroupModel) detailView() []string {
 		}
 		lines = append(lines, text)
 		for _, rest := range command[1:] {
-			lines = append(lines, strings.Repeat(" ", indent)+rest)
+			lines = append(lines, strings.Repeat(" ", margin)+rest)
 		}
 	}
 	return append(lines, "", liveKeyHints(T("topgroup.detail_keys"), model.color))
@@ -409,12 +414,8 @@ func runTopGroupLive(ctx context.Context, options topGroupOptions, client topGro
 	client.streamQuery = fmt.Sprintf("?top=%d&sort=cpu", topGroupDetailTop)
 	for index, target := range targets {
 		go client.follow(streams, index, target, idle, program.Send)
-		go func() {
-			if buckets, ok := client.trendSeed(streams, target, time.Now()); ok {
-				program.Send(topGroupTrendSeedMsg{index: index, buckets: buckets})
-			}
-		}()
 	}
+	client.seedTrends(streams, targets, time.Now(), program.Send)
 	go func() {
 		<-streams.Done()
 		program.Quit()

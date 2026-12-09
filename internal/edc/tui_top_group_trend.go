@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -66,7 +68,8 @@ func (host *topGroupHostRow) record(result topGroupResult) {
 	host.trend = trend[max(0, len(trend)-topGroupTrendLength):]
 }
 
-// seed는 serve가 기록한 구간으로 화면을 열기 전의 추이를 채운다. 같은 구간은 serve 쪽이 더 많은 표본을 셌으므로 serve 쪽을 쓴다.
+// seed는 serve가 기록한 구간으로 화면을 열기 전의 추이를 채운다. 같은 분은 serve 쪽이 더 많은 표본을 셌으므로 serve 쪽을 쓰고,
+// 기록에 없는 분의 실시간 구간은 남긴다.
 func (host *topGroupHostRow) seed(buckets []topServeHistoryBucket) {
 	if len(buckets) == 0 {
 		return
@@ -80,12 +83,16 @@ func (host *topGroupHostRow) seed(buckets []topServeHistoryBucket) {
 		}
 		trend = append(trend, converted)
 	}
-	last := trend[len(trend)-1].start
+	recorded := map[time.Time]bool{}
+	for _, bucket := range trend {
+		recorded[bucket.start] = true
+	}
 	for _, bucket := range host.trend {
-		if bucket.start.After(last) {
+		if !recorded[bucket.start] {
 			trend = append(trend, bucket)
 		}
 	}
+	sort.SliceStable(trend, func(left, right int) bool { return trend[left].start.Before(trend[right].start) })
 	host.trend, host.seeded = trend[max(0, len(trend)-topGroupTrendLength):], true
 }
 
@@ -104,6 +111,17 @@ func (client topGroupClient) trendSeed(ctx context.Context, target topGroupTarge
 	return buckets, true
 }
 
+// seedTrends는 호스트마다 serve 기록을 따로 읽어 index와 함께 보낸다. 늦게 답하는 호스트가 다른 호스트를 기다리게 하지 않는다.
+func (client topGroupClient) seedTrends(ctx context.Context, targets []topGroupTarget, now time.Time, send func(tea.Msg)) {
+	for index, target := range targets {
+		go func() {
+			if buckets, ok := client.trendSeed(ctx, target, now); ok {
+				send(topGroupTrendSeedMsg{index: index, buckets: buckets})
+			}
+		}()
+	}
+}
+
 // ceiling은 막대의 맨 위 값이다. 백분율은 100, load는 코어 수로 고정해 작은 흔들림이 막대 전체로 커 보이지 않게 한다.
 // 단위가 없는 속도는 보이는 구간의 최댓값이다.
 func (host topGroupHostRow) ceiling(trend topGroupTrend) float64 {
@@ -116,24 +134,32 @@ func (host topGroupHostRow) ceiling(trend topGroupTrend) float64 {
 	return 0
 }
 
-// averages는 마지막 구간에서 거꾸로 width개 구간의 평균이다. 가로축은 시간이라 표본이 없는 구간은 NaN이다.
-func (host topGroupHostRow) averages(trend topGroupTrend, width int) []float64 {
+// shown은 width칸 그래프에 들어가는 구간과 첫 칸의 시각이다. 가로축은 시간이라 빈 분도 한 칸을 차지한다.
+func (host topGroupHostRow) shown(width int) ([]topGroupTrendBucket, time.Time) {
 	if len(host.trend) == 0 || width <= 0 {
-		return nil
+		return nil, time.Time{}
 	}
-	end := host.trend[len(host.trend)-1].start
-	first := end.Add(-time.Duration(width-1) * topGroupTrendStep)
+	first := host.trend[len(host.trend)-1].start.Add(-time.Duration(width-1) * topGroupTrendStep)
 	if oldest := host.trend[0].start; oldest.After(first) {
 		first = oldest
 	}
-	values := make([]float64, int(end.Sub(first)/topGroupTrendStep)+1)
+	start := sort.Search(len(host.trend), func(index int) bool { return !host.trend[index].start.Before(first) })
+	return host.trend[start:], first
+}
+
+// averages는 그래프 칸마다의 평균이다. 표본이 없는 칸은 NaN이다.
+func (host topGroupHostRow) averages(trend topGroupTrend, width int) []float64 {
+	buckets, first := host.shown(width)
+	if len(buckets) == 0 {
+		return nil
+	}
+	values := make([]float64, int(buckets[len(buckets)-1].start.Sub(first)/topGroupTrendStep)+1)
 	for index := range values {
 		values[index] = math.NaN()
 	}
-	for _, bucket := range host.trend {
-		stat := bucket.stats[trend]
-		if position := int(bucket.start.Sub(first) / topGroupTrendStep); position >= 0 && stat.count > 0 {
-			values[position] = stat.sum / float64(stat.count)
+	for _, bucket := range buckets {
+		if stat := bucket.stats[trend]; stat.count > 0 {
+			values[int(bucket.start.Sub(first)/topGroupTrendStep)] = stat.sum / float64(stat.count)
 		}
 	}
 	return values
@@ -214,6 +240,7 @@ func topGroupTrendLines(host topGroupHostRow, width int) []string {
 		labelWidth = max(labelWidth, liveWidth(label))
 	}
 	graph := min(topGroupTrendLength, max(1, width-labelWidth-30))
+	buckets, _ := host.shown(graph)
 	minutes := len(host.averages(topGroupTrendCPU, graph))
 	source := "topgroup.trend.since_open"
 	if host.seeded {
@@ -223,8 +250,7 @@ func topGroupTrendLines(host topGroupHostRow, width int) []string {
 	lines := strings.Split(ansi.Wrap(title, max(1, width), ""), "\n")
 	for trend := topGroupTrendCPU; trend < topGroupTrends; trend++ {
 		var total topGroupHistoryStat
-		start := len(host.trend) - minutes
-		for _, bucket := range host.trend[max(0, start):] {
+		for _, bucket := range buckets {
 			stat := bucket.stats[trend]
 			if stat.count == 0 {
 				continue

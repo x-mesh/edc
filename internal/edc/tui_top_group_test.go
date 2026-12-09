@@ -699,8 +699,20 @@ func TestTopGroupDetailProcessListLimitAndWrap(t *testing.T) {
 	processes[0].Command = long
 	result.Sample.Processes = &processes
 	model = topGroupSend(model, topGroupResultMsg{index: 0, result: result, at: start})
-	model = topGroupSend(model, tea.WindowSizeMsg{Width: 60, Height: 60})
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	// 명령 열이 16칸보다 좁으면 명령을 다음 줄부터 화면 너비로 쓴다.
+	narrow := topGroupSend(model, tea.WindowSizeMsg{Width: 24, Height: 60}).View().Content
+	if !strings.Contains(strings.Join(strings.Fields(narrow), ""), strings.ReplaceAll(long, " ", "")) {
+		t.Fatalf("narrow: long command cut:\n%s", narrow)
+	}
+	inTable := false
+	for _, line := range strings.Split(narrow, "\n") {
+		inTable = inTable || strings.Contains(line, T("topgroup.column.pid"))
+		if inTable && ansi.StringWidth(line) > 24 {
+			t.Fatalf("narrow: line %q", line)
+		}
+	}
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 60, Height: 60})
 	view := model.View().Content
 	if !strings.Contains(view, "worker-09") || strings.Contains(view, "worker-10") {
 		t.Fatalf("not the top %d:\n%s", topGroupDetailTop, view)
@@ -713,5 +725,115 @@ func TestTopGroupDetailProcessListLimitAndWrap(t *testing.T) {
 		if ansi.StringWidth(line) > 60 || strings.Contains(line, "…") {
 			t.Fatalf("cut line %q", line)
 		}
+	}
+}
+
+// 늦게 도착한 옛 표본은 기준 시각을 되돌리지 않는다. 그 뒤에 최신 표본이 다시 와도 추이에 두 번 들어가지 않는다.
+func TestTopGroupTrendIgnoresALateSample(t *testing.T) {
+	model, _ := topGroupTestModel()
+	start := time.Unix(1700000040, 0)
+	model = topGroupTrendFeed(model, start, 10*time.Second, 10, 20)
+	model = topGroupTrendFeed(model, start, time.Second, 90)
+	model = topGroupTrendFeed(model, start.Add(10*time.Second), time.Second, 20)
+	stat := model.hosts[0].trend[0].stats[topGroupTrendCPU]
+	if stat.count != 2 || stat.sum != 30 || !model.hosts[0].sampleTime.Equal(start.Add(10*time.Second)) {
+		t.Fatalf("stat %+v sampleTime %v", stat, model.hosts[0].sampleTime)
+	}
+}
+
+// 기록에 빠진 분의 실시간 구간은 기록으로 채운 뒤에도 남고, 구간은 시각순이다.
+func TestTopGroupTrendSeedKeepsLiveMinutesTheRecordLacks(t *testing.T) {
+	model, _ := topGroupTestModel()
+	start := time.Unix(1700000040, 0)
+	model = topGroupTrendFeed(model, start.Add(time.Minute), time.Minute, 55)
+	model = topGroupSend(model, topGroupTrendSeedMsg{index: 0, buckets: []topServeHistoryBucket{
+		{Start: start, Count: 60, CPU: topServeHistoryRange{Avg: 10, Max: 10}},
+		{Start: start.Add(2 * time.Minute), Count: 60, CPU: topServeHistoryRange{Avg: 30, Max: 30}},
+	}})
+	var averages []float64
+	for _, bucket := range model.hosts[0].trend {
+		stat := bucket.stats[topGroupTrendCPU]
+		averages = append(averages, stat.sum/float64(stat.count))
+	}
+	if fmt.Sprint(averages) != "[10 55 30]" {
+		t.Fatalf("merged %v", averages)
+	}
+}
+
+// 상세 화면의 평균과 최댓값은 그래프에 그린 구간만 센다.
+func TestTopGroupTrendSummaryCoversTheGraph(t *testing.T) {
+	start := time.Unix(1700000040, 0)
+	host := topGroupHostRow{cores: 4}
+	for minute := range 30 {
+		cpu := 10.0
+		if minute == 0 {
+			cpu = 99
+		}
+		bucket := topGroupTrendBucket{start: start.Add(time.Duration(minute) * time.Minute)}
+		bucket.stats[topGroupTrendCPU] = topGroupHistoryStat{sum: cpu, max: cpu, count: 1}
+		host.trend = append(host.trend, bucket)
+	}
+	lines := strings.Join(topGroupTrendLines(host, 50), "\n")
+	if !strings.Contains(lines, T("topgroup.trend.summary", "10.0", "10.0")) {
+		t.Fatalf("summary counts a minute outside the graph:\n%s", lines)
+	}
+}
+
+// NET 추이는 받은 표본의 수신과 송신을 더한 값이고, 한쪽이 없으면 그 분은 빈칸이다.
+func TestTopGroupTrendNetSumsInAndOut(t *testing.T) {
+	model, _ := topGroupTestModel()
+	start := time.Unix(1700000040, 0)
+	for minute, pair := range [][2]*float64{{floatPointer(100), floatPointer(300)}, {floatPointer(100), nil}, {floatPointer(0), floatPointer(0)}} {
+		at := start.Add(time.Duration(minute) * time.Minute)
+		result := topGroupTrendResult("alpha", 10, at)
+		result.metrics.NetIn, result.metrics.NetOut = pair[0], pair[1]
+		model = topGroupSend(model, topGroupResultMsg{index: 0, result: result, at: at})
+	}
+	if got := model.hosts[0].sparkline(topGroupTrendNet, 10); got != "█ ▁" {
+		t.Fatalf("net %q", got)
+	}
+	stat := model.hosts[0].trend[0].stats[topGroupTrendNet]
+	if stat.sum != 400 || stat.count != 1 {
+		t.Fatalf("net stat %+v", stat)
+	}
+}
+
+// 기록으로 채운 호스트의 상세 화면은 출처를 serve 기록으로 보인다.
+func TestTopGroupTrendDetailNamesTheRecordedSource(t *testing.T) {
+	model, start := topGroupTestModel()
+	model = topGroupSend(model, topGroupTrendSeedMsg{index: 0, buckets: []topServeHistoryBucket{{Start: start.Truncate(time.Minute), Count: 60, CPU: topServeHistoryRange{Avg: 20, Max: 30}}}})
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 120, Height: 40})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if view := model.View().Content; !strings.Contains(view, T("topgroup.trend.recorded")) || strings.Contains(view, T("topgroup.trend.since_open")) {
+		t.Fatalf("detail:\n%s", view)
+	}
+}
+
+// seedTrends는 기록하는 호스트에만, 그 호스트의 index로 구간을 보낸다.
+func TestTopGroupSeedTrendsSendsEachHostItsIndex(t *testing.T) {
+	now := time.Now().UTC()
+	recorded, _ := topGroupHistoryHandler(t, "rec", now.Truncate(time.Minute).Add(-2*time.Minute), make([]float64, 90))
+	var targets []topGroupTarget
+	for _, handler := range []http.Handler{topGroupServe(http.StatusNotFound, []byte("404 page not found\n")), recorded} {
+		server := httptest.NewServer(handler)
+		t.Cleanup(server.Close)
+		targets = append(targets, topGroupTarget{name: server.URL, endpoint: server.URL})
+	}
+	client, _ := newTopGroupClient("", topGroupTestToken)
+	messages := make(chan tea.Msg, 4)
+	client.seedTrends(context.Background(), targets, now, func(message tea.Msg) { messages <- message })
+	select {
+	case message := <-messages:
+		seed, ok := message.(topGroupTrendSeedMsg)
+		if !ok || seed.index != 1 || len(seed.buckets) == 0 {
+			t.Fatalf("message %+v", message)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no seed")
+	}
+	select {
+	case message := <-messages:
+		t.Fatalf("a host without history sent %+v", message)
+	case <-time.After(300 * time.Millisecond):
 	}
 }

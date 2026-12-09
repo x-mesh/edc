@@ -22,7 +22,12 @@ func TestTopServeHistoryQuery(t *testing.T) {
 	if !ok || query.limit != 5 || query.to.Sub(query.from) != 30*time.Minute {
 		t.Fatalf("query = %+v %v", query, ok)
 	}
+	query, ok = parseTopServeHistoryQuery("step=5m", now)
+	if !ok || query.step != 5*time.Minute {
+		t.Fatalf("step query = %+v %v", query, ok)
+	}
 	for _, raw := range []string{
+		"step=500ms", "step=x", "step=0s",
 		"from=yesterday", "to=2026-12-08", "limit=0", "limit=2001", "limit=x", "top=5", "from=a&from=b",
 		"from=2026-12-08T10:00:00Z&to=2026-12-08T09:00:00Z", "from=2026-12-08T09:00:00Z&to=2026-12-08T09:00:00Z", "%zz",
 	} {
@@ -102,6 +107,15 @@ func TestTopServeHistoryPagesServeSamplesOnly(t *testing.T) {
 	code, empty := topServeHistoryGet(t, server, url.Values{"from": {base.Add(-time.Hour).Format(time.RFC3339)}, "to": {base.Add(-30 * time.Minute).Format(time.RFC3339)}})
 	if code != http.StatusOK || empty.Samples == nil || len(empty.Samples) != 0 {
 		t.Fatalf("empty window: %d %+v", code, empty)
+	}
+	steps := url.Values{"from": {base.Add(-time.Minute).Format(time.RFC3339)}, "to": {base.Add(time.Minute).Format(time.RFC3339)}, "step": {"1h"}}
+	code, grouped := topServeHistoryGet(t, server, steps)
+	total := 0
+	for _, bucket := range grouped.Buckets {
+		total += bucket.Count
+	}
+	if code != http.StatusOK || grouped.StepS != 3600 || total != len(first.Samples)+len(second.Samples) {
+		t.Fatalf("step reply counts %d samples, want the %d of serve: %d %+v", total, len(first.Samples)+len(second.Samples), code, grouped)
 	}
 	if code, _ := topServeHistoryGet(t, server, url.Values{"limit": {"0"}}); code != http.StatusBadRequest {
 		t.Fatalf("bad limit: %d", code)

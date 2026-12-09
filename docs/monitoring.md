@@ -342,6 +342,14 @@ The table shows one row for each host. `SAMPLES` is the number of samples. The o
 
 With `--json`, edc writes one line for each sample as it reads the samples: `{"host", "state": "ok", "sample"}`. The sample has the fields of `/v1/history`. If a host fails, edc writes one more line for that host with `state` and `detail`. A host that is `ok` and has no samples in the period gets no line.
 
+To read one row for each period of a fixed length, add `--step`. The serve on each host computes the rows. Thus, edc reads less data than with the samples.
+
+```bash
+edc top --group web --since 24h --step 1h
+```
+
+The periods start at multiples of `--step` from 1970-01-01 00:00 UTC. If the step does not divide one day, such as `7m`, the periods do not start at midnight. The first period and the last period can be shorter, because `--from` and `--to` cut them. Thus, these periods can have fewer samples. `--step` must be 1s or more. The table shows one row for each host and period, in time order. The `START` column shows the start of the period in local time. A host that fails or has no periods gets one more row with its state and detail. With `--json`, edc writes one line for each period: `{"host", "state": "ok", "bucket"}`. The bucket has `start`, `count`, and `avg` and `max` for `cpu_pct`, `memory_pct`, `load1`, `disk_bytes_per_s`, and `net_bytes_per_s`. With `--step`, `--limit` counts periods.
+
 edc stops reading a host after 10000 samples. Use `--limit` to change this number. The samples of one time stay together, thus a host can give some more samples than the limit. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. Each host has its own `next`. To read the remaining samples of a host, run the command again with `--from` set to the `next` of that host.
 
 The exit code is 0 if each host is `ok` or `truncated`, and 1 if not. If you stop the command before all hosts end, the exit code is 1. A period adds these states:
@@ -349,7 +357,8 @@ The exit code is 0 if each host is `ok` or `truncated`, and 1 if not. If you sto
 | State | Meaning |
 |---|---|
 | `no_history` | The host answered 404 for `/v1/history`. Serve runs without `-w`, or the edc on the host is older. |
-| `truncated` | edc stopped at `--limit` samples. |
+| `truncated` | edc stopped at `--limit` samples or periods. |
+| `unsupported` | The host answered 400 for `--step`. The edc on the host is older. |
 
 `serve` records to SQLite only with `-w`. This record is smaller than the record of `edc top -w`.
 
@@ -367,9 +376,10 @@ Use `/v1/history` to read the samples that `serve -w` recorded. Without `-w`, th
 |---|---|---|
 | `from` | `to` minus 1 hour | RFC 3339 time, included |
 | `to` | now | RFC 3339 time, not included |
-| `limit` | `360` | 1 to 2000 samples |
+| `limit` | `360` | 1 to 2000 samples, or periods with `step` |
+| `step` | none | Go duration of 1s or more, such as `5m` |
 
-The reply has `schema_version`, `name`, `from`, `to`, and `samples`. Each sample has the host fields of `/v1/sample` and `window_s`, the seconds that the sample covers. The samples have no process list. They come only from the runs of `serve`, in time order. If more samples are in the period, `next` is the time to give as `from` in the next request. A page does not split the samples of one time, so a page can hold more than `limit` samples only when one time holds more. Other parameters, a bad time, or `from` not before `to` give 400.
+The reply has `schema_version`, `name`, `from`, `to`, and `samples`. Each sample has the host fields of `/v1/sample` and `window_s`, the seconds that the sample covers. The samples have no process list. They come only from the runs of `serve`, in time order. If more samples are in the period, `next` is the time to give as `from` in the next request. A page does not split the samples of one time, so a page can hold more than `limit` samples only when one time holds more. With `step`, `samples` is empty. The reply then has `step_s`, the step in seconds, and `buckets`, one entry for each period that has samples. The entries have the fields of the `bucket` line of `--json`. If more periods are in the period, `next` is the start of the next period. A page reads at most 100000 samples. After this number, the page ends at the start of the next period, also with fewer than `limit` periods. Other parameters, a bad time, a `step` below 1s, or `from` not before `to` give 400.
 
 ```bash
 curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'

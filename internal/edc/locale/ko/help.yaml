@@ -201,7 +201,8 @@ command:
       since: "--group에서 최근 이 기간의 기록을 읽음, 예: 1h"
       from: "--group에서 읽을 기록의 시작(RFC3339), 기본은 --to의 1시간 전"
       to: "--group에서 읽을 기록의 끝(RFC3339), 기본은 지금"
-      limit: "--since, --from, --to에서 호스트마다 읽을 최대 표본 수"
+      limit: "--since, --from, --to에서 호스트마다 읽을 최대 표본 수, --step이면 구간 수"
+      step: "--since, --from, --to에서 이 길이의 구간마다 평균과 최대를 한 행으로 읽음, 예: 5m"
       write: "SQLite에 누적, 경로 생략 시 기본 DB 사용"
       auto_record: "부하·swap out·메모리 압박이 생기면 5분 전부터 자동 기록"
       retain: "기록하는 동안 이 기간보다 오래 쉰 top 실행 삭제(30d, 2w)"
@@ -218,6 +219,7 @@ command:
       - "--tls-cert와 --tls-key가 없으면 token과 데이터가 암호화되지 않습니다."
       - "--group은 같은 token 파일을 읽습니다. 다른 파일은 --token-file로 지정합니다."
       - "--group에 --since, --from, --to를 주면 serve -w의 기록을 읽고, 호스트마다 평균과 최대를 한 줄로 보여 줍니다."
+      - "--step 5m은 호스트와 5분 구간마다 한 행을 읽습니다. 각 호스트의 serve는 같은 판이거나 더 새로워야 합니다."
       - "serve -w는 10초마다 표본 하나와 CPU와 메모리 순위에서 각각 상위 프로세스 20개를 기록하고, 기록한 run을 7일 뒤에 지웁니다."
       - "edc top serve install은 serve를 Linux에서는 systemd unit(root)으로, macOS에서는 LaunchAgent로 등록하고 top.db에 기록합니다. uninstall은 등록을 지웁니다."
   watch:

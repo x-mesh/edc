@@ -57,6 +57,8 @@ type topGroupOptions struct {
 	history  bool
 	from, to time.Time
 	limit    int
+	// step이 0보다 크면 serve가 이 길이의 구간마다 묶은 평균과 최대를 읽는다.
+	step time.Duration
 	// endpoint는 호스트의 주소를 scheme://host:port로 만든다. 시험이 httptest 서버로 바꾼다.
 	endpoint func(host remoteHost, secure bool, port int) string
 	stdout   io.Writer

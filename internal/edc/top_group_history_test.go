@@ -322,6 +322,7 @@ func TestCheckTopGroupHistory(t *testing.T) {
 		since      time.Duration
 		from, to   string
 		limit      int
+		step       time.Duration
 		history    bool
 		problem    string
 		start, end time.Time
@@ -329,7 +330,11 @@ func TestCheckTopGroupHistory(t *testing.T) {
 		{given: []string{"since"}, since: time.Hour, limit: 5, problem: T("observe.top.group_needed", "--since")},
 		{given: []string{"from"}, from: "2026-12-08T09:00:00Z", limit: 5, problem: T("observe.top.group_needed", "--from")},
 		{given: []string{"limit"}, limit: 5, problem: T("observe.top.group_needed", "--limit")},
-		{given: []string{"limit"}, group: true, limit: 5, problem: T("observe.top.history_needed")},
+		{given: []string{"limit"}, group: true, limit: 5, problem: T("observe.top.history_needed", "--limit")},
+		{given: []string{"step"}, step: time.Minute, limit: 5, problem: T("observe.top.group_needed", "--step")},
+		{given: []string{"step"}, group: true, step: time.Minute, limit: 5, problem: T("observe.top.history_needed", "--step")},
+		{given: []string{"since", "step"}, group: true, since: time.Hour, step: 500 * time.Millisecond, limit: 5, history: true, problem: T("observe.top.step_minimum", topServeHistoryStepMin)},
+		{given: []string{"since", "step"}, group: true, since: 30 * time.Minute, step: time.Second, limit: 5, history: true, start: now.Add(-30 * time.Minute), end: now},
 		{given: []string{"since", "count"}, group: true, since: time.Hour, limit: 5, history: true, problem: T("observe.top.history_conflict", "--count")},
 		{given: []string{"since", "interval"}, group: true, since: time.Hour, limit: 5, history: true, problem: T("observe.top.history_conflict", "--interval")},
 		{given: []string{"to", "interactive"}, group: true, to: "2026-12-08T09:00:00Z", limit: 5, history: true, problem: T("observe.top.history_conflict", "--interactive")},
@@ -349,7 +354,7 @@ func TestCheckTopGroupHistory(t *testing.T) {
 		for _, name := range test.given {
 			given[name] = true
 		}
-		history, start, end, problem := checkTopGroupHistory(given, test.group, test.since, test.from, test.to, test.limit, now)
+		history, start, end, problem := checkTopGroupHistory(given, test.group, test.since, test.from, test.to, test.limit, test.step, now)
 		if history != test.history || problem != test.problem || !start.Equal(test.start) || !end.Equal(test.end) {
 			t.Errorf("%v group=%v: got %v %v %v %q, want %v %v %v %q", test.given, test.group, history, start, end, problem, test.history, test.start, test.end, test.problem)
 		}

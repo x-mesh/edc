@@ -12,6 +12,7 @@ topgroup:
     stale: "遅延"
     no_history: "記録なし"
     truncated: "打ち切り"
+    unsupported: "未対応"
   column:
     host: "ホスト"
     state: "状態"
@@ -28,6 +29,7 @@ topgroup:
     load_range: "LOAD 平均/最大"
     disk_range: "DISK 平均/最大"
     net_range: "NET 平均/最大"
+    start: "開始"
   detail:
     timeout: "制限時間内に応答がありません"
     status: "想定外のステータスコード %d"
@@ -37,8 +39,9 @@ topgroup:
     stream_ended: "ストリームが終了しました"
     idle: "%s の間 sample が届きませんでした"
     no_history: "serve が /v1/history に応答しません。-w なしで実行中か、古い版です"
-    truncated: "%d 件で止めました。--from %s で続きを読めます"
+    truncated: "上限 %d 件で止めました。--from %s で続きを読めます"
     stalled: "次の page の時刻が進みませんでした"
+    step_unsupported: "serve が --step を知らない古い版です"
   error:
     no_hosts: "グループ %s にホストがありません"
     write: "結果を書き込めません: %v"

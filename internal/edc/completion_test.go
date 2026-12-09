@@ -43,7 +43,7 @@ func TestCompletionScriptsCoverCommandsAndRemoteFlags(t *testing.T) {
 			t.Fatalf("zsh serve completion offers serve options to uninstall: %s", line)
 		}
 	}
-	for _, expected := range []string{"1::subcommand:(setup serve)", "'--group[inventory group의 top serve를 읽음]:group:_edc_remote_groups'", "'--tls-cert[", "'--record-interval[", "'--since[", "'--limit["} {
+	for _, expected := range []string{"1::subcommand:(setup serve)", "'--group[inventory group의 top serve를 읽음]:group:_edc_remote_groups'", "'--tls-cert[", "'--record-interval[", "'--since[", "'--limit[", "'--step["} {
 		if !strings.Contains(zshCompletion, expected) {
 			t.Fatalf("zsh top completion does not mention %q", expected)
 		}
@@ -144,6 +144,7 @@ func TestBashPathAndOptionCompletion(t *testing.T) {
 		{`(edc top --gro)`, "--group"},
 		{`(edc top --group web --sin)`, "--since"},
 		{`(edc top --group web --lim)`, "--limit"},
+		{`(edc top --group web --since 1h --st)`, "--step"},
 		{`(edc history --fr)`, "--from"},
 		{`(edc history overview --v)`, ""},
 		{`(edc history list --au)`, "--auto"},

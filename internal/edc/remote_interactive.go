@@ -40,8 +40,13 @@ type remotePromptFlags struct {
 	interactive bool // stdin과 stdout이 모두 terminal이다
 }
 
-func remoteInventoryNotFound(cwd string) error {
-	return errors.New(T("remote.error.inventory_not_found", filepath.Join(cwd, "inventory.yaml")))
+// remoteInventoryNotFound는 찾아본 경로를 모두 보여 준다. 전역 위치를 모르면 어디에 두어야 하는지 알 수 없다.
+func remoteInventoryNotFound(cwd, configDir string) error {
+	var paths []string
+	for _, directory := range remoteSearchDirectories(cwd, configDir) {
+		paths = append(paths, filepath.Join(directory, "inventory.yaml"))
+	}
+	return errors.New(T("remote.error.inventory_not_found", strings.Join(paths, ", ")))
 }
 
 func discoverRemoteInventory(cwd, configDir string) (string, bool) {
@@ -56,11 +61,37 @@ func discoverRemoteRecipe(cwd, configDir string) (string, bool) {
 // 파일이 늘어도 git에서는 이 디렉터리 하나만 무시하면 된다.
 const remoteProjectDirectory = ".edc"
 
-// remoteSearchDirectories는 remote 파일을 찾는 순서다. 기존 cwd 파일보다 .edc/를 먼저 본다.
+// remoteConfigDir는 전역 remote 파일(inventory, recipe, tunnel, exits)을 둔 edc 디렉터리의 부모다. config.toml과 같은 곳이다.
+// macOS의 os.UserConfigDir은 ~/Library/Application Support라서, ~/.config/edc에 둔 config와 token 옆의 inventory를 찾지 못했다.
+func remoteConfigDir() string {
+	path := configPath()
+	if path == "" {
+		return ""
+	}
+	return filepath.Dir(filepath.Dir(path))
+}
+
+// remoteLegacyConfigDir는 v0.109.0까지 macOS에서 remote 파일을 찾던 os.UserConfigDir(~/Library/Application Support)다.
+// configDir가 remoteConfigDir일 때만 돌려주므로, 임시 디렉터리를 넘기는 시험은 개발자의 실제 파일을 읽지 않는다.
+func remoteLegacyConfigDir(configDir string) string {
+	if configDir == "" || configDir != remoteConfigDir() {
+		return ""
+	}
+	legacy, err := os.UserConfigDir()
+	if err != nil || legacy == configDir {
+		return ""
+	}
+	return legacy
+}
+
+// remoteSearchDirectories는 remote 파일을 찾는 순서다. 기존 cwd 파일보다 .edc/를 먼저 보고, 이전 macOS 위치는 마지막에 본다.
 func remoteSearchDirectories(cwd, configDir string) []string {
 	directories := []string{filepath.Join(cwd, remoteProjectDirectory), cwd}
 	if configDir != "" {
 		directories = append(directories, filepath.Join(configDir, "edc"))
+	}
+	if legacy := remoteLegacyConfigDir(configDir); legacy != "" {
+		directories = append(directories, filepath.Join(legacy, "edc"))
 	}
 	return directories
 }
@@ -86,7 +117,7 @@ func promptRemoteOptions(input io.Reader, output io.Writer, cwd, configDir strin
 		path, found := discoverRemoteInventory(cwd, configDir)
 		if !found {
 			if !askQuestions {
-				return remoteRunOptions{}, remoteInventoryNotFound(cwd)
+				return remoteRunOptions{}, remoteInventoryNotFound(cwd, configDir)
 			}
 			var err error
 			path, err = promptRemoteFile(input, reader, output, remoteFilePrompt{

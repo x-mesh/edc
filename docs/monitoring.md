@@ -12,7 +12,7 @@ Screen rendered with synthetic demo data using the current UI renderer.
 
 `edc top` uses two colors. Yellow is a warning. Red is a risk. A normal value keeps the terminal color, so a color marks only a value that needs attention.
 
-The table colors load, `usr%`, `sys%`, `i/o`, and `mem_%`. The dashboard colors these values and also `hot core`, `await`, `err`, `drop`, and the pressure values.
+The table colors load, `usr%`, `sys%`, `i/o`, and `mem_%`. `edc top --group` uses the same thresholds. The dashboard colors these values and also `hot core`, `await`, `err`, `drop`, and the pressure values.
 
 The load thresholds follow the core count of the host.
 
@@ -318,7 +318,7 @@ edc top --group web
 edc top --group web --count 1 --json -
 ```
 
-In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. With `--count` or `--json`, edc prints one row for each host in each round. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
+In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. Press `c` to change the column set: `overview`, `cpu`, `mem`, `disk`, `net`, and `psi`. A host that cannot measure a value shows `-`. For example, macOS has no PSI. In `overview`, a wide terminal adds more columns in the order of the `edc top` all view: disk IOPS and await, packets, network errors and drops, disk busy, PSI, and swap out. A column that no shown host measures is not added. The view colors a value with the thresholds of `edc top` (see [Top thresholds](#top-thresholds)). Yellow is a warning and red is a danger. The view does not color a host that is not `ok`, because its values are old. Use Up and Down to select a host, and press Enter to open its detail. The detail shows every value of each set and the 10 processes with the most CPU. Press Esc to go back to the list. An older serve also sends the process list. With `--count` or `--json`, edc prints one row for each host in each round. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
 
 | State | Meaning |
 |---|---|
@@ -384,6 +384,27 @@ The reply has `schema_version`, `name`, `from`, `to`, and `samples`. Each sample
 ```bash
 curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'
 ```
+
+### Show this machine without serve
+
+Add `--local` to show this machine in one more row. `edc` measures this machine inside its own process, so this machine needs no serve. The row is named `local` and comes after the hosts of the group. Without `--group`, the output has only this row, and `edc` reads no inventory and no token file.
+
+```bash
+edc top --group lab --local
+edc top --local --count 1 --json -
+```
+
+To add the row each time for one group, set `local: true` in `group_options` of the inventory. Then `edc top --group lab` adds the row without `--local`. Other commands do not read this key, and `edc setup remote` keeps it.
+
+```yaml
+group_options:
+  lab:
+    local: true
+```
+
+An edc older than this key cannot read an inventory that has it.
+
+The first row waits for one sample, about one interval. With `--since`, `--from`, or `--to`, the `local` row reads the serve records on this machine: first the `top.db` of `edc top serve install`, then the default DB of `edc top serve -w`. If neither file exists, the row is `no_history`. If this machine also runs serve and is in the group, the machine shows in two rows. `edc` does not merge them.
 
 ### Run serve as a service
 

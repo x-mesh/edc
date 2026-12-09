@@ -57,6 +57,7 @@ func runTop(args []string, version string) (code int) {
 	toValue := set.String("to", "", T("command.top.option.to"))
 	limitValue := set.Int("limit", topGroupHistoryLimit, T("command.top.option.limit"))
 	stepValue := durationFlag(set, "step", 0, T("command.top.option.step"))
+	localValue := set.Bool("local", false, T("command.top.option.local"))
 	args, defaultWrite := normalizeTopWriteArgs(args, set)
 	if err := set.Parse(args); err != nil {
 		return 2
@@ -75,18 +76,24 @@ func runTop(args []string, version string) (code int) {
 	}
 	given := map[string]bool{}
 	set.Visit(func(option *flag.Flag) { given[option.Name] = true })
-	if *groupValue != "" {
+	groupMode := *groupValue != "" || *localValue
+	if groupMode {
 		for _, name := range topGroupConflicts {
 			if given[name] {
 				dashes := "--"
 				if len(name) == 1 {
 					dashes = "-"
 				}
-				fmt.Fprintln(os.Stderr, T("observe.top.group_conflict", dashes+name))
+				key := "observe.top.group_conflict"
+				if *groupValue == "" {
+					key = "observe.top.local_conflict"
+				}
+				fmt.Fprintln(os.Stderr, T(key, dashes+name))
 				return 2
 			}
 		}
-	} else {
+	}
+	if *groupValue == "" {
 		for _, name := range []string{"inventory", "token-file", "port", "ca"} {
 			if given[name] {
 				fmt.Fprintln(os.Stderr, T("observe.top.group_needed", "--"+name))
@@ -98,12 +105,12 @@ func runTop(args []string, version string) (code int) {
 		fmt.Fprintln(os.Stderr, T("observe.top.port_invalid"))
 		return 2
 	}
-	history, historyFrom, historyTo, problem := checkTopGroupHistory(given, *groupValue != "", *sinceValue, *fromValue, *toValue, *limitValue, *stepValue, time.Now())
+	history, historyFrom, historyTo, problem := checkTopGroupHistory(given, groupMode, *sinceValue, *fromValue, *toValue, *limitValue, *stepValue, time.Now())
 	if problem != "" {
 		fmt.Fprintln(os.Stderr, problem)
 		return 2
 	}
-	if *groupValue != "" {
+	if groupMode {
 		if *topValue < 0 {
 			fmt.Fprintln(os.Stderr, T("observe.top.top_minimum"))
 			return 2
@@ -121,7 +128,7 @@ func runTop(args []string, version string) (code int) {
 			port: *portValue, interval: *interval, count: *count,
 			json: *jsonPath != "", jsonPath: *jsonPath, top: *topValue, rank: rank,
 			noHeader: *noHeader, interactive: *interactive, version: version,
-			history: history, from: historyFrom, to: historyTo, limit: *limitValue, step: *stepValue,
+			history: history, from: historyFrom, to: historyTo, limit: *limitValue, step: *stepValue, local: *localValue,
 		})
 	}
 	if defaultWrite {

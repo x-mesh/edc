@@ -59,6 +59,10 @@ type topGroupOptions struct {
 	limit    int
 	// step이 0보다 크면 serve가 이 길이의 구간마다 묶은 평균과 최대를 읽는다.
 	step time.Duration
+	// local은 serve 없이 이 머신을 프로세스 안에서 측정한 행을 더한다. group이 비어 있으면 이 행만 보인다.
+	local bool
+	// localHistory는 --local 기록 DB의 후보다. nil이면 topGroupLocalHistoryPaths를 쓴다. 시험이 바꾼다.
+	localHistory []string
 	// endpoint는 호스트의 주소를 scheme://host:port로 만든다. 시험이 httptest 서버로 바꾼다.
 	endpoint func(host remoteHost, secure bool, port int) string
 	stdout   io.Writer
@@ -102,6 +106,8 @@ type topGroupTarget struct {
 type topGroupClient struct {
 	http  *http.Client
 	token string
+	// streamQuery는 /v1/stream 뒤에 붙는다. 대화형 화면이 상세 보기의 process 목록을 받으려고 쓴다.
+	streamQuery string
 }
 
 // topGroupEndpoint는 Target의 마지막 "@" 뒤를 호스트로 쓴다. CA 파일을 줄 때만 https다.
@@ -327,7 +333,7 @@ func (client topGroupClient) streamOnce(parent context.Context, index int, targe
 	})
 	defer timer.Stop()
 	idleResult := topGroupResult{Host: target.name, State: topGroupStateDown, Detail: T("topgroup.detail.idle", idle)}
-	response, err := client.get(ctx, target.endpoint+topServeStreamPath, "text/event-stream")
+	response, err := client.get(ctx, target.endpoint+topServeStreamPath+client.streamQuery, "text/event-stream")
 	if err != nil {
 		if idled.Load() && parent.Err() == nil {
 			report(idleResult)
@@ -374,41 +380,26 @@ func runTopGroup(options topGroupOptions) int {
 		fmt.Fprintln(stderr, T("topnav.invalid"))
 		return 2
 	}
-	inventoryPath := options.inventoryPath
-	if inventoryPath == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
+	var hosts []remoteHost
+	if options.group != "" {
+		var ok, local bool
+		if hosts, local, ok = topGroupHosts(options, stderr); !ok {
+			return 2
+		}
+		options.local = options.local || local
+	}
+	var token string
+	var err error
+	if options.group != "" {
+		tokenFile := options.tokenFile
+		if tokenFile == "" {
+			tokenFile = topServeTokenPath()
+		}
+		if token, err = readTopServeToken(tokenFile); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 2
 		}
-		configDir, _ := os.UserConfigDir()
-		path, found := discoverRemoteInventory(cwd, configDir)
-		if !found {
-			fmt.Fprintln(stderr, remoteInventoryNotFound(cwd))
-			return 2
-		}
-		inventoryPath = path
-	}
-	inventory, err := loadRemoteInventory(inventoryPath)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 2
-	}
-	hosts, err := hostsForRemoteGroup(inventory, options.group)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 2
-	}
-	if len(hosts) == 0 {
-		fmt.Fprintln(stderr, T("topgroup.error.no_hosts", options.group))
-		return 2
-	}
-	tokenFile := options.tokenFile
-	if tokenFile == "" {
-		tokenFile = topServeTokenPath()
-	}
-	token, err := readTopServeToken(tokenFile)
-	if err != nil {
+	} else if token, err = newTopGroupLocalToken(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
@@ -427,11 +418,31 @@ func runTopGroup(options topGroupOptions) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	live := !options.history && !options.json && options.count == 0 && (liveTerminal() || options.interactive)
+	if options.local {
+		historyPaths := options.localHistory
+		if historyPaths == nil {
+			historyPaths = topGroupLocalHistoryPaths()
+		}
+		local, err := startTopGroupLocal(ctx, token, options.interval, options.history, historyPaths, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		defer local.stop()
+		targets = append(targets, local.target)
+		if options.group == "" {
+			options.group = topGroupLocalName
+		}
+		if !options.history && !live {
+			local.waitReady(ctx, 3*options.interval+3*time.Second)
+		}
+	}
 	run := runTopGroupRounds
 	if options.history {
 		run = runTopGroupHistory
 	}
-	if !options.history && !options.json && options.count == 0 && (liveTerminal() || options.interactive) {
+	if live {
 		return runTopGroupLive(ctx, options, client, targets)
 	}
 	if options.json && options.jsonPath != "-" {
@@ -448,6 +459,40 @@ func runTopGroup(options topGroupOptions) int {
 		return code
 	}
 	return run(ctx, options, client, targets, stdout)
+}
+
+// topGroupHosts는 inventory에서 group의 호스트와 group_options의 local을 읽는다. 실패하면 이유를 쓰고 ok가 false다.
+func topGroupHosts(options topGroupOptions, stderr io.Writer) (hosts []remoteHost, local, ok bool) {
+	inventoryPath := options.inventoryPath
+	if inventoryPath == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return nil, false, false
+		}
+		configDir := remoteConfigDir()
+		path, found := discoverRemoteInventory(cwd, configDir)
+		if !found {
+			fmt.Fprintln(stderr, remoteInventoryNotFound(cwd, configDir))
+			return nil, false, false
+		}
+		inventoryPath = path
+	}
+	inventory, err := loadRemoteInventory(inventoryPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil, false, false
+	}
+	hosts, err = hostsForRemoteGroup(inventory, options.group)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil, false, false
+	}
+	if len(hosts) == 0 {
+		fmt.Fprintln(stderr, T("topgroup.error.no_hosts", options.group))
+		return nil, false, false
+	}
+	return hosts, inventory.Options[options.group].Local, true
 }
 
 // runTopGroupRounds는 주기마다 모든 호스트에 한 번씩 묻고 표나 JSON 줄로 쓴다. 마지막 주기에서 모두 ok면 0이고, 결과를 쓰지 못하면 1이다.

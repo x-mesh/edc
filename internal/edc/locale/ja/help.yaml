@@ -203,6 +203,7 @@ command:
       to: "--group で読む記録の終了 (RFC3339)、既定は現在"
       limit: "--since、--from、--to で各ホストから読む最大サンプル数、--step では区間数"
       step: "--since、--from、--to でこの長さの区間ごとに平均と最大を 1 行で読む、例: 5m"
+      local: "serve なしでこのマシンを直接計測した行を追加、--group なしでも動作"
       write: "SQLite に追記、path 省略時は既定 DB"
       auto_record: "高負荷・swap out・メモリ圧迫で5分前から自動記録"
       retain: "記録中、この期間より長く動きのない top 実行を削除 (30d, 2w)"
@@ -220,6 +221,7 @@ command:
       - "--group は同じ token ファイルを読みます。別のファイルは --token-file で指定します。"
       - "--group に --since、--from、--to を付けると serve -w の記録を読み、ホストごとに平均と最大を 1 行で表示します。"
       - "--step 5m はホストと 5 分区間ごとに 1 行を読みます。各ホストの serve は同じ版かそれより新しい必要があります。"
+      - "--local はこのマシンを edc プロセス内で計測するため serve は不要です。inventory の group_options.<group>.local: true はそのグループに常にこの行を加えます。--since と使うと serve install の top.db か serve -w の既定 DB を読みます。"
       - "serve -wは10秒ごとにサンプル1件とCPUとメモリの順位からそれぞれ上位プロセス20件を記録し、記録したrunを7日後に削除します。"
       - "edc top serve install は serve を Linux では systemd unit (root)、macOS では LaunchAgent として登録し、top.db に記録します。uninstall は登録を削除します。"
   watch:

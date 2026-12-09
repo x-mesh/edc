@@ -39,9 +39,10 @@ edc remote daily -f     # name the group and skip the confirmation
 
 1. `./.edc/`
 2. `./`
-3. `os.UserConfigDir()/edc/`. This path follows the operating system.
+3. The directory of `config.toml`: `$XDG_CONFIG_HOME/edc/`, or `~/.config/edc/` if `XDG_CONFIG_HOME` is not set. macOS uses the same path.
+4. On macOS, `~/Library/Application Support/edc/`. Releases up to v0.109.0 used only this path on macOS.
 
-The `recipe.yaml` file uses the same order. The file selectors list the YAML files of the same directories, in the same order.
+If edc does not find the file, the error names each path that edc read. The `recipe.yaml` file uses the same order. The file selectors list the YAML files of the same directories, in the same order.
 
 Keep the remote files of a project in `./.edc/`. Then the project root stays clean. To keep the directory out of git, put a `.gitignore` file in it. `edc` does not make this file.
 
@@ -222,7 +223,7 @@ Use `-v` or `--verbose` to stream each remote command.
 
 `edc` prints the PASS or FAIL line at the end of each step. The final output shows the failures and one summary line with the counts and the elapsed time.
 
-Set `parallel` in the inventory to run hosts concurrently. Use `group_options.<group>.parallel` for one group.
+Set `parallel` in the inventory to run hosts concurrently. Use `group_options.<group>.parallel` for one group. `group_options.<group>.local` is for `edc top --group`, and `edc remote` does not read it. For more information, see [monitoring](monitoring.md).
 
 The `--parallel` option overrides both inventory values. Each host still runs its steps in order.
 

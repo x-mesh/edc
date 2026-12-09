@@ -130,6 +130,9 @@ func parseRemoteInventory(data []byte) (remotesetup.Inventory, *yaml.Node, error
 		}
 	}
 	for name, options := range parsed.Options {
+		if options.Parallel == 0 {
+			continue
+		}
 		if inventory.GroupParallel == nil {
 			inventory.GroupParallel = map[string]int{}
 		}
@@ -409,9 +412,23 @@ func updateGroupsNode(root *yaml.Node, groups []remotesetup.Group) {
 }
 
 func updateGroupOptionsNode(root *yaml.Node, inventory remotesetup.Inventory) {
+	previous := mappingValue(root, "group_options")
+	// editor가 모르는 키(top의 local 등)가 있는 그룹은 parallel이 없어도 남긴다. 지우면 저장할 때마다 그 설정이 사라진다.
+	otherKeys := map[string]bool{}
+	if previous != nil && previous.Kind == yaml.MappingNode {
+		for index := 0; index+1 < len(previous.Content); index += 2 {
+			if options := previous.Content[index+1]; options.Kind == yaml.MappingNode {
+				for key := 0; key+1 < len(options.Content); key += 2 {
+					if options.Content[key].Value != "parallel" {
+						otherKeys[previous.Content[index].Value] = true
+					}
+				}
+			}
+		}
+	}
 	var desired []remotesetup.Group
 	for _, group := range inventory.Groups {
-		if inventory.GroupParallel[group.Name] > 0 {
+		if inventory.GroupParallel[group.Name] > 0 || otherKeys[group.Name] {
 			desired = append(desired, group)
 		}
 	}
@@ -419,7 +436,6 @@ func updateGroupOptionsNode(root *yaml.Node, inventory remotesetup.Inventory) {
 		deleteMappingKey(root, "group_options")
 		return
 	}
-	previous := mappingValue(root, "group_options")
 	existing := map[string]*yaml.Node{}
 	existingKeys := map[string]*yaml.Node{}
 	if previous != nil && previous.Kind == yaml.MappingNode {

@@ -507,3 +507,32 @@ func TestRemoteSetupRecipePathPrecedence(t *testing.T) {
 		t.Errorf("discovered = %q", got)
 	}
 }
+
+// editor는 group_options의 local을 모른다. parallel을 지우거나 다른 항목을 고쳐 저장해도 local은 남아야 한다.
+func TestRemoteInventoryStoreKeepsGroupLocal(t *testing.T) {
+	path := writeInventoryFixture(t, commentedInventory+"group_options:\n  servers:\n    parallel: 2\n    local: true\n")
+	editor := newSetupEditor(t, path)
+	if err := editor.SetGroupParallel("servers", 0); err != nil {
+		t.Fatal(err)
+	}
+	if problems, err := editor.Save(); err != nil || len(problems) != 0 {
+		t.Fatalf("problems = %v, err = %v", problems, err)
+	}
+	loaded, err := loadRemoteInventory(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options := loaded.Options["servers"]; !options.Local || options.Parallel != 0 {
+		data, _ := os.ReadFile(path)
+		t.Fatalf("options %+v:\n%s", options, data)
+	}
+	editor = newSetupEditor(t, path)
+	editor.RemoveHost(1)
+	if problems, err := editor.Save(); err != nil || len(problems) != 0 {
+		t.Fatalf("problems = %v, err = %v", problems, err)
+	}
+	if loaded, err = loadRemoteInventory(path); err != nil || !loaded.Options["servers"].Local {
+		data, _ := os.ReadFile(path)
+		t.Fatalf("second save lost local: %+v %v:\n%s", loaded.Options, err, data)
+	}
+}

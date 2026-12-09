@@ -50,9 +50,10 @@ edc remote daily -f     # group을 지정하고 확인을 생략
 
 1. `./.edc/`
 2. `./`
-3. `os.UserConfigDir()/edc/`. 이 경로는 운영체제를 따릅니다.
+3. `config.toml`이 있는 디렉터리: `$XDG_CONFIG_HOME/edc/`, 값이 없으면 `~/.config/edc/`. macOS도 같은 경로입니다.
+4. macOS에서는 `~/Library/Application Support/edc/`. v0.109.0까지는 macOS에서 이 경로만 찾았습니다.
 
-`recipe.yaml`도 같은 순서로 찾습니다. 파일 선택기도 같은 디렉터리의 YAML 파일을 같은 순서로 나열합니다.
+파일을 찾지 못하면 오류에 찾아본 경로를 모두 보여 줍니다. `recipe.yaml`도 같은 순서로 찾습니다. 파일 선택기도 같은 디렉터리의 YAML 파일을 같은 순서로 나열합니다.
 
 프로젝트의 remote 파일을 `./.edc/`에 모으면 프로젝트 루트에 YAML이 쌓이지 않습니다. 이 디렉터리를 git에서 빼려면 안에 `.gitignore`를 둡니다. `edc`는 이 파일을 만들지 않습니다.
 
@@ -233,7 +234,7 @@ terminal이 아닌 실행에는 group이 필요합니다. 위치 인자나 `--gr
 
 `edc`는 step이 끝날 때마다 PASS나 FAIL 줄을 출력합니다. 마지막 출력은 실패 목록과, 개수·경과 시간을 담은 요약 한 줄입니다.
 
-host를 동시에 돌리려면 inventory에 `parallel`을 설정합니다. group 하나에만 적용하려면 `group_options.<group>.parallel`을 씁니다.
+host를 동시에 돌리려면 inventory에 `parallel`을 설정합니다. group 하나에만 적용하려면 `group_options.<group>.parallel`을 씁니다. `group_options.<group>.local`은 `edc top --group`용이고 `edc remote`는 읽지 않습니다. 자세한 내용은 [monitoring](monitoring.ko.md)을 보세요.
 
 `--parallel` option은 두 inventory 값보다 우선합니다. host 안에서 step은 여전히 순서대로 돕니다.
 

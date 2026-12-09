@@ -52,6 +52,10 @@ topgroup:
     psi_io_full: "PSI IO FULL"
     pid: "PID"
     memory_bytes: "MEM"
+    cpu_trend: "CPU TREND"
+    mem_trend: "MEM TREND"
+    disk_trend: "DISK TREND"
+    net_trend: "NET TREND"
     command: "コマンド"
   detail:
     timeout: "制限時間内に応答がありません"
@@ -79,6 +83,10 @@ topgroup:
   filter_label: "フィルタ: %s"
   filter_input: "フィルタ: %s_"
   empty: "フィルタに一致するホストがありません"
+  trend:
+    disk: "DISK R+W"
+    net: "NET IN+OUT"
+    title: "推移、直近のサンプル %d 件"
   columns_label: "列: %s"
   detail_title: "ホスト %s"
   detail_state: "状態: %s · 経過 %s"

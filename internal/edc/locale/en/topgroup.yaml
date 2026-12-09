@@ -52,6 +52,10 @@ topgroup:
     psi_io_full: "PSI IO FULL"
     pid: "PID"
     memory_bytes: "MEM"
+    cpu_trend: "CPU TREND"
+    mem_trend: "MEM TREND"
+    disk_trend: "DISK TREND"
+    net_trend: "NET TREND"
     command: "COMMAND"
   detail:
     timeout: "no answer in time"
@@ -79,6 +83,10 @@ topgroup:
   filter_label: "filter: %s"
   filter_input: "filter: %s_"
   empty: "no host matches the filter"
+  trend:
+    disk: "DISK R+W"
+    net: "NET IN+OUT"
+    title: "trend, last %d samples"
   columns_label: "columns: %s"
   detail_title: "host %s"
   detail_state: "state: %s · age %s"

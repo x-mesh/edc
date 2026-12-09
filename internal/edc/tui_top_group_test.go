@@ -1,6 +1,9 @@
 package edc
 
 import (
+	"fmt"
+	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -373,8 +376,9 @@ func TestTopGroupDetailWrapsToWidth(t *testing.T) {
 		}
 		flat := strings.Join(strings.Fields(view), " ")
 		for columns := topGroupColumnsCPU; columns < topGroupColumnSets; columns++ {
-			for _, label := range topGroupHeader(columns.all()) {
-				if !strings.Contains(flat, label) {
+			for _, column := range columns.all() {
+				label := T("topgroup.column." + column.key)
+				if column.trend == topGroupTrendNone && !strings.Contains(flat, label) {
 					t.Fatalf("width %d: no %q\n%s", width, label, view)
 				}
 			}
@@ -420,14 +424,17 @@ func TestTopGroupColumnLevels(t *testing.T) {
 	sample.Cores = 4
 	user, system, memory, load := 60.0, 35.0, 92.0, 4.5
 	result.metrics.CPUUser, result.metrics.CPUSystem, result.metrics.Memory, result.metrics.Load = &user, &system, &memory, &load
-	iowait, await, errors, psi, psiFull := 12.0, 60.0, 0.5, 30.0, 11.0
-	sample.CPUIOWait, sample.DiskAwait, sample.NetErrors, sample.PSIIO, sample.PSIIOFull = &iowait, &await, &errors, &psi, &psiFull
+	iowait, await, errors, drops, psi, psiFull := 12.0, 60.0, 0.5, 60.0, 30.0, 11.0
+	sample.CPUIOWait, sample.DiskAwait, sample.NetErrors, sample.NetDrops, sample.PSIIO, sample.PSIIOFull = &iowait, &await, &errors, &drops, &psi, &psiFull
+	psiCPU, psiMemory, psiMemoryFull := 5.0, 12.0, 26.0
+	sample.PSICPU, sample.PSIMemory, sample.PSIMemoryFull = &psiCPU, &psiMemory, &psiMemoryFull
 	swapUsed, swapTotal := uint64(85), uint64(100)
 	sample.SwapUsed, sample.SwapTotal, sample.MemoryPressure = &swapUsed, &swapTotal, "warn"
 	want := map[string]topLevel{
 		"cpu": topLevelDanger, "cpu_user": topLevelNormal, "cpu_system": topLevelNormal, "iowait": topLevelWarn,
 		"load": topLevelDanger, "mem": topLevelWarn, "swap": topLevelWarn, "pressure": topLevelWarn,
-		"await": topLevelDanger, "errors": topLevelNormal, "psi_io": topLevelDanger, "psi_io_full": topLevelWarn,
+		"await": topLevelDanger, "errors": topLevelNormal, "drops": topLevelDanger, "psi_io": topLevelDanger, "psi_io_full": topLevelWarn,
+		"psi_cpu": topLevelNormal, "psi_memory": topLevelWarn, "psi_memory_full": topLevelDanger, "cpu_trend": topLevelDanger, "mem_trend": topLevelWarn,
 		"iops": topLevelNormal, "busy": topLevelNormal, "swap_out": topLevelNormal, "disk": topLevelNormal,
 	}
 	seen := map[string]bool{}
@@ -488,8 +495,13 @@ func TestTopGroupViewTintsOverThreshold(t *testing.T) {
 	}
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyDown})
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if detail := model.View().Content; !strings.Contains(detail, red) {
+	detail := model.View().Content
+	if !strings.Contains(detail, red) {
 		t.Fatalf("detail not red: %q", detail)
+	}
+	// 임계값 아래인 MEM% 40.0은 상세 화면에서도 기본색이다.
+	if strings.Contains(detail, "\x1b[38;2;255;84;96m40.0") || !strings.Contains(detail, T("topgroup.column.mem")+" 40.0") {
+		t.Fatalf("detail tints a normal value: %q", detail)
 	}
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEscape})
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyUp})
@@ -504,5 +516,126 @@ func TestTopGroupViewTintsOverThreshold(t *testing.T) {
 	model.now = start
 	if view := model.View().Content; strings.Contains(view, "\x1b") {
 		t.Fatalf("color off: %q", view)
+	}
+}
+
+func topGroupTrendResult(name string, cpu float64, at time.Time) topGroupResult {
+	result := topGroupOKResult(name, cpu, 50, at)
+	result.Sample.Time, result.Sample.Cores = at, 4
+	load, read, write := 2.0, 100.0, 300.0
+	result.metrics.Load, result.metrics.DiskRead, result.metrics.DiskWrite = &load, &read, &write
+	return result
+}
+
+// 같은 표본은 한 번만 남고, history는 topGroupTrendLength개에서 멈추며, 이전 model의 history는 바뀌지 않는다.
+func TestTopGroupTrendRecordsEachSampleOnce(t *testing.T) {
+	model, start := topGroupTestModel()
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupTrendResult("alpha", 10, start), at: start})
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupTrendResult("alpha", 10, start), at: start})
+	if count := len(model.hosts[0].history); count != 1 {
+		t.Fatalf("history after a repeated sample: %d", count)
+	}
+	before := model
+	for step := 1; step <= topGroupTrendLength+5; step++ {
+		at := start.Add(time.Duration(step) * time.Second)
+		model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupTrendResult("alpha", float64(step%100), at), at: at})
+	}
+	history := model.hosts[0].history
+	if len(history) != topGroupTrendLength || history[len(history)-1][topGroupTrendCPU] != float64((topGroupTrendLength+5)%100) {
+		t.Fatalf("history %d, last %v", len(history), history[len(history)-1])
+	}
+	if len(before.hosts[0].history) != 1 || before.hosts[0].history[0][topGroupTrendCPU] != 10 {
+		t.Fatalf("earlier model changed: %v", before.hosts[0].history)
+	}
+	if model.hosts[0].cores != 4 {
+		t.Fatalf("cores %d", model.hosts[0].cores)
+	}
+	// 한 model에서 두 갈래로 표본을 받아도 서로의 history를 덮어쓰지 않는다.
+	parent := model
+	at := start.Add(time.Hour)
+	left := topGroupSend(parent, topGroupResultMsg{index: 0, result: topGroupTrendResult("alpha", 1, at), at: at})
+	right := topGroupSend(parent, topGroupResultMsg{index: 0, result: topGroupTrendResult("alpha", 2, at), at: at})
+	if last := left.hosts[0].history[topGroupTrendLength-1][topGroupTrendCPU]; last != 1 || right.hosts[0].history[topGroupTrendLength-1][topGroupTrendCPU] != 2 {
+		t.Fatalf("branches share history: left %v", last)
+	}
+}
+
+// 백분율은 0~100, load는 코어 수로 고정해 그린다. 속도는 보이는 구간의 최댓값이 맨 위다. 없는 값은 빈칸이다.
+func TestTopGroupSparklineScales(t *testing.T) {
+	nan := math.NaN()
+	host := topGroupHostRow{cores: 4}
+	for _, values := range [][topGroupTrends]float64{{0, 0, 0, 0, 0, 0}, {0, 50, 0, 2, 5, 0}, {0, 100, 0, 4, 10, 0}, {0, 150, 0, 8, 10, 0}, {0, nan, 0, nan, nan, 0}} {
+		host.history = append(host.history, topGroupPoint(values))
+	}
+	for trend, want := range map[topGroupTrend]string{topGroupTrendCPU: "▁▅██ ", topGroupTrendLoad: "▁▅██ ", topGroupTrendDisk: "▁▅██ ", topGroupTrendNet: "▁▁▁▁▁"} {
+		if got := host.sparkline(trend, 10); got != want {
+			t.Errorf("trend %d: %q, want %q", trend, got, want)
+		}
+	}
+	if got := host.sparkline(topGroupTrendCPU, 2); got != "█ " {
+		t.Errorf("last two: %q", got)
+	}
+}
+
+// 목록의 추이 칸은 마지막 값으로 칠하고, 상세 화면은 지표마다 추이 줄을 그린다.
+func TestTopGroupTrendInListAndDetail(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	model := newTopGroupModel("fleet", []string{"alpha"}, time.Second, true)
+	start := time.Unix(1700000000, 0)
+	for step, cpu := range []float64{10, 40, 95} {
+		at := start.Add(time.Duration(step) * time.Second)
+		model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupTrendResult("alpha", cpu, at), at: at})
+	}
+	model.now = start.Add(2 * time.Second)
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 200, Height: 40})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyDown})
+	model.cursor = 5
+	view := model.View().Content
+	red := strings.Split(richPaint("x", richRed, false), "x")[0]
+	if !strings.Contains(view, T("topgroup.column.cpu_trend")) || !regexp.MustCompile(regexp.QuoteMeta(red)+` *▂▄█`).MatchString(view) {
+		t.Fatalf("list: %q", view)
+	}
+	model.color = false
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 60, Height: 40})
+	detail := model.View().Content
+	for _, want := range []string{T("topgroup.trend.title", 3), "▂▄█", T("topgroup.trend.disk"), "0.00M"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("detail has no %q:\n%s", want, detail)
+		}
+	}
+	for _, line := range strings.Split(detail, "\n") {
+		if ansi.StringWidth(line) > 60 || strings.Contains(line, "…") {
+			t.Fatalf("cut line %q", line)
+		}
+	}
+}
+
+// 상세 화면은 요청한 수의 process만 보이고, 긴 명령은 명령 열에서 줄을 바꿔 전부 보인다.
+func TestTopGroupDetailProcessListLimitAndWrap(t *testing.T) {
+	model, start := topGroupTestModel()
+	result := topGroupOKResult("alpha", 5, 5, start)
+	processes := make([]topProcessSample, 15)
+	for index := range processes {
+		processes[index] = topProcessSample{PID: 100 + index, Command: fmt.Sprintf("worker-%02d", index), CPU: float64(15 - index)}
+	}
+	long := "/Applications/Very Long Application.app/Contents/MacOS/helper --flag=" + strings.Repeat("x", 60) + " END"
+	processes[0].Command = long
+	result.Sample.Processes = &processes
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: result, at: start})
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 60, Height: 60})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	view := model.View().Content
+	if !strings.Contains(view, "worker-09") || strings.Contains(view, "worker-10") {
+		t.Fatalf("not the top %d:\n%s", topGroupDetailTop, view)
+	}
+	joined := strings.Join(strings.Fields(view), "")
+	if !strings.Contains(joined, strings.ReplaceAll(long, " ", "")) {
+		t.Fatalf("long command cut:\n%s", view)
+	}
+	for _, line := range strings.Split(view, "\n") {
+		if ansi.StringWidth(line) > 60 || strings.Contains(line, "…") {
+			t.Fatalf("cut line %q", line)
+		}
 	}
 }

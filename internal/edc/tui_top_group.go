@@ -39,6 +39,9 @@ type topGroupHostRow struct {
 	last       time.Time
 	interval   time.Duration
 	sampleTime time.Time
+	// history는 최근 표본의 추이 값, cores는 마지막 표본의 코어 수다. load 추이의 맨 위 값으로 쓴다.
+	history []topGroupPoint
+	cores   int
 }
 
 type topGroupResultMsg struct {
@@ -98,6 +101,10 @@ func (model topGroupModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			if sample := value.result.Sample; sample != nil {
 				if gap := sample.Time.Sub(host.sampleTime); !host.sampleTime.IsZero() && gap > 0 {
 					host.interval = gap
+				}
+				// 같은 표본을 다시 받으면 추이에 두 번 넣지 않는다.
+				if sample.Time.After(host.sampleTime) {
+					host.record(value.result)
 				}
 				host.sampleTime = sample.Time
 			}
@@ -316,7 +323,7 @@ func (model topGroupModel) table(shown []int, columns []topGroupColumn) ([][]str
 		if host.result.Detail != "" && state != topGroupStateStale {
 			stateText += " (" + viewSanitize(host.result.Detail) + ")"
 		}
-		cells := topGroupRowCells(columns, host.result)
+		cells := topGroupHostCells(columns, host)
 		rows = append(rows, append(append([]string{viewSanitize(host.name), stateText}, cells...), age))
 	}
 	widths := make([]int, len(header))
@@ -345,6 +352,8 @@ func (model topGroupModel) detailView() []string {
 	lines = append(lines, "")
 	lines = append(lines, topGroupDetailLines(host.result, model.width, model.tinted(host))...)
 	lines = append(lines, "")
+	lines = append(lines, topGroupTrendLines(host, model.width)...)
+	lines = append(lines, "")
 	rows := topGroupProcessRows(host.result.Sample)
 	if len(rows) == 0 {
 		lines = append(lines, liveMuted(T("topgroup.no_processes"), model.color))
@@ -355,12 +364,22 @@ func (model topGroupModel) detailView() []string {
 			widths[column] = max(widths[column], liveWidth(cell))
 		}
 	}
+	indent := widths[0] + widths[1] + widths[2] + 6
 	for position, row := range rows {
-		text := padLeft(row[0], widths[0]) + "  " + padLeft(row[1], widths[1]) + "  " + padLeft(row[2], widths[2]) + "  " + row[3]
+		prefix := padLeft(row[0], widths[0]) + "  " + padLeft(row[1], widths[1]) + "  " + padLeft(row[2], widths[2]) + "  "
+		// 긴 명령은 명령 열에서 줄을 바꾼다. 상세 화면에는 가로 스크롤이 없다.
+		command := []string{row[3]}
+		if room := model.width - indent; room >= 16 {
+			command = strings.Split(ansi.Hardwrap(row[3], room, true), "\n")
+		}
+		text := prefix + command[0]
 		if position == 0 && liveRich(model.color) {
 			text = richBold(text)
 		}
 		lines = append(lines, text)
+		for _, rest := range command[1:] {
+			lines = append(lines, strings.Repeat(" ", indent)+rest)
+		}
 	}
 	return append(lines, "", liveKeyHints(T("topgroup.detail_keys"), model.color))
 }

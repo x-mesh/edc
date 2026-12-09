@@ -28,11 +28,13 @@ func (columns topGroupColumns) name() string {
 // topGroupColumn은 그룹 화면의 칸 하나다. tier 0은 늘 보이고, overview에서는 terminal이 넓어질수록 tier 순서대로 칸이 늘어난다.
 // tier 순서는 edc top의 all 보기(topAllColumns)를 따른다. 표본에 코어별 CPU가 없어 hot core 칸은 없다.
 // metric이 있으면 표 출력(topGroupCells)과 같은 값을 읽는다. 응답에 없는 지표가 0이 아니라 "-"로 나온다.
+// trend가 있으면 값 대신 호스트의 추이를 그린다(topGroupHostCells).
 type topGroupColumn struct {
 	key    string
 	tier   int
 	cell   func(sample *topServeSample) string
 	metric func(metrics topGroupMetrics) string
+	trend  topGroupTrend
 }
 
 var (
@@ -55,6 +57,7 @@ var (
 // topGroupOverviewColumns는 overview의 칸 전체다. 기본 다섯 칸은 표 출력(topGroupCells)과 같은 지표를 같은 모양으로 쓴다.
 var topGroupOverviewColumns = []topGroupColumn{
 	{key: "cpu", metric: func(m topGroupMetrics) string { return topGroupCell(m.cpu(), "%.1f") }},
+	topGroupTrendColumn("cpu_trend", 1, topGroupTrendCPU),
 	topGroupColumnMemory, topGroupColumnSwapOut, topGroupColumnLoad,
 	topGroupColumnDiskRW, topGroupColumnIOPS, topGroupColumnAwait, topGroupColumnBusy,
 	topGroupColumnNetInOut, topGroupColumnPackets, topGroupColumnErrors, topGroupColumnDrops,
@@ -71,6 +74,7 @@ func (columns topGroupColumns) all() []topGroupColumn {
 			topGroupColumnLoad,
 			{key: "throttle", cell: func(s *topServeSample) string { return topGroupCell(s.CPUThrottlePct, "%.1f") }},
 			{key: "procs", cell: func(s *topServeSample) string { return topGroupCell(s.ProcsCreated, "%.0f") }},
+			topGroupTrendColumn("cpu_trend", 0, topGroupTrendCPU),
 		}
 	case topGroupColumnsMemory:
 		return []topGroupColumn{
@@ -84,11 +88,12 @@ func (columns topGroupColumns) all() []topGroupColumn {
 			{key: "swap_out", cell: topGroupColumnSwapOut.cell},
 			{key: "pressure", cell: func(s *topServeSample) string { return topGroupTextCell(s.MemoryPressure) }},
 			{key: "compressor", cell: func(s *topServeSample) string { return topGroupBytesCell(s.Compressor) }},
+			topGroupTrendColumn("mem_trend", 0, topGroupTrendMemory),
 		}
 	case topGroupColumnsDisk:
-		return topGroupBaseColumns(topGroupColumnDiskRW, topGroupColumnIOPS, topGroupColumnAwait, topGroupColumnBusy)
+		return topGroupBaseColumns(topGroupColumnDiskRW, topGroupColumnIOPS, topGroupColumnAwait, topGroupColumnBusy, topGroupTrendColumn("disk_trend", 0, topGroupTrendDisk))
 	case topGroupColumnsNet:
-		return topGroupBaseColumns(topGroupColumnNetInOut, topGroupColumnPackets, topGroupColumnErrors, topGroupColumnDrops)
+		return topGroupBaseColumns(topGroupColumnNetInOut, topGroupColumnPackets, topGroupColumnErrors, topGroupColumnDrops, topGroupTrendColumn("net_trend", 0, topGroupTrendNet))
 	case topGroupColumnsPSI:
 		return topGroupBaseColumns(topGroupColumnPSICPU, topGroupColumnPSIMem,
 			topGroupColumn{key: "psi_memory_full", cell: func(s *topServeSample) string { return topGroupCell(s.PSIMemoryFull, "%.1f") }},
@@ -113,7 +118,8 @@ func (column topGroupColumn) level(result topGroupResult) topLevel {
 		return topLevelNormal
 	}
 	limits := newTopLimits(sample.Cores, false)
-	switch column.key {
+	// 추이 칸은 같은 지표의 마지막 값으로 칠한다.
+	switch strings.TrimSuffix(column.key, "_trend") {
 	case "cpu":
 		return topGroupLevel(metrics.cpu(), limits.cpu)
 	case "cpu_user":
@@ -198,7 +204,7 @@ func topGroupFit(columns []topGroupColumn, results []topGroupResult, fits func([
 	var useful []topGroupColumn
 	top := 0
 	for _, column := range columns {
-		measured := column.tier == 0
+		measured := column.tier == 0 || column.trend != topGroupTrendNone
 		for _, result := range results {
 			if !measured && column.text(result) != "-" {
 				measured = true
@@ -244,7 +250,12 @@ func topGroupDetailLines(result topGroupResult, width int, color bool) []string 
 	const indent = 7
 	var lines []string
 	for columns := topGroupColumnsCPU; columns < topGroupColumnSets; columns++ {
-		all := columns.all()
+		var all []topGroupColumn
+		for _, column := range columns.all() {
+			if column.trend == topGroupTrendNone {
+				all = append(all, column)
+			}
+		}
 		header, cells := topGroupHeader(all), topGroupRowCells(all, result)
 		line := padRight(columns.name(), indent-2) + "  "
 		for index := range header {
@@ -270,7 +281,9 @@ func topGroupProcessRows(sample *topServeSample) [][]string {
 		return nil
 	}
 	rows := [][]string{{T("topgroup.column.pid"), T("topgroup.column.cpu"), T("topgroup.column.memory_bytes"), T("topgroup.column.command")}}
-	for _, process := range *sample.Processes {
+	// 이전 serve는 쿼리보다 많이 보낼 수 있다. 화면은 stream에 요청한 수만 보인다.
+	processes := *sample.Processes
+	for _, process := range processes[:min(len(processes), topGroupDetailTop)] {
 		memory := process.MemoryBytes
 		if memory == nil {
 			memory = process.RSSBytes

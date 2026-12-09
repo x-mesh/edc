@@ -517,6 +517,10 @@ cli:
     prompt: "続けますか? [Y/n] "
     cancelled: "update を取り消しました"
     replaced: "edc %s に更新しました  ·  %s"
+    serve_restarted: "%s を再起動しました。新しい版で動いています"
+    serve_restart_failed: "%s はまだ前の版で動いています: %v。次のコマンドで再起動してください: %s"
+    serve_stopped: "%s は実行されていません。次に起動したときに新しい版を使います"
+    serve_other: "%s は %s を実行します。今回の更新はそのファイルを変えていません。次のコマンドで更新してください: %s"
     label:
       current: "現在"
       latest: "最新"

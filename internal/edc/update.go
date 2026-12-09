@@ -141,6 +141,7 @@ func runUpdate(args []string, version string) int {
 	}
 
 	fmt.Println(T("cli.update.replaced", latest, target))
+	updateAfterReplace(target, sudo)
 	return 0
 }
 

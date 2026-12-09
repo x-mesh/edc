@@ -394,6 +394,7 @@ edc top serve uninstall              # macOS는 sudo 없이 사용자로 실행
 - `--listen`에는 정해진 port를 줍니다. install은 port 0을 거절합니다.
 - install은 service가 돌고 port가 열릴 때까지 기다립니다. serve가 멈추면 install은 종료 코드 1로 끝나고 log 위치를 알려 줍니다.
 - install을 다시 실행하면 새 파일을 쓰고 service를 다시 시작합니다.
+- service가 실행하는 파일을 `edc update`가 바꾸면 `edc update`가 service를 다시 시작합니다. [업데이트](configuration.ko.md#업데이트)를 보세요.
 - Linux에서는 옵션이나 token 오류로 종료 코드 2가 나면 다시 시작하지 않습니다. macOS에서는 launchd가 10초 뒤에 다시 시작합니다.
 - macOS의 agent는 사용자가 로그인해 있는 동안 돕니다. 로그인 세션 없이 SSH로만 들어왔으면 install은 파일을 쓰기 전에 멈춥니다.
 - uninstall은 service를 멈추고 파일을 지웁니다. token 파일과 기록은 남깁니다.

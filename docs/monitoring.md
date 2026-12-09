@@ -320,6 +320,10 @@ edc top --group web --count 1 --json -
 
 In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. Press `c` to change the column set: `overview`, `cpu`, `mem`, `disk`, `net`, and `psi`. A host that cannot measure a value shows `-`. For example, macOS has no PSI. In `overview`, a wide terminal adds more columns in the order of the `edc top` all view: disk IOPS and await, packets, network errors and drops, disk busy, PSI, and swap out. A column that no shown host measures is not added. The view colors a value with the thresholds of `edc top` (see [Top thresholds](#top-thresholds)). Yellow is a warning and red is a danger. The view does not color a host that is not `ok`, because its values are old. Use Up and Down to select a host, and press Enter to open its detail. The detail shows every value of each set and the 10 processes with the most CPU. Press Esc to go back to the list. An older serve also sends the process list. With `--count` or `--json`, edc prints one row for each host in each round. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
 
+A trend draws one bar for each minute. The bar is the average of the samples in that minute. A trend column draws the last 12 minutes: `CPU TREND` in a wide `overview`, and a trend of the main value in `cpu`, `mem`, `disk`, and `net`. CPU and memory use a fixed scale of 0 to 100, and load uses the core count, so a small change stays small. Disk and network use the highest average in the graph. A minute without samples is a blank. The trend column takes the color of the average of its last minute, so a short spike does not color it. The detail draws the trend of CPU, memory, load, disk, and network for up to 60 minutes, with the average and the maximum of that time.
+
+If serve records samples (`-w`), the view reads the last 60 minutes from `/v1/history` when it opens. Otherwise the trend starts when the view opens. The detail title tells which source the trend uses.
+
 | State | Meaning |
 |---|---|
 | `ok` | The host answered with a sample. |
@@ -428,6 +432,7 @@ edc top serve uninstall              # macOS: run as the user, not with sudo
 - `--listen` must name a fixed port. install refuses port 0.
 - install waits until the service runs and the port is open. If serve stops, install exits 1 and names the log.
 - If you run install again, it writes the new file and restarts the service.
+- `edc update` restarts the service when the service runs the file that it replaced. See [Update](configuration.md#update).
 - On Linux, serve does not restart after exit status 2, the status of an option or token error. On macOS, launchd starts it again after 10 seconds.
 - On macOS, the agent runs while the user is logged in. Over SSH with no login session, install stops before it writes a file.
 - uninstall stops the service and removes the file. The token file and the records stay.

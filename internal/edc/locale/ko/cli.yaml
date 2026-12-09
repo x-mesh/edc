@@ -517,6 +517,10 @@ cli:
     prompt: "계속하시겠습니까? [Y/n] "
     cancelled: "update를 취소했습니다"
     replaced: "edc %s로 업데이트했습니다  ·  %s"
+    serve_restarted: "%s를 다시 시작했습니다. 이제 새 판으로 돕니다"
+    serve_restart_failed: "%s는 아직 이전 판으로 돕니다: %v. 다음 명령으로 다시 시작하세요: %s"
+    serve_stopped: "%s가 실행 중이 아닙니다. 다음에 시작할 때 새 판을 씁니다"
+    serve_other: "%s는 %s를 실행합니다. 이번 업데이트는 그 파일을 바꾸지 않았습니다. 다음 명령으로 업데이트하세요: %s"
     label:
       current: "현재"
       latest: "최신"

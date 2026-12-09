@@ -106,6 +106,8 @@ type topGroupTarget struct {
 type topGroupClient struct {
 	http  *http.Client
 	token string
+	// streamQuery는 /v1/stream 뒤에 붙는다. 대화형 화면이 상세 보기의 process 목록을 받으려고 쓴다.
+	streamQuery string
 }
 
 // topGroupEndpoint는 Target의 마지막 "@" 뒤를 호스트로 쓴다. CA 파일을 줄 때만 https다.
@@ -331,7 +333,7 @@ func (client topGroupClient) streamOnce(parent context.Context, index int, targe
 	})
 	defer timer.Stop()
 	idleResult := topGroupResult{Host: target.name, State: topGroupStateDown, Detail: T("topgroup.detail.idle", idle)}
-	response, err := client.get(ctx, target.endpoint+topServeStreamPath, "text/event-stream")
+	response, err := client.get(ctx, target.endpoint+topServeStreamPath+client.streamQuery, "text/event-stream")
 	if err != nil {
 		if idled.Load() && parent.Err() == nil {
 			report(idleResult)

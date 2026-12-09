@@ -57,9 +57,13 @@ type topGroupModel struct {
 	order     topGroupOrder
 	filter    string
 	filtering bool
-	now       time.Time
-	width     int
-	height    int
+	columns   topGroupColumns
+	// cursor는 보이는 행 중 고른 행의 위치다. detail이 0 이상이면 그 호스트의 상세 화면을 연다.
+	cursor int
+	detail int
+	now    time.Time
+	width  int
+	height int
 }
 
 func newTopGroupModel(group string, names []string, interval time.Duration, color bool) topGroupModel {
@@ -67,7 +71,7 @@ func newTopGroupModel(group string, names []string, interval time.Duration, colo
 	for index, name := range names {
 		hosts[index] = topGroupHostRow{name: name, interval: interval}
 	}
-	return topGroupModel{group: group, hosts: hosts, interval: interval, color: color, now: time.Now(), width: 80, height: 24}
+	return topGroupModel{group: group, hosts: hosts, interval: interval, color: color, detail: -1, now: time.Now(), width: 80, height: 24}
 }
 
 func (model topGroupModel) Init() tea.Cmd { return model.tick() }
@@ -129,11 +133,30 @@ func (model topGroupModel) key(press tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return model, nil
 	}
+	if model.detail >= 0 {
+		switch key {
+		case "q", "ctrl+c":
+			return model, tea.Quit
+		case "esc", "enter", "backspace":
+			model.detail = -1
+		}
+		return model, nil
+	}
 	switch key {
 	case "q", "ctrl+c":
 		return model, tea.Quit
 	case "s":
 		model.order = (model.order + 1) % topGroupOrders
+	case "c":
+		model.columns = (model.columns + 1) % topGroupColumnSets
+	case "up", "k":
+		model.cursor = max(0, model.cursor-1)
+	case "down", "j":
+		model.cursor++
+	case "enter":
+		if shown := model.visible(); len(shown) > 0 {
+			model.detail = shown[min(model.cursor, len(shown)-1)]
+		}
 	case "/":
 		model.filtering = true
 	case "esc":
@@ -192,29 +215,14 @@ func (model topGroupModel) visible() []int {
 }
 
 func (model topGroupModel) View() tea.View {
+	if model.detail >= 0 && model.detail < len(model.hosts) {
+		return model.finish(model.detailView())
+	}
 	shown := model.visible()
-	header := []string{T("topgroup.column.host"), T("topgroup.column.state"), T("topgroup.column.cpu"), T("topgroup.column.mem"),
-		T("topgroup.column.load"), T("topgroup.column.disk"), T("topgroup.column.net"), T("topgroup.column.age")}
-	rows := [][]string{header}
-	for _, index := range shown {
-		host := model.hosts[index]
-		state, age := model.display(host)
-		cells := topGroupCells(host.result.metrics)
-		stateText := T("topgroup.state." + state)
-		if host.result.Detail != "" && state != topGroupStateStale {
-			stateText += " (" + viewSanitize(host.result.Detail) + ")"
-		}
-		rows = append(rows, append(append([]string{viewSanitize(host.name), stateText}, cells...), age))
-	}
-	widths := make([]int, len(header))
-	for _, row := range rows {
-		for column, cell := range row {
-			widths[column] = max(widths[column], liveWidth(cell))
-		}
-	}
-	widths[0], widths[1] = min(widths[0], 24), min(widths[1], 40)
+	cursor := min(model.cursor, max(0, len(shown)-1))
+	rows, widths := model.table(shown, model.layout(shown))
 	lines := []string{liveTitleHints(T("topgroup.title", viewSanitize(model.group), len(model.hosts)), model.color)}
-	status := T("topgroup.sort_label", T("topgroup.order."+model.order.name()))
+	status := T("topgroup.sort_label", T("topgroup.order."+model.order.name())) + "  " + T("topgroup.columns_label", model.columns.name())
 	switch {
 	case model.filtering:
 		status += "  " + T("topgroup.filter_input", viewSanitize(model.filter))
@@ -224,6 +232,11 @@ func (model topGroupModel) View() tea.View {
 	lines = append(lines, liveMuted(status, model.color), "")
 	for position, row := range rows {
 		var line strings.Builder
+		marker := "  "
+		if position == cursor+1 {
+			marker = liveSelectedBar + " "
+		}
+		line.WriteString(marker)
 		for column, cell := range row {
 			switch {
 			case column < 2:
@@ -234,8 +247,11 @@ func (model topGroupModel) View() tea.View {
 			line.WriteString("  ")
 		}
 		text := strings.TrimRight(line.String(), " ")
-		if position == 0 && liveRich(model.color) {
+		switch {
+		case position == 0 && liveRich(model.color):
 			text = richBold(text)
+		case position == cursor+1:
+			text = liveSelected(text, model.color)
 		}
 		lines = append(lines, text)
 	}
@@ -243,12 +259,97 @@ func (model topGroupModel) View() tea.View {
 		lines = append(lines, liveMuted(T("topgroup.empty"), model.color))
 	}
 	lines = append(lines, "", liveKeyHints(T("topgroup.keys"), model.color))
+	return model.finish(lines)
+}
+
+func (model topGroupModel) finish(lines []string) tea.View {
 	for index, line := range lines {
 		lines[index] = ansi.Truncate(line, max(1, model.width), "…")
 	}
 	view := tea.NewView(strings.Join(lines, "\n") + "\n")
 	view.AltScreen = true
 	return view
+}
+
+// layout은 이 화면에 그릴 칸이다. overview는 terminal 너비에 들어가는 가장 높은 tier까지 칸을 늘리고, 다른 묶음은 칸 전체다.
+func (model topGroupModel) layout(shown []int) []topGroupColumn {
+	columns := model.columns.all()
+	if model.columns != topGroupColumnsOverview {
+		return columns
+	}
+	results := make([]topGroupResult, len(shown))
+	for position, index := range shown {
+		results[position] = model.hosts[index].result
+	}
+	return topGroupFit(columns, results, func(chosen []topGroupColumn) bool {
+		_, widths := model.table(shown, chosen)
+		// 행은 선택 표시 2칸에 칸마다 너비와 사이 2칸이 붙고, 끝의 공백은 잘린다.
+		total := 0
+		for _, width := range widths {
+			total += width + 2
+		}
+		return model.width > 0 && total <= model.width
+	})
+}
+
+// table은 머리글과 행, 그리고 칸마다의 너비다. HOST와 STATE는 24칸에서 자른다. 긴 원인은 상세 화면에서 본다.
+func (model topGroupModel) table(shown []int, columns []topGroupColumn) ([][]string, []int) {
+	header := append(append([]string{T("topgroup.column.host"), T("topgroup.column.state")}, topGroupHeader(columns)...), T("topgroup.column.age"))
+	rows := [][]string{header}
+	for _, index := range shown {
+		host := model.hosts[index]
+		state, age := model.display(host)
+		stateText := T("topgroup.state." + state)
+		if host.result.Detail != "" && state != topGroupStateStale {
+			stateText += " (" + viewSanitize(host.result.Detail) + ")"
+		}
+		cells := topGroupRowCells(columns, host.result)
+		rows = append(rows, append(append([]string{viewSanitize(host.name), stateText}, cells...), age))
+	}
+	widths := make([]int, len(header))
+	for _, row := range rows {
+		for column, cell := range row {
+			widths[column] = max(widths[column], liveWidth(cell))
+		}
+	}
+	widths[0], widths[1] = min(widths[0], 24), min(widths[1], 24)
+	return rows, widths
+}
+
+// detailView는 호스트 하나의 지표 전체와 CPU 상위 process다.
+func (model topGroupModel) detailView() []string {
+	host := model.hosts[model.detail]
+	state, age := model.display(host)
+	stateText := T("topgroup.state." + state)
+	if host.result.Detail != "" && state != topGroupStateStale {
+		stateText += " (" + viewSanitize(host.result.Detail) + ")"
+	}
+	lines := []string{liveTitleHints(T("topgroup.detail_title", viewSanitize(host.name)), model.color)}
+	// 연결 실패 원인은 길다. 목록에서는 잘리므로 여기서는 줄을 바꿔 전부 보인다.
+	for _, line := range strings.Split(ansi.Wrap(T("topgroup.detail_state", stateText, age), max(1, model.width), ""), "\n") {
+		lines = append(lines, liveMuted(line, model.color))
+	}
+	lines = append(lines, "")
+	lines = append(lines, topGroupDetailLines(host.result, model.width)...)
+	lines = append(lines, "")
+	rows := topGroupProcessRows(host.result.Sample)
+	if len(rows) == 0 {
+		lines = append(lines, liveMuted(T("topgroup.no_processes"), model.color))
+	}
+	widths := make([]int, 4)
+	for _, row := range rows {
+		for column, cell := range row[:3] {
+			widths[column] = max(widths[column], liveWidth(cell))
+		}
+	}
+	for position, row := range rows {
+		text := padLeft(row[0], widths[0]) + "  " + padLeft(row[1], widths[1]) + "  " + padLeft(row[2], widths[2]) + "  " + row[3]
+		if position == 0 && liveRich(model.color) {
+			text = richBold(text)
+		}
+		lines = append(lines, text)
+	}
+	return append(lines, "", liveKeyHints(T("topgroup.detail_keys"), model.color))
 }
 
 func runTopGroupLive(ctx context.Context, options topGroupOptions, client topGroupClient, targets []topGroupTarget) int {
@@ -261,6 +362,7 @@ func runTopGroupLive(ctx context.Context, options topGroupOptions, client topGro
 	streams, cancel := context.WithCancel(ctx)
 	defer cancel()
 	idle := topGroupIdleLimit(options.interval)
+	client.streamQuery = fmt.Sprintf("?top=%d&sort=cpu", topGroupDetailTop)
 	for index, target := range targets {
 		go client.follow(streams, index, target, idle, program.Send)
 	}

@@ -483,3 +483,22 @@ func TestTopGroupStreamIdleClosesHalfOpenStream(t *testing.T) {
 		t.Fatalf("follow opened %d requests, want a second one", opened.Load())
 	}
 }
+
+// 대화형 화면은 stream에 process 목록을 요청한다. serve가 받는 쿼리여야 한다.
+func TestTopGroupStreamSendsQuery(t *testing.T) {
+	queries := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case queries <- r.URL.RawQuery:
+		default:
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	client := topGroupClient{http: server.Client(), token: topGroupTestToken, streamQuery: fmt.Sprintf("?top=%d&sort=cpu", topGroupDetailTop)}
+	client.streamOnce(context.Background(), 0, topGroupTarget{name: "a", endpoint: server.URL}, time.Second, func(tea.Msg) {})
+	query := <-queries
+	if parsed, ok := parseTopServeQuery(query); !ok || parsed.top != topGroupDetailTop || parsed.sortKey != "cpu" {
+		t.Fatalf("query %q: %+v %v", query, parsed, ok)
+	}
+}

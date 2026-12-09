@@ -318,7 +318,7 @@ edc top --group web
 edc top --group web --count 1 --json -
 ```
 
-In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. With `--count` or `--json`, edc prints one row for each host in each round. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
+In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. Press `c` to change the column set: `overview`, `cpu`, `mem`, `disk`, `net`, and `psi`. A host that cannot measure a value shows `-`. For example, macOS has no PSI. In `overview`, a wide terminal adds more columns in the order of the `edc top` all view: disk IOPS and await, packets, network errors and drops, disk busy, PSI, and swap out. A column that no shown host measures is not added. Use Up and Down to select a host, and press Enter to open its detail. The detail shows every value of each set and the 10 processes with the most CPU. Press Esc to go back to the list. An older serve also sends the process list. With `--count` or `--json`, edc prints one row for each host in each round. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
 
 | State | Meaning |
 |---|---|

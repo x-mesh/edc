@@ -1,6 +1,11 @@
 package edc
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -373,8 +378,9 @@ func TestTopGroupDetailWrapsToWidth(t *testing.T) {
 		}
 		flat := strings.Join(strings.Fields(view), " ")
 		for columns := topGroupColumnsCPU; columns < topGroupColumnSets; columns++ {
-			for _, label := range topGroupHeader(columns.all()) {
-				if !strings.Contains(flat, label) {
+			for _, column := range columns.all() {
+				label := T("topgroup.column." + column.key)
+				if column.trend == topGroupTrendNone && !strings.Contains(flat, label) {
 					t.Fatalf("width %d: no %q\n%s", width, label, view)
 				}
 			}
@@ -420,15 +426,17 @@ func TestTopGroupColumnLevels(t *testing.T) {
 	sample.Cores = 4
 	user, system, memory, load := 60.0, 35.0, 92.0, 4.5
 	result.metrics.CPUUser, result.metrics.CPUSystem, result.metrics.Memory, result.metrics.Load = &user, &system, &memory, &load
-	iowait, await, errors, psi, psiFull := 12.0, 60.0, 0.5, 30.0, 11.0
-	sample.CPUIOWait, sample.DiskAwait, sample.NetErrors, sample.PSIIO, sample.PSIIOFull = &iowait, &await, &errors, &psi, &psiFull
+	iowait, await, errors, drops, psi, psiFull := 12.0, 60.0, 0.5, 60.0, 30.0, 11.0
+	sample.CPUIOWait, sample.DiskAwait, sample.NetErrors, sample.NetDrops, sample.PSIIO, sample.PSIIOFull = &iowait, &await, &errors, &drops, &psi, &psiFull
+	psiCPU, psiMemory, psiMemoryFull := 5.0, 12.0, 26.0
+	sample.PSICPU, sample.PSIMemory, sample.PSIMemoryFull = &psiCPU, &psiMemory, &psiMemoryFull
 	swapUsed, swapTotal := uint64(85), uint64(100)
 	sample.SwapUsed, sample.SwapTotal, sample.MemoryPressure = &swapUsed, &swapTotal, "warn"
 	want := map[string]topLevel{
 		"cpu": topLevelDanger, "cpu_user": topLevelNormal, "cpu_system": topLevelNormal, "iowait": topLevelWarn,
 		"load": topLevelDanger, "mem": topLevelWarn, "swap": topLevelWarn, "pressure": topLevelWarn,
-		"await": topLevelDanger, "errors": topLevelNormal, "psi_io": topLevelDanger, "psi_io_full": topLevelWarn,
-		"iops": topLevelNormal, "busy": topLevelNormal, "swap_out": topLevelNormal, "disk": topLevelNormal,
+		"await": topLevelDanger, "errors": topLevelNormal, "drops": topLevelDanger, "psi_io": topLevelDanger, "psi_io_full": topLevelWarn,
+		"psi_cpu": topLevelNormal, "psi_memory": topLevelWarn, "psi_memory_full": topLevelDanger, "iops": topLevelNormal, "busy": topLevelNormal, "swap_out": topLevelNormal, "disk": topLevelNormal,
 	}
 	seen := map[string]bool{}
 	for set := topGroupColumnsOverview; set < topGroupColumnSets; set++ {
@@ -488,8 +496,13 @@ func TestTopGroupViewTintsOverThreshold(t *testing.T) {
 	}
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyDown})
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if detail := model.View().Content; !strings.Contains(detail, red) {
+	detail := model.View().Content
+	if !strings.Contains(detail, red) {
 		t.Fatalf("detail not red: %q", detail)
+	}
+	// 임계값 아래인 MEM% 40.0은 상세 화면에서도 기본색이다.
+	if strings.Contains(detail, "\x1b[38;2;255;84;96m40.0") || !strings.Contains(detail, T("topgroup.column.mem")+" 40.0") {
+		t.Fatalf("detail tints a normal value: %q", detail)
 	}
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEscape})
 	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyUp})
@@ -504,5 +517,323 @@ func TestTopGroupViewTintsOverThreshold(t *testing.T) {
 	model.now = start
 	if view := model.View().Content; strings.Contains(view, "\x1b") {
 		t.Fatalf("color off: %q", view)
+	}
+}
+
+func topGroupTrendResult(name string, cpu float64, at time.Time) topGroupResult {
+	result := topGroupOKResult(name, cpu, 50, at)
+	result.Sample.Time, result.Sample.Cores = at, 4
+	load, read, write := 2.0, 100.0, 300.0
+	result.metrics.Load, result.metrics.DiskRead, result.metrics.DiskWrite = &load, &read, &write
+	return result
+}
+
+// topGroupTrendFeed는 at부터 interval마다 cpus를 차례로 보낸다.
+func topGroupTrendFeed(model topGroupModel, at time.Time, interval time.Duration, cpus ...float64) topGroupModel {
+	for _, cpu := range cpus {
+		model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupTrendResult("alpha", cpu, at), at: at})
+		at = at.Add(interval)
+	}
+	return model
+}
+
+// 표본은 1분 구간에 평균과 최댓값으로 쌓이고, 같은 표본은 한 번만, 구간은 topGroupTrendLength개만 남는다.
+// 이전 model과 한 model에서 갈라진 두 model은 서로의 구간을 바꾸지 않는다.
+func TestTopGroupTrendBucketsByMinute(t *testing.T) {
+	model, _ := topGroupTestModel()
+	start := time.Unix(1700000040, 0) // 분 경계
+	model = topGroupTrendFeed(model, start, 20*time.Second, 10, 20, 60)
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: topGroupTrendResult("alpha", 60, start.Add(40*time.Second)), at: start})
+	trend := model.hosts[0].trend
+	if len(trend) != 1 || trend[0].stats[topGroupTrendCPU].count != 3 || trend[0].stats[topGroupTrendCPU].sum != 90 || trend[0].stats[topGroupTrendCPU].max != 60 {
+		t.Fatalf("one minute: %+v", trend)
+	}
+	before := model
+	model = topGroupTrendFeed(model, start.Add(time.Minute), 30*time.Second, 1, 2)
+	if len(model.hosts[0].trend) != 2 || before.hosts[0].trend[0].stats[topGroupTrendCPU].count != 3 || len(before.hosts[0].trend) != 1 {
+		t.Fatalf("earlier model changed: %+v", before.hosts[0].trend)
+	}
+	left := topGroupTrendFeed(model, start.Add(time.Minute+50*time.Second), time.Second, 100)
+	right := topGroupTrendFeed(model, start.Add(time.Minute+50*time.Second), time.Second, 0)
+	if left.hosts[0].trend[1].stats[topGroupTrendCPU].max != 100 || right.hosts[0].trend[1].stats[topGroupTrendCPU].max != 2 {
+		t.Fatalf("branches share a bucket: left %+v right %+v", left.hosts[0].trend[1], right.hosts[0].trend[1])
+	}
+	model = topGroupTrendFeed(model, start.Add(2*time.Minute), time.Minute, make([]float64, topGroupTrendLength+5)...)
+	if count := len(model.hosts[0].trend); count != topGroupTrendLength {
+		t.Fatalf("%d buckets", count)
+	}
+	if model.hosts[0].cores != 4 {
+		t.Fatalf("cores %d", model.hosts[0].cores)
+	}
+}
+
+// 막대는 구간 평균이다. 백분율은 0~100, load는 코어 수로 고정하고, 속도는 보이는 구간의 최댓값이 맨 위다.
+// 가로축은 시간이라 표본이 없는 분은 빈칸이다.
+func TestTopGroupSparklineScales(t *testing.T) {
+	start := time.Unix(1700000040, 0)
+	host := topGroupHostRow{cores: 4}
+	add := func(minute int, cpu, load, disk float64) {
+		bucket := topGroupTrendBucket{start: start.Add(time.Duration(minute) * time.Minute)}
+		for trend, value := range map[topGroupTrend]float64{topGroupTrendCPU: cpu, topGroupTrendLoad: load, topGroupTrendDisk: disk} {
+			// 평균은 value, 최댓값은 그보다 크다. 막대가 최댓값이 아니라 평균을 그리는지 본다.
+			bucket.stats[trend] = topGroupHistoryStat{sum: 2 * value, max: 2 * value, count: 2}
+		}
+		host.trend = append(host.trend, bucket)
+	}
+	add(0, 0, 0, 0)
+	add(1, 50, 2, 5)
+	add(3, 100, 4, 10)
+	add(4, 150, 8, 10)
+	for trend, want := range map[topGroupTrend]string{topGroupTrendCPU: "▁▅ ██", topGroupTrendLoad: "▁▅ ██", topGroupTrendDisk: "▁▅ ██"} {
+		if got := host.sparkline(trend, 10); got != want {
+			t.Errorf("trend %d: %q, want %q", trend, got, want)
+		}
+	}
+	if got := host.sparkline(topGroupTrendCPU, 3); got != " ██" {
+		t.Errorf("last three minutes: %q", got)
+	}
+	if got := host.sparkline(topGroupTrendNet, 10); got != "     " {
+		t.Errorf("no net: %q", got)
+	}
+}
+
+// serve 기록은 화면을 열기 전의 구간을 채운다. 겹치는 분은 serve 쪽을 쓰고, 그 뒤에 받은 구간은 남는다.
+func TestTopGroupTrendSeedMergesRecordedMinutes(t *testing.T) {
+	model, _ := topGroupTestModel()
+	start := time.Unix(1700000040, 0)
+	model = topGroupTrendFeed(model, start.Add(2*time.Minute+30*time.Second), time.Minute, 70, 80)
+	recorded := func(minute int, cpu float64) topServeHistoryBucket {
+		return topServeHistoryBucket{Start: start.Add(time.Duration(minute) * time.Minute), Count: 60,
+			CPU: topServeHistoryRange{Avg: cpu, Max: cpu + 5}, Memory: topServeHistoryRange{Avg: 40, Max: 41}}
+	}
+	model = topGroupSend(model, topGroupTrendSeedMsg{index: 0, buckets: []topServeHistoryBucket{recorded(0, 10), recorded(1, 20), recorded(2, 30)}})
+	host := model.hosts[0]
+	var averages []float64
+	for _, bucket := range host.trend {
+		stat := bucket.stats[topGroupTrendCPU]
+		averages = append(averages, stat.sum/float64(stat.count))
+	}
+	if !host.seeded || fmt.Sprint(averages) != "[10 20 30 80]" || host.trend[2].stats[topGroupTrendCPU].count != 60 {
+		t.Fatalf("merged %v seeded %v", averages, host.seeded)
+	}
+	if model = topGroupSend(model, topGroupTrendSeedMsg{index: 3}); len(model.hosts[0].trend) != 4 {
+		t.Fatal("seed for a missing host changed the model")
+	}
+}
+
+// trendSeed는 기록하는 serve에서 1분 구간을 받고, 기록이 없는 serve에서는 ok가 false다.
+func TestTopGroupTrendSeedReadsServeHistory(t *testing.T) {
+	now := time.Now().UTC()
+	base := now.Truncate(time.Minute).Add(-3 * time.Minute)
+	cpus := make([]float64, 120)
+	for index := range cpus {
+		cpus[index] = float64(10 + index/60*40)
+	}
+	recorded, _ := topGroupHistoryHandler(t, "rec", base, cpus)
+	client, _ := newTopGroupClient("", topGroupTestToken)
+	var targets []topGroupTarget
+	for name, handler := range map[string]http.Handler{"rec": recorded, "plain": topGroupServe(http.StatusNotFound, []byte("404 page not found\n"))} {
+		server := httptest.NewServer(handler)
+		t.Cleanup(server.Close)
+		if name == "rec" {
+			targets = append([]topGroupTarget{{name: name, endpoint: server.URL}}, targets...)
+		} else {
+			targets = append(targets, topGroupTarget{name: name, endpoint: server.URL})
+		}
+	}
+	buckets, ok := client.trendSeed(context.Background(), targets[0], now)
+	if !ok || len(buckets) != 2 || buckets[0].Count != 60 || buckets[1].CPU.Avg <= buckets[0].CPU.Avg {
+		t.Fatalf("recorded: ok %v %+v", ok, buckets)
+	}
+	if _, ok := client.trendSeed(context.Background(), targets[1], now); ok {
+		t.Fatal("a serve without history seeded the trend")
+	}
+}
+
+// 목록의 추이 칸은 마지막 구간의 평균으로 칠한다. 1초 값이 튀어도 평균이 낮으면 칠하지 않는다.
+// 상세 화면은 지표마다 구간 추이와 평균, 최댓값을 그린다.
+func TestTopGroupTrendInListAndDetail(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	model := newTopGroupModel("fleet", []string{"alpha"}, time.Second, true)
+	start := time.Unix(1700000040, 0)
+	model = topGroupTrendFeed(model, start, 20*time.Second, 10, 10, 10, 40, 40, 40, 95, 95, 95)
+	model.now = start.Add(3 * time.Minute)
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 200, Height: 40})
+	model.cursor = 5
+	red := strings.Split(richPaint("x", richRed, false), "x")[0]
+	view := model.View().Content
+	if !strings.Contains(view, T("topgroup.column.cpu_trend")) || !regexp.MustCompile(regexp.QuoteMeta(red)+` *▂▄█`).MatchString(view) {
+		t.Fatalf("list: %q", view)
+	}
+	// 마지막 구간에 1초 동안만 99가 찍혀도 평균은 임계값 아래다.
+	calm := topGroupTrendFeed(model, start.Add(3*time.Minute), 10*time.Second, 5, 5, 99, 5, 5, 5)
+	calm.now = start.Add(4 * time.Minute)
+	if regexp.MustCompile(regexp.QuoteMeta(red) + ` *▂▄█`).MatchString(calm.View().Content) {
+		t.Fatalf("a short spike colored the trend: %q", calm.View().Content)
+	}
+	model.color = false
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 70, Height: 40})
+	detail := model.View().Content
+	for _, want := range []string{T("topgroup.trend.title", 1, 3), T("topgroup.trend.since_open"), "▂▄█", T("topgroup.trend.disk"), T("topgroup.trend.summary", "48.3", "95.0")} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("detail has no %q:\n%s", want, detail)
+		}
+	}
+	for _, line := range strings.Split(detail, "\n") {
+		if ansi.StringWidth(line) > 70 || strings.Contains(line, "…") {
+			t.Fatalf("cut line %q", line)
+		}
+	}
+}
+
+// 상세 화면은 요청한 수의 process만 보이고, 긴 명령은 명령 열에서 줄을 바꿔 전부 보인다.
+func TestTopGroupDetailProcessListLimitAndWrap(t *testing.T) {
+	model, start := topGroupTestModel()
+	result := topGroupOKResult("alpha", 5, 5, start)
+	processes := make([]topProcessSample, 15)
+	for index := range processes {
+		processes[index] = topProcessSample{PID: 100 + index, Command: fmt.Sprintf("worker-%02d", index), CPU: float64(15 - index)}
+	}
+	long := "/Applications/Very Long Application.app/Contents/MacOS/helper --flag=" + strings.Repeat("x", 60) + " END"
+	processes[0].Command = long
+	result.Sample.Processes = &processes
+	model = topGroupSend(model, topGroupResultMsg{index: 0, result: result, at: start})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	// 명령 열이 16칸보다 좁으면 명령을 다음 줄부터 화면 너비로 쓴다.
+	narrow := topGroupSend(model, tea.WindowSizeMsg{Width: 24, Height: 60}).View().Content
+	if !strings.Contains(strings.Join(strings.Fields(narrow), ""), strings.ReplaceAll(long, " ", "")) {
+		t.Fatalf("narrow: long command cut:\n%s", narrow)
+	}
+	inTable := false
+	for _, line := range strings.Split(narrow, "\n") {
+		inTable = inTable || strings.Contains(line, T("topgroup.column.pid"))
+		if inTable && ansi.StringWidth(line) > 24 {
+			t.Fatalf("narrow: line %q", line)
+		}
+	}
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 60, Height: 60})
+	view := model.View().Content
+	if !strings.Contains(view, "worker-09") || strings.Contains(view, "worker-10") {
+		t.Fatalf("not the top %d:\n%s", topGroupDetailTop, view)
+	}
+	joined := strings.Join(strings.Fields(view), "")
+	if !strings.Contains(joined, strings.ReplaceAll(long, " ", "")) {
+		t.Fatalf("long command cut:\n%s", view)
+	}
+	for _, line := range strings.Split(view, "\n") {
+		if ansi.StringWidth(line) > 60 || strings.Contains(line, "…") {
+			t.Fatalf("cut line %q", line)
+		}
+	}
+}
+
+// 늦게 도착한 옛 표본은 기준 시각을 되돌리지 않는다. 그 뒤에 최신 표본이 다시 와도 추이에 두 번 들어가지 않는다.
+func TestTopGroupTrendIgnoresALateSample(t *testing.T) {
+	model, _ := topGroupTestModel()
+	start := time.Unix(1700000040, 0)
+	model = topGroupTrendFeed(model, start, 10*time.Second, 10, 20)
+	model = topGroupTrendFeed(model, start, time.Second, 90)
+	model = topGroupTrendFeed(model, start.Add(10*time.Second), time.Second, 20)
+	stat := model.hosts[0].trend[0].stats[topGroupTrendCPU]
+	if stat.count != 2 || stat.sum != 30 || !model.hosts[0].sampleTime.Equal(start.Add(10*time.Second)) {
+		t.Fatalf("stat %+v sampleTime %v", stat, model.hosts[0].sampleTime)
+	}
+}
+
+// 기록에 빠진 분의 실시간 구간은 기록으로 채운 뒤에도 남고, 구간은 시각순이다.
+func TestTopGroupTrendSeedKeepsLiveMinutesTheRecordLacks(t *testing.T) {
+	model, _ := topGroupTestModel()
+	start := time.Unix(1700000040, 0)
+	model = topGroupTrendFeed(model, start.Add(time.Minute), time.Minute, 55)
+	model = topGroupSend(model, topGroupTrendSeedMsg{index: 0, buckets: []topServeHistoryBucket{
+		{Start: start, Count: 60, CPU: topServeHistoryRange{Avg: 10, Max: 10}},
+		{Start: start.Add(2 * time.Minute), Count: 60, CPU: topServeHistoryRange{Avg: 30, Max: 30}},
+	}})
+	var averages []float64
+	for _, bucket := range model.hosts[0].trend {
+		stat := bucket.stats[topGroupTrendCPU]
+		averages = append(averages, stat.sum/float64(stat.count))
+	}
+	if fmt.Sprint(averages) != "[10 55 30]" {
+		t.Fatalf("merged %v", averages)
+	}
+}
+
+// 상세 화면의 평균과 최댓값은 그래프에 그린 구간만 센다.
+func TestTopGroupTrendSummaryCoversTheGraph(t *testing.T) {
+	start := time.Unix(1700000040, 0)
+	host := topGroupHostRow{cores: 4}
+	for minute := range 30 {
+		cpu := 10.0
+		if minute == 0 {
+			cpu = 99
+		}
+		bucket := topGroupTrendBucket{start: start.Add(time.Duration(minute) * time.Minute)}
+		bucket.stats[topGroupTrendCPU] = topGroupHistoryStat{sum: cpu, max: cpu, count: 1}
+		host.trend = append(host.trend, bucket)
+	}
+	lines := strings.Join(topGroupTrendLines(host, 50), "\n")
+	if !strings.Contains(lines, T("topgroup.trend.summary", "10.0", "10.0")) {
+		t.Fatalf("summary counts a minute outside the graph:\n%s", lines)
+	}
+}
+
+// NET 추이는 받은 표본의 수신과 송신을 더한 값이고, 한쪽이 없으면 그 분은 빈칸이다.
+func TestTopGroupTrendNetSumsInAndOut(t *testing.T) {
+	model, _ := topGroupTestModel()
+	start := time.Unix(1700000040, 0)
+	for minute, pair := range [][2]*float64{{floatPointer(100), floatPointer(300)}, {floatPointer(100), nil}, {floatPointer(0), floatPointer(0)}} {
+		at := start.Add(time.Duration(minute) * time.Minute)
+		result := topGroupTrendResult("alpha", 10, at)
+		result.metrics.NetIn, result.metrics.NetOut = pair[0], pair[1]
+		model = topGroupSend(model, topGroupResultMsg{index: 0, result: result, at: at})
+	}
+	if got := model.hosts[0].sparkline(topGroupTrendNet, 10); got != "█ ▁" {
+		t.Fatalf("net %q", got)
+	}
+	stat := model.hosts[0].trend[0].stats[topGroupTrendNet]
+	if stat.sum != 400 || stat.count != 1 {
+		t.Fatalf("net stat %+v", stat)
+	}
+}
+
+// 기록으로 채운 호스트의 상세 화면은 출처를 serve 기록으로 보인다.
+func TestTopGroupTrendDetailNamesTheRecordedSource(t *testing.T) {
+	model, start := topGroupTestModel()
+	model = topGroupSend(model, topGroupTrendSeedMsg{index: 0, buckets: []topServeHistoryBucket{{Start: start.Truncate(time.Minute), Count: 60, CPU: topServeHistoryRange{Avg: 20, Max: 30}}}})
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 120, Height: 40})
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if view := model.View().Content; !strings.Contains(view, T("topgroup.trend.recorded")) || strings.Contains(view, T("topgroup.trend.since_open")) {
+		t.Fatalf("detail:\n%s", view)
+	}
+}
+
+// seedTrends는 기록하는 호스트에만, 그 호스트의 index로 구간을 보낸다.
+func TestTopGroupSeedTrendsSendsEachHostItsIndex(t *testing.T) {
+	now := time.Now().UTC()
+	recorded, _ := topGroupHistoryHandler(t, "rec", now.Truncate(time.Minute).Add(-2*time.Minute), make([]float64, 90))
+	var targets []topGroupTarget
+	for _, handler := range []http.Handler{topGroupServe(http.StatusNotFound, []byte("404 page not found\n")), recorded} {
+		server := httptest.NewServer(handler)
+		t.Cleanup(server.Close)
+		targets = append(targets, topGroupTarget{name: server.URL, endpoint: server.URL})
+	}
+	client, _ := newTopGroupClient("", topGroupTestToken)
+	messages := make(chan tea.Msg, 4)
+	client.seedTrends(context.Background(), targets, now, func(message tea.Msg) { messages <- message })
+	select {
+	case message := <-messages:
+		seed, ok := message.(topGroupTrendSeedMsg)
+		if !ok || seed.index != 1 || len(seed.buckets) == 0 {
+			t.Fatalf("message %+v", message)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no seed")
+	}
+	select {
+	case message := <-messages:
+		t.Fatalf("a host without history sent %+v", message)
+	case <-time.After(300 * time.Millisecond):
 	}
 }

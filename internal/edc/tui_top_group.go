@@ -39,6 +39,11 @@ type topGroupHostRow struct {
 	last       time.Time
 	interval   time.Duration
 	sampleTime time.Time
+	// trend는 최근 구간의 추이, cores는 마지막 표본의 코어 수다. load 추이의 맨 위 값으로 쓴다.
+	// seeded는 serve 기록으로 화면을 열기 전의 구간을 채웠다는 뜻이다.
+	trend  []topGroupTrendBucket
+	cores  int
+	seeded bool
 }
 
 type topGroupResultMsg struct {
@@ -87,6 +92,13 @@ func (model topGroupModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case topGroupTickMsg:
 		model.now = time.Time(value)
 		return model, model.tick()
+	case topGroupTrendSeedMsg:
+		if value.index < 0 || value.index >= len(model.hosts) {
+			return model, nil
+		}
+		hosts := append([]topGroupHostRow(nil), model.hosts...)
+		hosts[value.index].seed(value.buckets)
+		model.hosts = hosts
 	case topGroupResultMsg:
 		if value.index < 0 || value.index >= len(model.hosts) {
 			return model, nil
@@ -99,7 +111,11 @@ func (model topGroupModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				if gap := sample.Time.Sub(host.sampleTime); !host.sampleTime.IsZero() && gap > 0 {
 					host.interval = gap
 				}
-				host.sampleTime = sample.Time
+				// 같은 표본이나 늦게 도착한 옛 표본은 추이에 넣지 않고, 기준 시각도 되돌리지 않는다.
+				if sample.Time.After(host.sampleTime) {
+					host.record(value.result)
+					host.sampleTime = sample.Time
+				}
 			}
 			host.last = value.at
 		}
@@ -276,6 +292,9 @@ func (model topGroupModel) finish(lines []string) tea.View {
 
 // tint는 칸에 edc top의 임계값 색을 입힌다. 오래된 값이나 받지 못한 호스트는 지금 상태가 아니므로 칠하지 않는다.
 func (model topGroupModel) tint(cell string, column topGroupColumn, host topGroupHostRow) string {
+	if column.trend != topGroupTrendNone {
+		return topTint(cell, host.trendLevel(column.trend), model.tinted(host))
+	}
 	return topTint(cell, column.level(host.result), model.tinted(host))
 }
 
@@ -316,7 +335,7 @@ func (model topGroupModel) table(shown []int, columns []topGroupColumn) ([][]str
 		if host.result.Detail != "" && state != topGroupStateStale {
 			stateText += " (" + viewSanitize(host.result.Detail) + ")"
 		}
-		cells := topGroupRowCells(columns, host.result)
+		cells := topGroupHostCells(columns, host)
 		rows = append(rows, append(append([]string{viewSanitize(host.name), stateText}, cells...), age))
 	}
 	widths := make([]int, len(header))
@@ -345,6 +364,8 @@ func (model topGroupModel) detailView() []string {
 	lines = append(lines, "")
 	lines = append(lines, topGroupDetailLines(host.result, model.width, model.tinted(host))...)
 	lines = append(lines, "")
+	lines = append(lines, topGroupTrendLines(host, model.width)...)
+	lines = append(lines, "")
 	rows := topGroupProcessRows(host.result.Sample)
 	if len(rows) == 0 {
 		lines = append(lines, liveMuted(T("topgroup.no_processes"), model.color))
@@ -355,12 +376,27 @@ func (model topGroupModel) detailView() []string {
 			widths[column] = max(widths[column], liveWidth(cell))
 		}
 	}
+	indent := widths[0] + widths[1] + widths[2] + 6
 	for position, row := range rows {
-		text := padLeft(row[0], widths[0]) + "  " + padLeft(row[1], widths[1]) + "  " + padLeft(row[2], widths[2]) + "  " + row[3]
+		prefix := padLeft(row[0], widths[0]) + "  " + padLeft(row[1], widths[1]) + "  " + padLeft(row[2], widths[2]) + "  "
+		// 긴 명령은 명령 열에서 줄을 바꾼다. 상세 화면에는 가로 스크롤이 없다.
+		// 명령 열이 너무 좁으면 명령을 다음 줄부터 화면 너비로 바꿔 쓴다.
+		room, margin := model.width-indent, indent
+		if room < 16 {
+			room, margin = max(1, model.width-2), 2
+		}
+		command := strings.Split(ansi.Hardwrap(row[3], room, true), "\n")
+		if margin != indent {
+			prefix, command = strings.TrimRight(prefix, " "), append([]string{""}, command...)
+		}
+		text := prefix + command[0]
 		if position == 0 && liveRich(model.color) {
 			text = richBold(text)
 		}
 		lines = append(lines, text)
+		for _, rest := range command[1:] {
+			lines = append(lines, strings.Repeat(" ", margin)+rest)
+		}
 	}
 	return append(lines, "", liveKeyHints(T("topgroup.detail_keys"), model.color))
 }
@@ -379,6 +415,7 @@ func runTopGroupLive(ctx context.Context, options topGroupOptions, client topGro
 	for index, target := range targets {
 		go client.follow(streams, index, target, idle, program.Send)
 	}
+	client.seedTrends(streams, targets, time.Now(), program.Send)
 	go func() {
 		<-streams.Done()
 		program.Quit()

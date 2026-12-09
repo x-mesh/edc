@@ -47,6 +47,8 @@ type remoteInventory struct {
 
 type remoteGroupOpts struct {
 	Parallel int `yaml:"parallel"`
+	// Local은 edc top --group이 이 그룹에 --local 행을 더한다는 뜻이다. 다른 명령은 읽지 않는다.
+	Local bool `yaml:"local"`
 }
 
 type remoteStep struct {
@@ -167,7 +169,8 @@ func validateRemoteInventory(inventory *remoteInventory) error {
 		if _, exists := inventory.Groups[group]; !exists {
 			return errors.New(T("remote.error.options_unknown_group", group))
 		}
-		if options.Parallel < 1 || options.Parallel > remoteHostLimit {
+		// local만 둔 그룹은 parallel이 없다(0). 그 밖에는 parallel이 1 이상이어야 한다.
+		if (options.Parallel != 0 || !options.Local) && (options.Parallel < 1 || options.Parallel > remoteHostLimit) {
 			return errors.New(T("remote.error.group_parallel_range", group, remoteHostLimit))
 		}
 	}
@@ -187,7 +190,7 @@ func remoteParallelForGroup(inventory remoteInventory, group string, override in
 	if override > 0 {
 		return override
 	}
-	if options, exists := inventory.Options[group]; exists {
+	if options, exists := inventory.Options[group]; exists && options.Parallel > 0 {
 		return options.Parallel
 	}
 	if inventory.Parallel > 0 {

@@ -380,10 +380,11 @@ func runTopGroup(options topGroupOptions) int {
 	}
 	var hosts []remoteHost
 	if options.group != "" {
-		var ok bool
-		if hosts, ok = topGroupHosts(options, stderr); !ok {
+		var ok, local bool
+		if hosts, local, ok = topGroupHosts(options, stderr); !ok {
 			return 2
 		}
+		options.local = options.local || local
 	}
 	var token string
 	var err error
@@ -458,38 +459,38 @@ func runTopGroup(options topGroupOptions) int {
 	return run(ctx, options, client, targets, stdout)
 }
 
-// topGroupHosts는 inventory에서 group의 호스트를 읽는다. 실패하면 이유를 쓰고 false다.
-func topGroupHosts(options topGroupOptions, stderr io.Writer) ([]remoteHost, bool) {
+// topGroupHosts는 inventory에서 group의 호스트와 group_options의 local을 읽는다. 실패하면 이유를 쓰고 ok가 false다.
+func topGroupHosts(options topGroupOptions, stderr io.Writer) (hosts []remoteHost, local, ok bool) {
 	inventoryPath := options.inventoryPath
 	if inventoryPath == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
 			fmt.Fprintln(stderr, err)
-			return nil, false
+			return nil, false, false
 		}
 		configDir, _ := os.UserConfigDir()
 		path, found := discoverRemoteInventory(cwd, configDir)
 		if !found {
 			fmt.Fprintln(stderr, remoteInventoryNotFound(cwd))
-			return nil, false
+			return nil, false, false
 		}
 		inventoryPath = path
 	}
 	inventory, err := loadRemoteInventory(inventoryPath)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return nil, false
+		return nil, false, false
 	}
-	hosts, err := hostsForRemoteGroup(inventory, options.group)
+	hosts, err = hostsForRemoteGroup(inventory, options.group)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return nil, false
+		return nil, false, false
 	}
 	if len(hosts) == 0 {
 		fmt.Fprintln(stderr, T("topgroup.error.no_hosts", options.group))
-		return nil, false
+		return nil, false, false
 	}
-	return hosts, true
+	return hosts, inventory.Options[options.group].Local, true
 }
 
 // runTopGroupRounds는 주기마다 모든 호스트에 한 번씩 묻고 표나 JSON 줄로 쓴다. 마지막 주기에서 모두 ok면 0이고, 결과를 쓰지 못하면 1이다.

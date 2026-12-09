@@ -233,7 +233,7 @@ terminal이 아닌 실행에는 group이 필요합니다. 위치 인자나 `--gr
 
 `edc`는 step이 끝날 때마다 PASS나 FAIL 줄을 출력합니다. 마지막 출력은 실패 목록과, 개수·경과 시간을 담은 요약 한 줄입니다.
 
-host를 동시에 돌리려면 inventory에 `parallel`을 설정합니다. group 하나에만 적용하려면 `group_options.<group>.parallel`을 씁니다.
+host를 동시에 돌리려면 inventory에 `parallel`을 설정합니다. group 하나에만 적용하려면 `group_options.<group>.parallel`을 씁니다. `group_options.<group>.local`은 `edc top --group`용이고 `edc remote`는 읽지 않습니다. 자세한 내용은 [monitoring](monitoring.ko.md)을 보세요.
 
 `--parallel` option은 두 inventory 값보다 우선합니다. host 안에서 step은 여전히 순서대로 돕니다.
 

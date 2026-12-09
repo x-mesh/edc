@@ -394,6 +394,16 @@ edc top --group lab --local
 edc top --local --count 1 --json -
 ```
 
+To add the row each time for one group, set `local: true` in `group_options` of the inventory. Then `edc top --group lab` adds the row without `--local`. Other commands do not read this key, and `edc setup remote` keeps it.
+
+```yaml
+group_options:
+  lab:
+    local: true
+```
+
+An edc older than this key cannot read an inventory that has it.
+
 The first row waits for one sample, about one interval. With `--since`, `--from`, or `--to`, the `local` row reads the serve records on this machine: first the `top.db` of `edc top serve install`, then the default DB of `edc top serve -w`. If neither file exists, the row is `no_history`. If this machine also runs serve and is in the group, the machine shows in two rows. `edc` does not merge them.
 
 ### Run serve as a service

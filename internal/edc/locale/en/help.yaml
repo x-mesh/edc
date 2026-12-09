@@ -221,7 +221,7 @@ command:
       - "--group reads the same token file. Use --token-file to point to another file."
       - "--group with --since, --from, or --to reads the records of serve -w: one row per host with the average and the maximum."
       - "--step 5m reads one row per host and 5-minute period. The serve on each host must be of the same edc version or newer."
-      - "--local measures this machine inside the edc process, so it needs no serve. With --since, it reads the top.db of serve install or the default DB of serve -w."
+      - "--local measures this machine inside the edc process, so it needs no serve. group_options.<group>.local: true in the inventory adds the row for that group. With --since, it reads the top.db of serve install or the default DB of serve -w."
       - "serve -w records one sample each 10s with the top 20 processes by CPU and by memory, and deletes its runs after 7 days."
       - "edc top serve install registers serve as a systemd unit on Linux (root) or a LaunchAgent on macOS, and records to top.db. uninstall removes it."
   watch:

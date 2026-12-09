@@ -222,7 +222,7 @@ Use `-v` or `--verbose` to stream each remote command.
 
 `edc` prints the PASS or FAIL line at the end of each step. The final output shows the failures and one summary line with the counts and the elapsed time.
 
-Set `parallel` in the inventory to run hosts concurrently. Use `group_options.<group>.parallel` for one group.
+Set `parallel` in the inventory to run hosts concurrently. Use `group_options.<group>.parallel` for one group. `group_options.<group>.local` is for `edc top --group`, and `edc remote` does not read it. For more information, see [monitoring](monitoring.md).
 
 The `--parallel` option overrides both inventory values. Each host still runs its steps in order.
 

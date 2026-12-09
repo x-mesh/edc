@@ -360,6 +360,16 @@ edc top --group lab --local
 edc top --local --count 1 --json -
 ```
 
+그룹 하나에 이 행을 늘 붙이려면 inventory의 `group_options`에 `local: true`를 둡니다. 그러면 `edc top --group lab`이 `--local` 없이도 이 행을 붙입니다. 다른 명령은 이 키를 읽지 않고, `edc setup remote`로 저장해도 이 키가 남습니다.
+
+```yaml
+group_options:
+  lab:
+    local: true
+```
+
+이 키를 모르는 이전 판 edc는 이 키가 있는 inventory를 읽지 못합니다.
+
 첫 행은 표본 하나, 약 한 주기를 기다린 뒤 나옵니다. `--since`, `--from`, `--to`와 함께 쓰면 `local` 행은 이 머신의 serve 기록을 읽습니다. `edc top serve install`의 `top.db`를 먼저 보고, 없으면 `edc top serve -w`의 기본 DB를 봅니다. 둘 다 없으면 이 행은 `no_history`입니다. 이 머신이 serve도 돌리고 그룹에도 들어 있으면 두 행으로 나오며, `edc`는 둘을 합치지 않습니다.
 
 ### serve를 service로 실행

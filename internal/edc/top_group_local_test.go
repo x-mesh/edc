@@ -3,6 +3,7 @@ package edc
 import (
 	"bytes"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -95,6 +96,51 @@ func TestTopLocalOptionChecks(t *testing.T) {
 	} {
 		if code := runTop(args, "test"); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+}
+
+// inventory의 group_options.<group>.local이 true면 --local 없이도 로컬 행이 붙는다.
+func TestTopGroupLocalFromGroupOptions(t *testing.T) {
+	fixture := newTopGroupFixture(t, map[string]http.Handler{"a": topGroupServe(200, topGroupSampleBody("a", nil))}, "a")
+	file, err := os.OpenFile(fixture.options.inventoryPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.WriteString("group_options:\n  fleet:\n    local: true\n")
+	file.Close()
+	options := fixture.options
+	options.interval, options.json, options.jsonPath, options.localHistory = 200*time.Millisecond, true, "-", []string{}
+	if code := runTopGroup(options); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, fixture.stderr)
+	}
+	results := topGroupJSONLines(t, fixture.stdout.String())
+	if len(results) != 2 || results[1].Host != topGroupLocalName || results[1].State != topGroupStateOK {
+		t.Fatalf("results %+v", results)
+	}
+}
+
+func TestRemoteGroupOptionsLocal(t *testing.T) {
+	base := "hosts:\n  - name: a\ngroups:\n  lab: [a]\nparallel: 2\n"
+	for content, want := range map[string]bool{
+		"group_options:\n  lab:\n    local: true\n":                   true,
+		"group_options:\n  lab:\n    local: true\n    parallel: 3\n":  true,
+		"group_options:\n  lab:\n    parallel: 0\n":                   false,
+		"group_options:\n  lab:\n    local: false\n":                  false,
+		"group_options:\n  lab:\n    local: true\n    parallel: -1\n": false,
+	} {
+		path := filepath.Join(t.TempDir(), "inventory.yaml")
+		if err := os.WriteFile(path, []byte(base+content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		inventory, err := loadRemoteInventory(path)
+		if (err == nil) != want {
+			t.Errorf("%q: err %v, want valid %v", content, err, want)
+			continue
+		}
+		// local만 둔 그룹은 inventory의 parallel을 그대로 쓴다.
+		if err == nil && inventory.Options["lab"].Parallel == 0 && remoteParallelForGroup(inventory, "lab", 0) != 2 {
+			t.Errorf("%q: parallel %d, want 2", content, remoteParallelForGroup(inventory, "lab", 0))
 		}
 	}
 }

@@ -428,6 +428,7 @@ edc top serve uninstall              # macOS: run as the user, not with sudo
 - `--listen` must name a fixed port. install refuses port 0.
 - install waits until the service runs and the port is open. If serve stops, install exits 1 and names the log.
 - If you run install again, it writes the new file and restarts the service.
+- `edc update` restarts the service when the service runs the file that it replaced. See [Update](configuration.md#update).
 - On Linux, serve does not restart after exit status 2, the status of an option or token error. On macOS, launchd starts it again after 10 seconds.
 - On macOS, the agent runs while the user is logged in. Over SSH with no login session, install stops before it writes a file.
 - uninstall stops the service and removes the file. The token file and the records stay.

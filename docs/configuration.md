@@ -47,6 +47,8 @@ edc update --yes     # skip the confirmation
 
 `edc` writes the new file next to the old one and renames it. A failed download leaves the earlier binary in place. If you cannot write to the directory, `edc` uses `sudo` to copy and rename the new file, as the install script does. `edc` downloads and checks the file as your user. The confirmation shows `privilege sudo`, and `sudo` asks for your password once if it needs one. If `sudo` is not available or fails, `edc` stops with exit code `3` before it downloads anything.
 
+A running process keeps the old binary until it starts again. If `edc top serve install` registered serve with the file that `edc update` replaced, `edc update` restarts the service and checks that its port opens. On Linux as a user, it uses `sudo -n`, so it does not ask for a password. If the restart fails, `edc update` prints the command to run. If the service runs another file, `edc update` names that file and the command that updates it. A stopped service uses the new file when it starts.
+
 ## Build
 
 `edc` needs Go 1.25 or later. The live screens use these dependencies.

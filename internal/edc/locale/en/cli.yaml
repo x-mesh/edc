@@ -517,6 +517,10 @@ cli:
     prompt: "continue? [Y/n] "
     cancelled: "edc cancelled the update"
     replaced: "edc updated to %s  ·  %s"
+    serve_restarted: "restarted %s; it runs the new version now"
+    serve_restart_failed: "%s still runs the old version: %v. Restart it with: %s"
+    serve_stopped: "%s is not running; it uses the new version when it starts"
+    serve_other: "%s runs %s, which this update did not change. Update that file with: %s"
     label:
       current: "current"
       latest: "latest"

@@ -12,6 +12,7 @@ topgroup:
     stale: "지연"
     no_history: "기록 없음"
     truncated: "잘림"
+    unsupported: "지원 안 됨"
   column:
     host: "호스트"
     state: "상태"
@@ -28,6 +29,7 @@ topgroup:
     load_range: "LOAD 평균/최대"
     disk_range: "DISK 평균/최대"
     net_range: "NET 평균/최대"
+    start: "시작"
   detail:
     timeout: "제한 시간 안에 응답이 없습니다"
     status: "예상하지 못한 상태 코드 %d"
@@ -37,8 +39,9 @@ topgroup:
     stream_ended: "스트림이 끝났습니다"
     idle: "%s 동안 sample이 오지 않았습니다"
     no_history: "serve가 /v1/history에 답하지 않습니다. -w 없이 실행 중이거나 이전 판입니다"
-    truncated: "%d건에서 멈췄습니다. --from %s로 이어 읽습니다"
+    truncated: "제한 %d건에서 멈췄습니다. --from %s로 이어 읽습니다"
     stalled: "다음 page 시각이 앞으로 가지 않았습니다"
+    step_unsupported: "serve가 --step을 모르는 이전 판입니다"
   error:
     no_hosts: "그룹 %s에 호스트가 없습니다"
     write: "결과를 쓰지 못했습니다: %v"

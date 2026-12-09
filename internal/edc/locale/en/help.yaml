@@ -201,7 +201,8 @@ command:
       since: "with --group, read the recorded samples of this last period, such as 1h"
       from: "with --group, start of the recorded period (RFC3339), default --to minus 1h"
       to: "with --group, end of the recorded period (RFC3339), default now"
-      limit: "with --since, --from, or --to, the most samples to read from each host"
+      limit: "with --since, --from, or --to, the most samples, or periods with --step, to read from each host"
+      step: "with --since, --from, or --to, one row per period of this length with the average and the maximum, such as 5m"
       write: "append to SQLite; omit path for the default DB"
       auto_record: "record load, swap out, or memory pressure spikes"
       retain: "while recording, delete top runs idle longer than this (30d, 2w)"
@@ -218,6 +219,7 @@ command:
       - "Without --tls-cert and --tls-key, the token and the data are not encrypted."
       - "--group reads the same token file. Use --token-file to point to another file."
       - "--group with --since, --from, or --to reads the records of serve -w: one row per host with the average and the maximum."
+      - "--step 5m reads one row per host and 5-minute period. The serve on each host must be of the same edc version or newer."
       - "serve -w records one sample each 10s with the top 20 processes by CPU and by memory, and deletes its runs after 7 days."
       - "edc top serve install registers serve as a systemd unit on Linux (root) or a LaunchAgent on macOS, and records to top.db. uninstall removes it."
   watch:

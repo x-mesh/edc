@@ -355,7 +355,7 @@ var commandDocs = []commandDoc{
 	},
 	{
 		name: "top", group: "observe",
-		usage: []string{"edc top [--interval 1s] [--count N] [--json <path|->]", "edc top --process <filter> [--full] [-d] [--interval 1s] [--json <path|->]", "edc top setup", "edc top serve [--listen :9797] [--token-file <path>] [--name <name>] [-w [DB]]", "edc top --group <group> [--count N] [--json <path|->]", "edc top --group <group> --since 1h | --from <time> [--to <time>] [--limit N] [--json <path|->]"},
+		usage: []string{"edc top [--interval 1s] [--count N] [--json <path|->]", "edc top --process <filter> [--full] [-d] [--interval 1s] [--json <path|->]", "edc top setup", "edc top serve [--listen :9797] [--token-file <path>] [--name <name>] [-w [DB]]", "edc top --group <group> [--count N] [--json <path|->]", "edc top --group <group> --since 1h | --from <time> [--to <time>] [--limit N] [--step 5m] [--json <path|->]"},
 		options: []optionDoc{
 			{"--interactive", "topnav.option"},
 			{"--interval 1s", "command.top.option.interval"},
@@ -385,12 +385,14 @@ var commandDocs = []commandDoc{
 			{"--from <time>", "command.top.option.from"},
 			{"--to <time>", "command.top.option.to"},
 			{"--limit 10000", "command.top.option.limit"},
+			{"--step 5m", "command.top.option.step"},
 		},
 		examples: []string{
 			"edc top",
 			"edc top serve --token-file ~/.config/edc/top-serve.token",
 			"edc top --group web --count 1",
 			"edc top --group web --since 6h",
+			"edc top --group web --since 24h --step 1h",
 			"edc top --process nginx",
 			"edc top --count 5 --json -",
 			"edc top -w incident.db",

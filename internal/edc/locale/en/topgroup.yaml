@@ -12,6 +12,7 @@ topgroup:
     stale: "stale"
     no_history: "no history"
     truncated: "truncated"
+    unsupported: "unsupported"
   column:
     host: "HOST"
     state: "STATE"
@@ -28,6 +29,7 @@ topgroup:
     load_range: "LOAD AVG/MAX"
     disk_range: "DISK AVG/MAX"
     net_range: "NET AVG/MAX"
+    start: "START"
   detail:
     timeout: "no answer in time"
     status: "unexpected status %d"
@@ -37,8 +39,9 @@ topgroup:
     stream_ended: "the stream ended"
     idle: "no sample arrived in %s"
     no_history: "serve does not answer /v1/history: it runs without -w, or it is older"
-    truncated: "stopped at %d samples; read on with --from %s"
+    truncated: "stopped at the limit of %d; read on with --from %s"
     stalled: "the next page time did not move forward"
+    step_unsupported: "serve does not know --step: it is older"
   error:
     no_hosts: "group %s has no hosts"
     write: "cannot write the result: %v"

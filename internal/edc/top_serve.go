@@ -654,7 +654,13 @@ const (
 	topServeHistoryMax     = 2000
 	topServeHistorySpan    = time.Hour
 	topServeHistoryTimeout = 10 * time.Second
+	// topServeHistoryStepMin은 step의 하한이다. --group도 같은 값으로 미리 막으므로, step 요청의 400은 step을 모르는 이전 판이라는 뜻이다.
+	topServeHistoryStepMin = time.Second
 )
+
+// topServeHistoryStepRows는 step page 하나가 읽는 행의 상한이다. 넘으면 다음 구간 경계에서 page를 끝내고 next를 준다.
+// 1초 기록 7일(60만 행)을 한 page로 읽으면 topServeHistoryTimeout에 가까워진다. 시험이 줄인다.
+var topServeHistoryStepRows = 100000
 
 // topServeHistory는 serve가 -w로 쓴 DB를 읽기 전용 연결로 연다. WAL이라 읽는 동안에도 기록은 기다리지 않는다.
 type topServeHistory struct {
@@ -673,13 +679,33 @@ type topServeHistoryReply struct {
 	From          time.Time               `json:"from"`
 	To            time.Time               `json:"to"`
 	Samples       []topServeHistorySample `json:"samples"`
+	// StepS와 Buckets는 step을 줬을 때만 있다. 그때 limit은 구간 수를 센다.
+	StepS   float64                 `json:"step_s,omitempty"`
+	Buckets []topServeHistoryBucket `json:"buckets,omitempty"`
 	// Next는 limit에서 끊겼을 때 다음 요청에 from으로 줄 시각이다.
 	Next *time.Time `json:"next,omitempty"`
+}
+
+// topServeHistoryBucket은 UTC 기준 step 배수에서 시작하는 구간 하나다. 첫 구간과 마지막 구간은 from과 to에서 잘려 표본이 적을 수 있다.
+type topServeHistoryBucket struct {
+	Start  time.Time            `json:"start"`
+	Count  int                  `json:"count"`
+	CPU    topServeHistoryRange `json:"cpu_pct"`
+	Memory topServeHistoryRange `json:"memory_pct"`
+	Load   topServeHistoryRange `json:"load1"`
+	Disk   topServeHistoryRange `json:"disk_bytes_per_s"`
+	Net    topServeHistoryRange `json:"net_bytes_per_s"`
+}
+
+type topServeHistoryRange struct {
+	Avg float64 `json:"avg"`
+	Max float64 `json:"max"`
 }
 
 type topServeHistoryQuery struct {
 	from, to time.Time
 	limit    int
+	step     time.Duration
 }
 
 func parseTopServeHistoryQuery(raw string, now time.Time) (topServeHistoryQuery, bool) {
@@ -710,6 +736,12 @@ func parseTopServeHistoryQuery(raw string, now time.Time) (topServeHistoryQuery,
 				return query, false
 			}
 			query.limit = limit
+		case "step":
+			step, err := time.ParseDuration(list[0])
+			if err != nil || step < topServeHistoryStepMin {
+				return query, false
+			}
+			query.step = step
 		default:
 			return query, false
 		}
@@ -725,6 +757,9 @@ func parseTopServeHistoryQuery(raw string, now time.Time) (topServeHistoryQuery,
 // 것이 다시 나오고, 그 묶음이 limit보다 크면 next가 나아가지 않는다.
 func (history *topServeHistory) read(ctx context.Context, query topServeHistoryQuery) (topServeHistoryReply, error) {
 	reply := topServeHistoryReply{SchemaVersion: topServeSchemaVersion, Name: history.name, From: query.from.UTC(), To: query.to.UTC(), Samples: []topServeHistorySample{}}
+	if query.step > 0 {
+		return history.buckets(ctx, query, reply)
+	}
 	rows, err := history.rows(ctx, "s.time_ns >= ? AND s.time_ns < ?", []any{query.from.UnixNano(), query.to.UnixNano()}, query.limit+1)
 	if err != nil {
 		return reply, err
@@ -766,31 +801,102 @@ type topServeHistoryRow struct {
 	sample topServeHistorySample
 }
 
+// buckets는 구간을 시각순으로 읽어 step마다 묶는다. limit+1번째 구간의 첫 표본에서, 또는 행 상한을 넘은 뒤의 첫 구간 경계에서 멈춘다.
+// 값은 /v1/history가 보내는 sample과 같은 payload에서 계산한다. 지표 column은 반올림되고 플랫폼에 따라 비어 있어 결과가 다를 수 있다.
+func (history *topServeHistory) buckets(ctx context.Context, query topServeHistoryQuery, reply topServeHistoryReply) (topServeHistoryReply, error) {
+	reply.StepS = query.step.Seconds()
+	reply.Buckets = []topServeHistoryBucket{}
+	step := query.step.Nanoseconds()
+	var summary topGroupHistorySummary
+	current := int64(-1)
+	flush := func() {
+		if summary.samples == 0 {
+			return
+		}
+		reply.Buckets = append(reply.Buckets, topServeHistoryBucket{Start: time.Unix(0, current).UTC(), Count: summary.samples,
+			CPU: summary.cpu.span(), Memory: summary.memory.span(), Load: summary.load.span(), Disk: summary.disk.span(), Net: summary.net.span()})
+		summary = topGroupHistorySummary{}
+	}
+	// payload 전체를 decode하면 1초 기록 7일(60만 행)에 수 초가 걸린다. 쓰는 지표만 한 번의 json_extract로 꺼낸다.
+	result, err := history.db.QueryContext(ctx, `SELECT s.time_ns, json_extract(s.payload, '$.cpu_user_pct', '$.cpu_system_pct', '$.memory_pct', '$.load1',
+		'$.disk_read_bytes_per_s', '$.disk_write_bytes_per_s', '$.net_in_bytes_per_s', '$.net_out_bytes_per_s')
+		FROM top_samples s JOIN runs r ON r.id = s.run_id
+		WHERE s.time_ns >= ? AND s.time_ns < ? AND json_extract(r.payload, '$.source') = ? ORDER BY s.time_ns, s.id`,
+		query.from.UnixNano(), query.to.UnixNano(), historySourceServe)
+	if err != nil {
+		return reply, err
+	}
+	defer result.Close()
+	rows := 0
+	for result.Next() {
+		rows++
+		var at int64
+		var values string
+		if err := result.Scan(&at, &values); err != nil {
+			return reply, err
+		}
+		// time_ns는 1970년 이후라 양수이므로 정수 나눗셈이 내림이다.
+		start := at / step * step
+		if start != current {
+			flush()
+			// 구간 하나는 나누지 않으므로, 상한은 구간이 하나 이상 찬 뒤의 경계에서만 본다.
+			if len(reply.Buckets) == query.limit || (rows >= topServeHistoryStepRows && len(reply.Buckets) > 0) {
+				next := time.Unix(0, start).UTC()
+				reply.Next = &next
+				return reply, nil
+			}
+			current = start
+		}
+		var metrics [8]*float64
+		if err := json.Unmarshal([]byte(values), &metrics); err != nil {
+			return reply, err
+		}
+		summary.add(topGroupMetrics{CPUUser: metrics[0], CPUSystem: metrics[1], Memory: metrics[2], Load: metrics[3],
+			DiskRead: metrics[4], DiskWrite: metrics[5], NetIn: metrics[6], NetOut: metrics[7]})
+	}
+	if err := result.Err(); err != nil {
+		return reply, err
+	}
+	flush()
+	return reply, nil
+}
+
 // rows는 조건에 맞는 serve sample을 시간순으로 limit개까지 읽는다. limit이 음수면 모두 읽는다.
 func (history *topServeHistory) rows(ctx context.Context, condition string, values []any, limit int) ([]topServeHistoryRow, error) {
+	var rows []topServeHistoryRow
+	err := history.each(ctx, condition, values, limit, func(row topServeHistoryRow) error {
+		rows = append(rows, row)
+		return nil
+	})
+	return rows, err
+}
+
+// each는 rows와 같은 행을 차례로 visit에 넘긴다. visit이 오류를 돌려주면 거기서 멈추고 그 오류를 돌려준다.
+func (history *topServeHistory) each(ctx context.Context, condition string, values []any, limit int, visit func(topServeHistoryRow) error) error {
 	result, err := history.db.QueryContext(ctx, `SELECT s.time_ns, s.payload FROM top_samples s JOIN runs r ON r.id = s.run_id
 		WHERE `+condition+` AND json_extract(r.payload, '$.source') = ? ORDER BY s.time_ns, s.id LIMIT ?`,
 		append(values, historySourceServe, limit)...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer result.Close()
-	var rows []topServeHistoryRow
 	for result.Next() {
 		var row topServeHistoryRow
 		var payload string
 		if err := result.Scan(&row.at, &payload); err != nil {
-			return nil, err
+			return err
 		}
 		var sample historyTopSample
 		if err := json.Unmarshal([]byte(payload), &sample); err != nil {
-			return nil, err
+			return err
 		}
 		sample.Processes, sample.ProcessTotal = nil, nil
 		row.sample = topServeHistorySample{topSample: sample.topSample, WindowS: sample.WindowS}
-		rows = append(rows, row)
+		if err := visit(row); err != nil {
+			return err
+		}
 	}
-	return rows, result.Err()
+	return result.Err()
 }
 
 func serveTopHistory(w http.ResponseWriter, r *http.Request, history *topServeHistory) {

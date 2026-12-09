@@ -21,11 +21,14 @@ const (
 	topGroupHistoryTimeout = 3 * topServeHistoryTimeout
 	topGroupStateNoHistory = "no_history"
 	topGroupStateTruncated = "truncated"
+	// topGroupStateUnsupported는 serve가 --step을 모르는 이전 판이라는 뜻이다.
+	topGroupStateUnsupported = "unsupported"
 )
 
 type topGroupHistoryWindow struct {
 	from, to time.Time
 	limit    int
+	step     time.Duration
 }
 
 // topGroupHistoryRange는 --since나 --from, --to를 요청할 구간으로 바꾼다. 모든 호스트와 page가 같은 구간을 쓴다.
@@ -54,10 +57,10 @@ func topGroupHistoryRange(since time.Duration, from, to string, now time.Time) (
 }
 
 // checkTopGroupHistory는 기간 옵션을 검사해 읽을 구간을 정한다. 잘못이면 stderr에 쓸 문구를 돌려준다.
-func checkTopGroupHistory(given map[string]bool, group bool, since time.Duration, from, to string, limit int, now time.Time) (history bool, start, end time.Time, problem string) {
+func checkTopGroupHistory(given map[string]bool, group bool, since time.Duration, from, to string, limit int, step time.Duration, now time.Time) (history bool, start, end time.Time, problem string) {
 	history = given["since"] || given["from"] || given["to"]
 	if !group {
-		for _, name := range []string{"since", "from", "to", "limit"} {
+		for _, name := range []string{"since", "from", "to", "limit", "step"} {
 			if given[name] {
 				return false, start, end, T("observe.top.group_needed", "--"+name)
 			}
@@ -65,8 +68,10 @@ func checkTopGroupHistory(given map[string]bool, group bool, since time.Duration
 		return false, start, end, ""
 	}
 	if !history {
-		if given["limit"] {
-			return false, start, end, T("observe.top.history_needed")
+		for _, name := range []string{"limit", "step"} {
+			if given[name] {
+				return false, start, end, T("observe.top.history_needed", "--"+name)
+			}
 		}
 		return false, start, end, ""
 	}
@@ -82,6 +87,8 @@ func checkTopGroupHistory(given map[string]bool, group bool, since time.Duration
 		return true, start, end, T("observe.top.since_minimum")
 	case limit < 1:
 		return true, start, end, T("observe.top.limit_minimum")
+	case given["step"] && step < topServeHistoryStepMin:
+		return true, start, end, T("observe.top.step_minimum", topServeHistoryStepMin)
 	}
 	start, end, err := topGroupHistoryRange(since, from, to, now)
 	if err != nil {
@@ -93,12 +100,14 @@ func checkTopGroupHistory(given map[string]bool, group bool, since time.Duration
 // topGroupHistoryConflicts는 --since, --from, --to와 함께 쓸 수 없는 옵션이다. 기록된 sample에는 process 순위가 없고, 구간은 한 번만 읽는다.
 var topGroupHistoryConflicts = []string{"count", "interval", "interactive", "top", "sort"}
 
-// topGroupHistoryLine은 --json의 한 줄이다. sample 줄은 state가 ok다. 실패하거나 limit에서 멈춘 호스트는 마지막에 sample 없는 줄을 하나 더 쓴다.
+// topGroupHistoryLine은 --json의 한 줄이다. sample 줄과 --step의 bucket 줄은 state가 ok다.
+// 실패하거나 limit에서 멈춘 호스트는 마지막에 sample과 bucket이 없는 줄을 하나 더 쓴다.
 type topGroupHistoryLine struct {
 	Host   string          `json:"host"`
 	State  string          `json:"state"`
 	Detail string          `json:"detail,omitempty"`
 	Sample json.RawMessage `json:"sample,omitempty"`
+	Bucket json.RawMessage `json:"bucket,omitempty"`
 	// Next는 limit에서 멈췄을 때 이어 읽을 --from 시각이다.
 	Next *time.Time `json:"next,omitempty"`
 }
@@ -106,12 +115,16 @@ type topGroupHistoryLine struct {
 type topGroupHistoryReply struct {
 	SchemaVersion int               `json:"schema_version"`
 	Samples       []json.RawMessage `json:"samples"`
+	StepS         float64           `json:"step_s"`
+	Buckets       []json.RawMessage `json:"buckets"`
 	Next          *time.Time        `json:"next"`
 }
 
+// topGroupHistorySample은 page의 항목 하나다. --step이면 bucket이 있고 metrics는 비어 있다.
 type topGroupHistorySample struct {
 	raw     json.RawMessage
 	metrics topGroupMetrics
+	bucket  *topServeHistoryBucket
 }
 
 func topGroupHistoryEnd(result topGroupResult) topGroupHistoryLine {
@@ -119,13 +132,16 @@ func topGroupHistoryEnd(result topGroupResult) topGroupHistoryLine {
 }
 
 // historyPage는 /v1/history의 page 하나를 읽는다. 실패하면 line에 상태가 있다.
-func (client topGroupClient) historyPage(ctx context.Context, target topGroupTarget, from, to time.Time, limit int) ([]topGroupHistorySample, *time.Time, topGroupHistoryLine) {
+func (client topGroupClient) historyPage(ctx context.Context, target topGroupTarget, from, to time.Time, limit int, step time.Duration) ([]topGroupHistorySample, *time.Time, topGroupHistoryLine) {
 	ctx, cancel := context.WithTimeout(ctx, topGroupHistoryTimeout)
 	defer cancel()
 	query := url.Values{
 		"from":  {from.UTC().Format(time.RFC3339Nano)},
 		"to":    {to.UTC().Format(time.RFC3339Nano)},
 		"limit": {strconv.Itoa(limit)},
+	}
+	if step > 0 {
+		query.Set("step", step.String())
 	}
 	failed := func(state, detail string) ([]topGroupHistorySample, *time.Time, topGroupHistoryLine) {
 		return nil, nil, topGroupHistoryLine{Host: target.name, State: state, Detail: detail}
@@ -138,6 +154,10 @@ func (client topGroupClient) historyPage(ctx context.Context, target topGroupTar
 	// serve가 -w 없이 돌거나 /v1/history 이전 판이면 404다. invalid로 두면 원인을 알 수 없다.
 	if response.StatusCode == http.StatusNotFound {
 		return failed(topGroupStateNoHistory, T("topgroup.detail.no_history"))
+	}
+	// 이전 판 serve는 모르는 step에 400을 준다. from, to, limit, step은 serve와 같은 범위로 미리 검사했으므로 다른 원인은 없다.
+	if step > 0 && response.StatusCode == http.StatusBadRequest {
+		return failed(topGroupStateUnsupported, T("topgroup.detail.step_unsupported"))
 	}
 	if response.StatusCode != http.StatusOK {
 		return nil, nil, topGroupHistoryEnd(topGroupStatusResult(target.name, response.StatusCode))
@@ -155,6 +175,21 @@ func (client topGroupClient) historyPage(ctx context.Context, target topGroupTar
 	}
 	if reply.SchemaVersion != topServeSchemaVersion {
 		return failed(topGroupStateSchema, T("topgroup.detail.schema", reply.SchemaVersion, topServeSchemaVersion))
+	}
+	if step > 0 {
+		// step_s가 다르면 step을 무시하고 sample을 보낸 serve다.
+		if reply.StepS != step.Seconds() {
+			return failed(topGroupStateInvalid, T("topgroup.detail.decode"))
+		}
+		buckets := make([]topGroupHistorySample, 0, len(reply.Buckets))
+		for _, raw := range reply.Buckets {
+			var bucket topServeHistoryBucket
+			if json.Unmarshal(raw, &bucket) != nil || bucket.Start.IsZero() || bucket.Count < 1 {
+				return failed(topGroupStateInvalid, T("topgroup.detail.decode"))
+			}
+			buckets = append(buckets, topGroupHistorySample{raw: raw, bucket: &bucket})
+		}
+		return buckets, reply.Next, topGroupHistoryLine{}
 	}
 	samples := make([]topGroupHistorySample, 0, len(reply.Samples))
 	for _, raw := range reply.Samples {
@@ -175,7 +210,7 @@ func (client topGroupClient) historyPage(ctx context.Context, target topGroupTar
 func (client topGroupClient) history(ctx context.Context, target topGroupTarget, window topGroupHistoryWindow, emit func(topGroupHistorySample) error) (topGroupHistoryLine, error) {
 	cursor, count := window.from, 0
 	for {
-		samples, next, failure := client.historyPage(ctx, target, cursor, window.to, min(topGroupHistoryPage, window.limit-count))
+		samples, next, failure := client.historyPage(ctx, target, cursor, window.to, min(topGroupHistoryPage, window.limit-count), window.step)
 		if failure.State != "" {
 			return failure, nil
 		}
@@ -217,6 +252,14 @@ func (stat *topGroupHistoryStat) add(value *float64) {
 	stat.count++
 }
 
+// span은 serve가 구간마다 보내는 평균과 최대다. 값이 없으면 0이지만, serve의 표본에는 이 지표가 늘 있다.
+func (stat topGroupHistoryStat) span() topServeHistoryRange {
+	if stat.count == 0 {
+		return topServeHistoryRange{}
+	}
+	return topServeHistoryRange{Avg: stat.sum / float64(stat.count), Max: stat.max}
+}
+
 func (stat topGroupHistoryStat) cell(format func(float64) string) string {
 	if stat.count == 0 {
 		return "-"
@@ -232,11 +275,12 @@ func topGroupSum(first, second *float64) *float64 {
 	return &total
 }
 
-// topGroupHistorySummary는 표 한 줄이다. sample을 쌓지 않고 합, 최댓값, 건수만 더한다.
+// topGroupHistorySummary는 표 한 줄이다. sample을 쌓지 않고 합, 최댓값, 건수만 더한다. --step이면 받은 구간을 buckets에 둔다.
 type topGroupHistorySummary struct {
 	end                          topGroupHistoryLine
 	samples                      int
 	cpu, memory, load, disk, net topGroupHistoryStat
+	buckets                      []topServeHistoryBucket
 }
 
 func (summary *topGroupHistorySummary) add(metrics topGroupMetrics) {
@@ -253,7 +297,7 @@ func (summary *topGroupHistorySummary) add(metrics topGroupMetrics) {
 func runTopGroupHistory(ctx context.Context, options topGroupOptions, client topGroupClient, targets []topGroupTarget, writer io.Writer) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	window := topGroupHistoryWindow{from: options.from, to: options.to, limit: options.limit}
+	window := topGroupHistoryWindow{from: options.from, to: options.to, limit: options.limit, step: options.step}
 	summaries := make([]topGroupHistorySummary, len(targets))
 	encoder := json.NewEncoder(writer)
 	var lock sync.Mutex
@@ -281,6 +325,13 @@ func runTopGroupHistory(ctx context.Context, options topGroupOptions, client top
 			defer func() { <-slots }()
 			summary := &summaries[index]
 			end, err := client.history(ctx, target, window, func(sample topGroupHistorySample) error {
+				if sample.bucket != nil {
+					summary.buckets = append(summary.buckets, *sample.bucket)
+					if options.json {
+						return write(topGroupHistoryLine{Host: target.name, State: topGroupStateOK, Bucket: sample.raw})
+					}
+					return nil
+				}
 				summary.add(sample.metrics)
 				if options.json {
 					return write(topGroupHistoryLine{Host: target.name, State: topGroupStateOK, Sample: sample.raw})
@@ -307,7 +358,13 @@ func runTopGroupHistory(ctx context.Context, options topGroupOptions, client top
 		return 1
 	}
 	if !options.json {
-		if err := writeTopGroupHistoryTable(writer, summaries, !options.noHeader); err != nil {
+		write := writeTopGroupHistoryTable
+		if options.step > 0 {
+			write = func(writer io.Writer, summaries []topGroupHistorySummary, header bool) error {
+				return writeTopGroupHistoryBuckets(writer, summaries, header, options.step, time.Local)
+			}
+		}
+		if err := write(writer, summaries, !options.noHeader); err != nil {
 			fmt.Fprintln(options.stderr, T("topgroup.error.write", err))
 			return 1
 		}
@@ -335,6 +392,37 @@ func writeTopGroupHistoryTable(writer io.Writer, summaries []topGroupHistorySumm
 			summary.cpu.cell(percent), summary.memory.cell(percent), summary.load.cell(load),
 			summary.disk.cell(formatRate), summary.net.cell(formatRate), viewSanitize(summary.end.Detail),
 		})
+	}
+	return writeTopGroupRows(writer, rows)
+}
+
+// writeTopGroupHistoryBuckets는 --step의 표다. 호스트마다 구간 시각 순서로 한 행씩 쓴다. 구간이 없거나 ok로 끝나지 않은 호스트는 상태와 원인을 담은 행을 하나 더 쓴다.
+func writeTopGroupHistoryBuckets(writer io.Writer, summaries []topGroupHistorySummary, header bool, step time.Duration, location *time.Location) error {
+	rows := [][]string{}
+	if header {
+		rows = append(rows, []string{T("topgroup.column.host"), T("topgroup.column.state"), T("topgroup.column.start"), T("topgroup.column.samples"),
+			T("topgroup.column.cpu_range"), T("topgroup.column.mem_range"), T("topgroup.column.load_range"),
+			T("topgroup.column.disk_range"), T("topgroup.column.net_range"), T("topgroup.column.detail")})
+	}
+	layout := "01-02 15:04"
+	if step%time.Minute != 0 {
+		layout = "01-02 15:04:05"
+	}
+	span := func(value topServeHistoryRange, format func(float64) string) string {
+		return format(value.Avg) + "/" + format(value.Max)
+	}
+	percent := func(value float64) string { return fmt.Sprintf("%.1f", value) }
+	load := func(value float64) string { return fmt.Sprintf("%.2f", value) }
+	for _, summary := range summaries {
+		host := viewSanitize(summary.end.Host)
+		for _, bucket := range summary.buckets {
+			rows = append(rows, []string{host, T("topgroup.state." + topGroupStateOK), bucket.Start.In(location).Format(layout), strconv.Itoa(bucket.Count),
+				span(bucket.CPU, percent), span(bucket.Memory, percent), span(bucket.Load, load),
+				span(bucket.Disk, formatRate), span(bucket.Net, formatRate), ""})
+		}
+		if summary.end.State != topGroupStateOK || len(summary.buckets) == 0 {
+			rows = append(rows, []string{host, T("topgroup.state." + summary.end.State), "-", "-", "-", "-", "-", "-", "-", viewSanitize(summary.end.Detail)})
+		}
 	}
 	return writeTopGroupRows(writer, rows)
 }

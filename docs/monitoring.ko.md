@@ -308,6 +308,14 @@ edc top --group web --from 2026-12-08T00:00:00Z --to 2026-12-08T06:00:00Z --json
 
 `--json`을 주면 읽는 대로 sample마다 `{"host", "state": "ok", "sample"}` 한 줄을 씁니다. `sample`은 `/v1/history`의 필드를 그대로 담습니다. host가 실패하면 그 host에 `state`와 `detail`을 담은 줄을 하나 더 씁니다. 기간 안에 sample이 없는 `ok` host는 줄이 없습니다.
 
+일정한 길이의 구간마다 한 행을 읽으려면 `--step`을 줍니다. 각 host의 serve가 구간 값을 계산하므로 sample을 읽을 때보다 받는 데이터가 적습니다.
+
+```bash
+edc top --group web --since 24h --step 1h
+```
+
+구간은 1970-01-01 00:00 UTC부터 `--step`의 배수에서 시작합니다. `7m`처럼 하루를 나누어떨어지게 하지 않는 step이면 구간이 자정에서 시작하지 않습니다. 첫 구간과 마지막 구간은 `--from`과 `--to`에서 잘리므로 sample이 적을 수 있습니다. `--step`은 1s 이상이어야 합니다. 표는 host와 구간마다 시각순으로 한 행이고, `시작` 열은 구간의 시작을 로컬 시각으로 보여 줍니다. 실패했거나 구간이 없는 host는 상태와 원인을 담은 행이 하나 더 있습니다. `--json`을 주면 구간마다 `{"host", "state": "ok", "bucket"}` 한 줄을 씁니다. `bucket`에는 `start`, `count`, 그리고 `cpu_pct`, `memory_pct`, `load1`, `disk_bytes_per_s`, `net_bytes_per_s`마다 `avg`와 `max`가 들어갑니다. `--step`을 주면 `--limit`은 구간 수를 셉니다.
+
 host마다 10000건을 읽으면 멈춥니다. `--limit`으로 바꿀 수 있습니다. 같은 시각의 sample은 나누지 않으므로 상한보다 조금 더 읽을 수 있습니다. 더 많으면 상태가 `truncated`이고, 그 host의 마지막 JSON 줄에 `next`가 있습니다. `next`는 host마다 다릅니다. 한 host의 나머지는 `--from`에 그 host의 `next`를 주고 다시 실행해 읽습니다.
 
 모든 host가 `ok`나 `truncated`면 종료 코드는 0, 아니면 1입니다. 모든 host가 끝나기 전에 멈추면 1입니다. 기간을 주면 다음 상태가 더해집니다.
@@ -315,7 +323,8 @@ host마다 10000건을 읽으면 멈춥니다. `--limit`으로 바꿀 수 있습
 | 상태 | 뜻 |
 |---|---|
 | `no_history` | host가 `/v1/history`에 404로 답했습니다. serve가 `-w` 없이 실행 중이거나 host의 edc가 이전 판입니다. |
-| `truncated` | `--limit`건에서 멈췄습니다. |
+| `truncated` | `--limit`건(sample 또는 구간)에서 멈췄습니다. |
+| `unsupported` | host가 `--step` 요청에 400으로 답했습니다. host의 edc가 이전 판입니다. |
 
 `serve`는 `-w`를 줄 때만 SQLite에 기록합니다. 이 기록은 `edc top -w`의 기록보다 작습니다.
 
@@ -333,9 +342,10 @@ host마다 10000건을 읽으면 멈춥니다. `--limit`으로 바꿀 수 있습
 |---|---|---|
 | `from` | `to`에서 1시간 전 | RFC 3339 시각, 포함 |
 | `to` | 지금 | RFC 3339 시각, 포함하지 않음 |
-| `limit` | `360` | 1~2000건 |
+| `limit` | `360` | 1~2000건, `step`이 있으면 구간 수 |
+| `step` | 없음 | 1s 이상의 Go duration, 예: `5m` |
 
-응답에는 `schema_version`, `name`, `from`, `to`, `samples`가 들어갑니다. 각 sample은 `/v1/sample`의 host 필드에 그 sample이 덮는 초 단위 시간 `window_s`를 더한 모양이고, process 목록은 없습니다. `serve`가 연 run의 sample만 시간순으로 돌려줍니다. 기간 안에 sample이 더 남아 있으면 `next`에 다음 요청의 `from`으로 줄 시각이 들어갑니다. 한 시각의 sample은 두 페이지로 나뉘지 않으므로, 한 시각의 sample이 `limit`보다 많을 때만 한 페이지가 `limit`을 넘습니다. 다른 parameter, 잘못된 시각, `to`보다 늦거나 같은 `from`은 400입니다.
+응답에는 `schema_version`, `name`, `from`, `to`, `samples`가 들어갑니다. 각 sample은 `/v1/sample`의 host 필드에 그 sample이 덮는 초 단위 시간 `window_s`를 더한 모양이고, process 목록은 없습니다. `serve`가 연 run의 sample만 시간순으로 돌려줍니다. 기간 안에 sample이 더 남아 있으면 `next`에 다음 요청의 `from`으로 줄 시각이 들어갑니다. 한 시각의 sample은 두 페이지로 나뉘지 않으므로, 한 시각의 sample이 `limit`보다 많을 때만 한 페이지가 `limit`을 넘습니다. `step`을 주면 `samples`는 비어 있고, 초 단위 step인 `step_s`와 sample이 있는 구간마다 한 항목인 `buckets`가 들어갑니다. 항목의 필드는 `--json`의 `bucket` 줄과 같습니다. 구간이 더 남아 있으면 `next`는 다음 구간의 시작입니다. 한 페이지는 sample을 100000건까지 읽고, 그 뒤에는 `limit`보다 구간이 적어도 다음 구간의 시작에서 끝납니다. 다른 parameter, 잘못된 시각, 1s보다 짧은 `step`, `to`보다 늦거나 같은 `from`은 400입니다.
 
 ```bash
 curl -H "Authorization: Bearer $(cat ~/.config/edc/top-serve.token)" 'http://web-1:9797/v1/history?from=2026-12-08T00:00:00Z&limit=2000'

@@ -44,6 +44,7 @@ topgroup:
     step_unsupported: "serve does not know --step: it is older"
   error:
     no_hosts: "group %s has no hosts"
+    local_history: "edc cannot read the local records %s: %v"
     write: "cannot write the result: %v"
     ca_read: "cannot read the CA file %s: %s"
     ca_empty: "the CA file %s holds no certificate"

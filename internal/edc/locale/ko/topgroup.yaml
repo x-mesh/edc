@@ -44,6 +44,7 @@ topgroup:
     step_unsupported: "serve가 --step을 모르는 이전 판입니다"
   error:
     no_hosts: "그룹 %s에 호스트가 없습니다"
+    local_history: "로컬 기록 %s을 읽을 수 없습니다: %v"
     write: "결과를 쓰지 못했습니다: %v"
     ca_read: "CA 파일 %s을 읽지 못했습니다: %s"
     ca_empty: "CA 파일 %s에 인증서가 없습니다"

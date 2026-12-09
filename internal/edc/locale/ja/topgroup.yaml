@@ -44,6 +44,7 @@ topgroup:
     step_unsupported: "serve が --step を知らない古い版です"
   error:
     no_hosts: "グループ %s にホストがありません"
+    local_history: "ローカル記録 %s を読めません: %v"
     write: "結果を書き込めません: %v"
     ca_read: "CA ファイル %s を読めません: %s"
     ca_empty: "CA ファイル %s に証明書がありません"

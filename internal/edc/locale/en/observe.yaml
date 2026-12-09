@@ -54,6 +54,7 @@ observe:
     columns_invalid: "--columns needs all, or net, cpu, mem, disk, psi, ai, temp with an optional +, comma-separated, each once"
     process_sort_invalid: "defaults.top.process_sort needs cpu, mem, or io"
     group_conflict: "--group cannot be used with %s"
+    local_conflict: "--local cannot be used with %s"
     group_needed: "%s needs --group"
     history_conflict: "%s cannot be used with --since, --from, or --to"
     since_conflict: "--since cannot be used with --from or --to"

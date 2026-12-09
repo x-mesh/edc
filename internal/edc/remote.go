@@ -146,10 +146,7 @@ func runRemoteRun(group string, args []string, version string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		configDir = ""
-	}
+	configDir := remoteConfigDir()
 	if list {
 		return runRemoteList(options, remoteOptions, cwd, configDir)
 	}

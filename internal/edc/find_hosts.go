@@ -99,10 +99,10 @@ func runFindGroup(options findOptions, env findEnv, run cleanRemoteRunner) int {
 			fmt.Fprintln(env.stderr, err)
 			return 2
 		}
-		configDir, _ := os.UserConfigDir()
+		configDir := remoteConfigDir()
 		path, found := discoverRemoteInventory(cwd, configDir)
 		if !found {
-			fmt.Fprintln(env.stderr, remoteInventoryNotFound(cwd))
+			fmt.Fprintln(env.stderr, remoteInventoryNotFound(cwd, configDir))
 			return 2
 		}
 		inventoryPath = path

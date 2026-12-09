@@ -381,10 +381,10 @@ func runTopGroup(options topGroupOptions) int {
 			fmt.Fprintln(stderr, err)
 			return 2
 		}
-		configDir, _ := os.UserConfigDir()
+		configDir := remoteConfigDir()
 		path, found := discoverRemoteInventory(cwd, configDir)
 		if !found {
-			fmt.Fprintln(stderr, remoteInventoryNotFound(cwd))
+			fmt.Fprintln(stderr, remoteInventoryNotFound(cwd, configDir))
 			return 2
 		}
 		inventoryPath = path

@@ -117,7 +117,7 @@ func runRemoteList(options commonOptions, remoteOptions remoteRunOptions, cwd, c
 	if path == "" {
 		found := false
 		if path, found = discoverRemoteInventory(cwd, configDir); !found {
-			fmt.Fprintln(os.Stderr, remoteInventoryNotFound(cwd))
+			fmt.Fprintln(os.Stderr, remoteInventoryNotFound(cwd, configDir))
 			return 2
 		}
 	}

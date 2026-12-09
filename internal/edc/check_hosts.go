@@ -97,10 +97,10 @@ func runCheckGroup(options commonOptions, group, inventoryPath, routine, version
 			fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
-		configDir, _ := os.UserConfigDir()
+		configDir := remoteConfigDir()
 		path, found := discoverRemoteInventory(cwd, configDir)
 		if !found {
-			fmt.Fprintln(os.Stderr, remoteInventoryNotFound(cwd))
+			fmt.Fprintln(os.Stderr, remoteInventoryNotFound(cwd, configDir))
 			return 2
 		}
 		inventoryPath = path

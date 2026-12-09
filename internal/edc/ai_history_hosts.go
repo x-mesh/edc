@@ -186,10 +186,10 @@ func (run *aiHistoryRun) group(set *flag.FlagSet, options aiHistoryOptions, grou
 		if err != nil {
 			return run.fail(err.Error(), "", nil)
 		}
-		configDir, _ := os.UserConfigDir()
+		configDir := remoteConfigDir()
 		path, found := discoverRemoteInventory(cwd, configDir)
 		if !found {
-			return run.fail(remoteInventoryNotFound(cwd).Error(), "", nil)
+			return run.fail(remoteInventoryNotFound(cwd, configDir).Error(), "", nil)
 		}
 		inventoryPath = path
 	}

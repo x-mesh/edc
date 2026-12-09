@@ -50,9 +50,10 @@ edc remote daily -f     # group을 지정하고 확인을 생략
 
 1. `./.edc/`
 2. `./`
-3. `os.UserConfigDir()/edc/`. 이 경로는 운영체제를 따릅니다.
+3. `config.toml`이 있는 디렉터리: `$XDG_CONFIG_HOME/edc/`, 값이 없으면 `~/.config/edc/`. macOS도 같은 경로입니다.
+4. macOS에서는 `~/Library/Application Support/edc/`. v0.109.0까지는 macOS에서 이 경로만 찾았습니다.
 
-`recipe.yaml`도 같은 순서로 찾습니다. 파일 선택기도 같은 디렉터리의 YAML 파일을 같은 순서로 나열합니다.
+파일을 찾지 못하면 오류에 찾아본 경로를 모두 보여 줍니다. `recipe.yaml`도 같은 순서로 찾습니다. 파일 선택기도 같은 디렉터리의 YAML 파일을 같은 순서로 나열합니다.
 
 프로젝트의 remote 파일을 `./.edc/`에 모으면 프로젝트 루트에 YAML이 쌓이지 않습니다. 이 디렉터리를 git에서 빼려면 안에 `.gitignore`를 둡니다. `edc`는 이 파일을 만들지 않습니다.
 

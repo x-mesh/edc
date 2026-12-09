@@ -146,10 +146,7 @@ func runRemoteSetup(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		configDir = ""
-	}
+	configDir := remoteConfigDir()
 	path, err := filepath.Abs(remoteSetupPath(*inventoryPath, config, cwd, configDir))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

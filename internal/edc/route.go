@@ -86,7 +86,7 @@ func runRouteCheck(args []string, version string) int {
 	defer deadline()
 	deps, _ := newRouteDeps() // ok=false(다른 OS)면 runner는 nil이고, 각 probe가 unsupported로 건너뛴다.
 	cwd, _ := os.Getwd()
-	configDir, _ := os.UserConfigDir()
+	configDir := remoteConfigDir()
 	sshConnection := os.Getenv("SSH_CONNECTION")
 	results := runRouteCheckResults(ctx, deps, routeDefaultDest, sshConnection, cwd, configDir)
 	return emit(options, buildReport(version, started, nil, results, options.redact))
@@ -527,7 +527,7 @@ func runRouteSwitch(args []string, version string) int {
 	// exits.yaml 탐색과 이름 조회는 파일만 읽으므로 권한 확인보다 먼저 해도 안전하다(ip나 systemd
 	// 명령을 부르지 않는다). --to 오타처럼 흔한 사용법 실수를 root 없이도 바로 알려 준다.
 	cwd, _ := os.Getwd()
-	configDir, _ := os.UserConfigDir()
+	configDir := remoteConfigDir()
 	exits, _, err := loadRouteExits(cwd, configDir, *exitsPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

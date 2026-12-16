@@ -92,7 +92,7 @@ func duStatfs(path string) (duUsage, bool) {
 	if size == 0 {
 		size = uint64(stat.Bsize)
 	}
-	return duUsage{Size: stat.Blocks * size, Used: (stat.Blocks - stat.Bfree) * size}, true
+	return duUsage{Size: stat.Blocks * size, Used: (stat.Blocks - stat.Bfree) * size, Avail: stat.Bavail * size, ReadOnly: stat.Flags&unix.ST_RDONLY != 0}, true
 }
 
 // duDeletedOpenStat은 info와 달리 파일 길이가 아니라 할당된 block을 크기로 준다. df의 사용량, du의 합과

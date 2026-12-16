@@ -20,6 +20,8 @@ topgroup:
     mem: "MEM%"
     load: "LOAD"
     disk: "DISK R/W"
+    disk_free: "DISK FREE"
+    disk_free_mount: "MOUNT"
     net: "NET IN/OUT"
     age: "AGE"
     detail: "DETAIL"
@@ -58,6 +60,7 @@ topgroup:
     net_trend: "NET TREND"
     command: "COMMAND"
   detail:
+    disk_stalled: "disk free space not read in time: %s"
     timeout: "no answer in time"
     status: "unexpected status %d"
     decode: "the body is not a valid sample"

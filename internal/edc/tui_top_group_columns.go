@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-// topGroupColumns는 대화형 그룹 화면의 열 묶음이다. c로 바꾼다. 개요는 표 출력(topGroupCells)과 같은 칸이다.
+// topGroupColumns는 대화형 그룹 화면의 열 묶음이다. c로 바꾼다. 개요는 표 출력(topGroupCells)과 같은 칸이다. 다만 마운트
+// 칸은 표 출력에만 있다. 개요에서는 disk 묶음과 상세 화면이 보인다.
 type topGroupColumns int
 
 const (
@@ -52,14 +53,15 @@ var (
 	topGroupColumnLoad     = topGroupColumn{key: "load", metric: func(m topGroupMetrics) string { return topGroupCell(m.Load, "%.2f") }}
 	topGroupColumnDiskRW   = topGroupColumn{key: "disk", metric: func(m topGroupMetrics) string { return topGroupPair(m.DiskRead, m.DiskWrite) }}
 	topGroupColumnNetInOut = topGroupColumn{key: "net", metric: func(m topGroupMetrics) string { return topGroupPair(m.NetIn, m.NetOut) }}
+	topGroupColumnDiskFree = topGroupColumn{key: "disk_free", metric: func(m topGroupMetrics) string { return topGroupDiskSpaceCell(m.DiskSpace) }}
 )
 
-// topGroupOverviewColumns는 overview의 칸 전체다. 기본 다섯 칸은 표 출력(topGroupCells)과 같은 지표를 같은 모양으로 쓴다.
+// topGroupOverviewColumns는 overview의 칸 전체다. 기본 여섯 칸은 표 출력(topGroupCells)과 같은 지표를 같은 모양으로 쓴다.
 var topGroupOverviewColumns = []topGroupColumn{
 	{key: "cpu", metric: func(m topGroupMetrics) string { return topGroupCell(m.cpu(), "%.1f") }},
 	topGroupTrendColumn("cpu_trend", 1, topGroupTrendCPU),
 	topGroupColumnMemory, topGroupColumnSwapOut, topGroupColumnLoad,
-	topGroupColumnDiskRW, topGroupColumnIOPS, topGroupColumnAwait, topGroupColumnBusy,
+	topGroupColumnDiskRW, topGroupColumnDiskFree, topGroupColumnIOPS, topGroupColumnAwait, topGroupColumnBusy,
 	topGroupColumnNetInOut, topGroupColumnPackets, topGroupColumnErrors, topGroupColumnDrops,
 	topGroupColumnPSICPU, topGroupColumnPSIMem, topGroupColumnPSIIO,
 }
@@ -91,7 +93,9 @@ func (columns topGroupColumns) all() []topGroupColumn {
 			topGroupTrendColumn("mem_trend", 0, topGroupTrendMemory),
 		}
 	case topGroupColumnsDisk:
-		return topGroupBaseColumns(topGroupColumnDiskRW, topGroupColumnIOPS, topGroupColumnAwait, topGroupColumnBusy, topGroupTrendColumn("disk_trend", 0, topGroupTrendDisk))
+		return topGroupBaseColumns(topGroupColumnDiskRW, topGroupColumnDiskFree,
+			topGroupColumn{key: "disk_free_mount", metric: func(m topGroupMetrics) string { return topGroupDiskMountCell(m.DiskSpace) }},
+			topGroupColumnIOPS, topGroupColumnAwait, topGroupColumnBusy, topGroupTrendColumn("disk_trend", 0, topGroupTrendDisk))
 	case topGroupColumnsNet:
 		return topGroupBaseColumns(topGroupColumnNetInOut, topGroupColumnPackets, topGroupColumnErrors, topGroupColumnDrops, topGroupTrendColumn("net_trend", 0, topGroupTrendNet))
 	case topGroupColumnsPSI:
@@ -144,6 +148,12 @@ func (column topGroupColumn) level(result topGroupResult) topLevel {
 		case topMemoryPressureWarn.String():
 			return topLevelWarn
 		}
+	case "disk_free":
+		if metrics.DiskSpace == nil {
+			return topLevelNormal
+		}
+		used := 100 - metrics.DiskSpace.FreePct
+		return topGroupLevel(&used, diskLimits)
 	case "await":
 		return topGroupLevel(sample.DiskAwait, limits.await)
 	case "errors":

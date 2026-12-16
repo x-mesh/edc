@@ -246,6 +246,7 @@ func topGroupFullResult(name string, linux bool, at time.Time) topGroupResult {
 	sample := result.Sample
 	sample.DiskIOPS, sample.DiskAwait, sample.NetErrors, sample.NetDrops = &value, &value, &value, &value
 	sample.PacketsIn, sample.PacketsOut, sample.SwapOut = 1200, 3400, 2048
+	result.metrics.DiskSpace = &topDiskSpace{Mount: "/var/lib/docker", FreePct: 8, FreeBytes: 5 << 30, Time: at}
 	if linux {
 		sample.DiskBusy, sample.PSICPU, sample.PSIMemory, sample.PSIIO = &value, &value, &value, &value
 	}
@@ -266,7 +267,7 @@ func TestTopGroupOverviewWidensWithTerminal(t *testing.T) {
 	for index, name := range []string{"alpha", "beta", "gamma"} {
 		model = topGroupSend(model, topGroupResultMsg{index: index, result: topGroupFullResult(name, true, start), at: start})
 	}
-	base := []string{"cpu", "mem", "load", "disk", "net"}
+	base := []string{"cpu", "mem", "load", "disk", "disk_free", "net"}
 	previous := 0
 	for width := 40; width <= 300; width++ {
 		model = topGroupSend(model, tea.WindowSizeMsg{Width: width, Height: 40})
@@ -275,7 +276,7 @@ func TestTopGroupOverviewWidensWithTerminal(t *testing.T) {
 			t.Fatalf("width %d: %d columns after %d", width, len(keys), previous)
 		}
 		previous = len(keys)
-		// 기본 다섯 칸도 들어가지 않는 너비에서만 행이 잘릴 수 있다.
+		// 기본 여섯 칸도 들어가지 않는 너비에서만 행이 잘릴 수 있다.
 		_, widths := model.table(model.visible(), model.layout(model.visible()))
 		total := 0
 		for _, column := range widths {

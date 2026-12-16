@@ -26,6 +26,8 @@ const (
 type topServeSample struct {
 	SchemaVersion int    `json:"schema_version"`
 	Name          string `json:"name"`
+	// DiskSpace는 serve가 topDiskSpaceInterval마다 읽은 값이다. 아직 읽지 못했거나 오래된 값이면 빠진다.
+	DiskSpace *topDiskSpace `json:"disk_space,omitempty"`
 	topSample
 }
 

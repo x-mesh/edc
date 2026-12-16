@@ -321,26 +321,29 @@ func TestTopGroupCAFileErrors(t *testing.T) {
 
 func TestTopGroupTableShowsDashForNullMetric(t *testing.T) {
 	null := func(f map[string]interface{}) { f["memory_pct"] = nil; delete(f, "disk_read_bytes_per_s") }
+	space := func(f map[string]interface{}) {
+		f["disk_space"] = map[string]interface{}{"mount": "/var", "free_pct": 12.4, "free_bytes": 2 << 30, "time": "2026-12-16T00:00:00Z"}
+	}
 	fixture := newTopGroupFixture(t, map[string]http.Handler{
 		"a": topGroupServe(200, topGroupSampleBody("a", null)),
-		"b": topGroupServe(200, topGroupSampleBody("b", nil)),
+		"b": topGroupServe(200, topGroupSampleBody("b", space)),
 		"c": topGroupServe(401, nil),
 	}, "a", "b", "c")
 	if code := runTopGroup(fixture.options); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
 	lines := strings.Split(strings.TrimSpace(fixture.stdout.String()), "\n")
-	if len(lines) != 4 || !strings.HasPrefix(lines[0], "HOST") || !strings.Contains(lines[0], "DISK R/W") || !strings.Contains(lines[0], "NET IN/OUT") {
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], "HOST") || !strings.Contains(lines[0], "DISK R/W") || !strings.Contains(lines[0], "DISK FREE") || !strings.Contains(lines[0], "NET IN/OUT") {
 		t.Fatalf("table:\n%s", fixture.stdout)
 	}
 	fields := strings.Fields(lines[1])
-	if fields[0] != "a" || fields[1] != "ok" || fields[2] != "15.0" || fields[3] != "-" || fields[4] != "0.75" || fields[5] != "-" || fields[6] != "3.00M/4.00M" {
+	if fields[0] != "a" || fields[1] != "ok" || fields[2] != "15.0" || fields[3] != "-" || fields[4] != "0.75" || fields[5] != "-" || fields[6] != "-" || fields[7] != "-" || fields[8] != "3.00M/4.00M" {
 		t.Fatalf("row a: %q", lines[1])
 	}
-	if fields := strings.Fields(lines[2]); fields[3] != "42.5" || fields[5] != "1.00M/2.00M" {
+	if fields := strings.Fields(lines[2]); fields[3] != "42.5" || fields[5] != "1.00M/2.00M" || fields[6] != "2.0GB/12%" || fields[7] != "/var" || fields[8] != "3.00M/4.00M" {
 		t.Fatalf("row b: %q", lines[2])
 	}
-	if fields := strings.Fields(lines[3]); fields[0] != "c" || fields[1] != "unauthorized" || fields[2] != "-" || fields[6] != "-" {
+	if fields := strings.Fields(lines[3]); fields[0] != "c" || fields[1] != "unauthorized" || fields[2] != "-" || fields[6] != "-" || fields[7] != "-" || fields[8] != "-" {
 		t.Fatalf("row c: %q", lines[3])
 	}
 

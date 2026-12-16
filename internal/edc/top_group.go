@@ -80,14 +80,15 @@ type topGroupResult struct {
 
 // topGroupMetrics는 표에 쓰는 지표다. 없거나 null인 값은 nil이라 표에 "-"로 나온다.
 type topGroupMetrics struct {
-	CPUUser   *float64 `json:"cpu_user_pct"`
-	CPUSystem *float64 `json:"cpu_system_pct"`
-	Memory    *float64 `json:"memory_pct"`
-	Load      *float64 `json:"load1"`
-	DiskRead  *float64 `json:"disk_read_bytes_per_s"`
-	DiskWrite *float64 `json:"disk_write_bytes_per_s"`
-	NetIn     *float64 `json:"net_in_bytes_per_s"`
-	NetOut    *float64 `json:"net_out_bytes_per_s"`
+	CPUUser   *float64      `json:"cpu_user_pct"`
+	CPUSystem *float64      `json:"cpu_system_pct"`
+	Memory    *float64      `json:"memory_pct"`
+	Load      *float64      `json:"load1"`
+	DiskRead  *float64      `json:"disk_read_bytes_per_s"`
+	DiskWrite *float64      `json:"disk_write_bytes_per_s"`
+	NetIn     *float64      `json:"net_in_bytes_per_s"`
+	NetOut    *float64      `json:"net_out_bytes_per_s"`
+	DiskSpace *topDiskSpace `json:"disk_space"`
 }
 
 func (metrics topGroupMetrics) cpu() *float64 {
@@ -199,7 +200,11 @@ func topGroupDecode(name string, body []byte) topGroupResult {
 	if json.Unmarshal(body, &sample) != nil || json.Unmarshal(body, &metrics) != nil || sample.Time.IsZero() {
 		return topGroupResult{Host: name, State: topGroupStateInvalid, Detail: T("topgroup.detail.decode")}
 	}
-	return topGroupResult{Host: name, State: topGroupStateOK, Sample: &sample, metrics: metrics}
+	result := topGroupResult{Host: name, State: topGroupStateOK, Sample: &sample, metrics: metrics}
+	if metrics.DiskSpace != nil && len(metrics.DiskSpace.Stalled) > 0 {
+		result.Detail = T("topgroup.detail.disk_stalled", strings.Join(metrics.DiskSpace.Stalled, ", "))
+	}
+	return result
 }
 
 func topGroupSortName(rank topView) string {
@@ -556,11 +561,28 @@ func topGroupPair(first, second *float64) string {
 	return formatRate(*first) + "/" + formatRate(*second)
 }
 
+// topGroupDiskSpaceCell은 남은 용량과 남은 비율이다. 다른 칸처럼 공백 없는 한 낱말로 써서 표를 낱말로 나눠 읽을 수 있다.
+// 마운트는 길이가 정해지지 않아 칸을 따로 둔다. 이전 serve는 값을 보내지 않아 "-"다.
+func topGroupDiskSpaceCell(space *topDiskSpace) string {
+	if space == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%s/%.0f%%", strings.ReplaceAll(formatSizeShort(space.FreeBytes), " ", ""), space.FreePct)
+}
+
+func topGroupDiskMountCell(space *topDiskSpace) string {
+	if space == nil {
+		return "-"
+	}
+	return topGroupTextCell(space.Mount)
+}
+
 // topGroupCells는 호스트 한 줄의 칸이다. 표와 대화형 목록이 같은 칸 모양을 쓴다.
 func topGroupCells(metrics topGroupMetrics) []string {
 	return []string{
 		topGroupCell(metrics.cpu(), "%.1f"), topGroupCell(metrics.Memory, "%.1f"), topGroupCell(metrics.Load, "%.2f"),
-		topGroupPair(metrics.DiskRead, metrics.DiskWrite), topGroupPair(metrics.NetIn, metrics.NetOut),
+		topGroupPair(metrics.DiskRead, metrics.DiskWrite), topGroupDiskSpaceCell(metrics.DiskSpace), topGroupDiskMountCell(metrics.DiskSpace),
+		topGroupPair(metrics.NetIn, metrics.NetOut),
 	}
 }
 
@@ -568,7 +590,7 @@ func writeTopGroupTable(writer io.Writer, results []topGroupResult, header bool)
 	rows := make([][]string, 0, len(results)+1)
 	if header {
 		rows = append(rows, []string{T("topgroup.column.host"), T("topgroup.column.state"), T("topgroup.column.cpu"), T("topgroup.column.mem"),
-			T("topgroup.column.load"), T("topgroup.column.disk"), T("topgroup.column.net"), T("topgroup.column.detail")})
+			T("topgroup.column.load"), T("topgroup.column.disk"), T("topgroup.column.disk_free"), T("topgroup.column.disk_free_mount"), T("topgroup.column.net"), T("topgroup.column.detail")})
 	}
 	for _, result := range results {
 		cells := topGroupCells(result.metrics)

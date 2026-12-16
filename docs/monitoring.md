@@ -301,7 +301,7 @@ Every request needs the header `Authorization: Bearer <token>`. The API is read-
 
 | Endpoint | Reply |
 |---|---|
-| `/v1/sample` | One JSON sample, the same fields as `--json`, plus `schema_version` and `name` |
+| `/v1/sample` | One JSON sample, the same fields as `--json`, plus `schema_version`, `name`, and `disk_space` |
 | `/v1/stream` | Server-sent events, one `sample` event for each interval |
 | `/v1/history` | The recorded samples of a period, only with `-w` |
 
@@ -319,6 +319,8 @@ edc top --group web --count 1 --json -
 ```
 
 In a terminal, the group opens a list. Press `s` to sort, `/` to filter, and `q` to quit. Press `c` to change the column set: `overview`, `cpu`, `mem`, `disk`, `net`, and `psi`. A host that cannot measure a value shows `-`. For example, macOS has no PSI. In `overview`, a wide terminal adds more columns in the order of the `edc top` all view: disk IOPS and await, packets, network errors and drops, disk busy, PSI, and swap out. A column that no shown host measures is not added. The view colors a value with the thresholds of `edc top` (see [Top thresholds](#top-thresholds)). Yellow is a warning and red is a danger. The view does not color a host that is not `ok`, because its values are old. Use Up and Down to select a host, and press Enter to open its detail. The detail shows every value of each set and the 10 processes with the most CPU. Press Esc to go back to the list. An older serve also sends the process list. With `--count` or `--json`, edc prints one row for each host in each round. The exit code is 0 if all hosts are `ok` in the last round, and 1 if not. The DETAIL column tells the reason.
+
+The `DISK FREE` column shows the free space and the free percent of one local filesystem, as `72.5GB/8%`. edc selects the filesystem with the least free percent. The `MOUNT` column shows its mount. In the interactive list, `MOUNT` is in the `disk` set and in the detail. The free space is the space that a user other than root can write, as the `Avail` column of `df`. Serve reads the free space one time each minute with `statfs`, not one time for each sample. Each sample sends the last value in `disk_space`. Serve does not read network filesystems, FUSE, tmpfs, or overlay. A network filesystem can make `statfs` wait for the server without an end. Serve also does not read read-only mounts, because they cannot become full. If `statfs` does not answer in 2 seconds, serve skips that mount until the call ends. The DETAIL column then names the mount. If the last value is older than 3 minutes, serve does not send it, and the column shows `-`. An older serve does not send the value either. The column uses the thresholds of disk use: yellow at 90% used, and red at 95% used.
 
 A trend draws one bar for each minute. The bar is the average of the samples in that minute. A trend column draws the last 12 minutes: `CPU TREND` in a wide `overview`, and a trend of the main value in `cpu`, `mem`, `disk`, and `net`. CPU and memory use a fixed scale of 0 to 100, and load uses the core count, so a small change stays small. Disk and network use the highest average in the graph. A minute without samples is a blank. The trend column takes the color of the average of its last minute, so a short spike does not color it. The detail draws the trend of CPU, memory, load, disk, and network for up to 60 minutes, with the average and the maximum of that time.
 

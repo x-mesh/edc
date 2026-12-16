@@ -109,7 +109,11 @@ type duScan struct {
 	walker *duWalker
 }
 
-type duUsage struct{ Size, Used uint64 }
+// Avail은 root가 아닌 사용자가 더 쓸 수 있는 양이다. df의 Avail과 같다.
+type duUsage struct {
+	Size, Used, Avail uint64
+	ReadOnly          bool
+}
 
 // duFilesystem은 경로가 속한 파일 시스템이다. 크기와 사용량은 df와 같이 statfs에서 읽는다.
 type duFilesystem struct {

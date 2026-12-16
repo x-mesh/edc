@@ -20,6 +20,8 @@ topgroup:
     mem: "MEM%"
     load: "LOAD"
     disk: "DISK R/W"
+    disk_free: "DISK 여유"
+    disk_free_mount: "마운트"
     net: "NET IN/OUT"
     age: "경과"
     detail: "원인"
@@ -58,6 +60,7 @@ topgroup:
     net_trend: "NET TREND"
     command: "명령"
   detail:
+    disk_stalled: "제한 시간 안에 남은 용량을 읽지 못한 마운트: %s"
     timeout: "제한 시간 안에 응답이 없습니다"
     status: "예상하지 못한 상태 코드 %d"
     decode: "본문이 올바른 sample이 아닙니다"

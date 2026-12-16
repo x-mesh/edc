@@ -14,6 +14,8 @@ func hostDuSources() (duSources, bool) { return duSources{}, false }
 
 func duHostMounts() ([]diskMount, error) { return nil, errors.ErrUnsupported }
 
+func duStatfs(string) (duUsage, bool) { return duUsage{}, false }
+
 type duWalker struct{}
 
 type duInode struct{}

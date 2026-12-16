@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -474,6 +475,8 @@ func runTopServeSampler(ctx context.Context, hub *topServeHub, name string, deta
 		return current, true
 	}
 	previous, havePrevious = collect()
+	var diskSpace atomic.Pointer[topDiskSpace]
+	go watchTopDiskSpace(ctx, &diskSpace, newTopDiskSpaceReader(duHostMounts, duStatfs, topDiskSpaceReadLimit).read, topDiskSpaceInterval)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -498,7 +501,8 @@ func runTopServeSampler(ctx context.Context, hub *topServeHub, name string, deta
 			}
 			rate := calculateRate(previous, current)
 			current.Processes, current.ProcessTotal, current.ProcessesValid, current.ProcessesAt = processSampler.refreshNowAt()
-			frame := &topServeFrame{sample: topServeSample{SchemaVersion: topServeSchemaVersion, Name: name, topSample: newTopSample(details, current.TakenAt, rate)}}
+			frame := &topServeFrame{sample: topServeSample{SchemaVersion: topServeSchemaVersion, Name: name,
+				DiskSpace: topServeDiskSpace(diskSpace.Load(), current.TakenAt), topSample: newTopSample(details, current.TakenAt, rate)}}
 			if current.ProcessesValid {
 				frame.cpu = topServeRanked(current.Processes, topViewCPU)
 				frame.mem = topServeRanked(current.Processes, topViewMemory)

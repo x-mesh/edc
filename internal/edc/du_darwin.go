@@ -42,7 +42,9 @@ func duStatfs(path string) (duUsage, bool) {
 	if err := unix.Statfs(path, &stat); err != nil {
 		return duUsage{}, false
 	}
-	return duUsage{Size: stat.Blocks * uint64(stat.Bsize), Used: (stat.Blocks - stat.Bfree) * uint64(stat.Bsize)}, true
+	// 서명된 system volume은 snapshot에서 읽기 전용으로 붙지만 남은 공간은 container 전체의 값이다. statfsDarwin과 같이 본다.
+	readOnly := stat.Flags&unix.MNT_RDONLY != 0 && stat.Flags&unix.MNT_SNAPSHOT == 0
+	return duUsage{Size: stat.Blocks * uint64(stat.Bsize), Used: (stat.Blocks - stat.Bfree) * uint64(stat.Bsize), Avail: stat.Bavail * uint64(stat.Bsize), ReadOnly: readOnly}, true
 }
 
 func duDarwinMounts() ([]diskMount, error) {

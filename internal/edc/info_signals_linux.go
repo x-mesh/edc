@@ -94,14 +94,18 @@ func linuxUplinks(classNet, name string, depth int) []linuxUplink {
 	return uplinks
 }
 
-// linuxStandaloneNIC는 bond나 bridge에 속하지 않고 링크가 올라온 물리 NIC다. 주소가 없어도 -v에 보여 줄 장치다.
-// bond slave와 bridge 포트는 위쪽 장치의 "via"로 이미 보이므로 뺀다. 링크가 내려간 빈 포트도 뺀다.
+// linuxStandaloneNIC는 위에 다른 장치가 없고 링크가 올라온 물리 NIC다. 주소가 없어도 -v에 보여 줄 장치다.
+// bond slave, bridge 포트, VLAN을 얹은 NIC는 위쪽 장치의 "via"로 이미 보이므로 뺀다. 그런 NIC에는 master나
+// upper_* 링크가 있다. 링크가 내려간 빈 포트도 뺀다.
 func linuxStandaloneNIC(classNet, name string) bool {
 	directory := filepath.Join(classNet, name)
 	if linuxDevType(directory) != "" || !linuxPhysicalInterface(classNet, name) {
 		return false
 	}
 	if _, err := os.Lstat(filepath.Join(directory, "master")); err == nil {
+		return false
+	}
+	if uppers, _ := filepath.Glob(filepath.Join(directory, "upper_*")); len(uppers) > 0 {
 		return false
 	}
 	speed, _ := readLinuxSpeedFiles(directory)

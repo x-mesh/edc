@@ -163,9 +163,15 @@ func TestReadLinuxLinkFollowsBridgeVLANAndBond(t *testing.T) {
 	if err := os.Symlink(filepath.Join("..", "bond0"), filepath.Join(root, "em1", "master")); err != nil {
 		t.Fatal(err)
 	}
-	// IP 없이 꽂혀 있는 10G 포트는 -v에 나오고, bond slave, 내려간 포트, bridge는 나오지 않는다.
+	// IP 없이 꽂혀 있는 10G 포트는 -v에 나오고, bond slave, VLAN을 얹은 NIC, 내려간 포트, bridge는 나오지 않는다.
+	// 20.20.0.12는 bridge ← em1.821(VLAN) ← em1이라 em1에 master가 없고 upper_em1.821만 있다.
 	physical("p2p2", "10000", "full")
-	for name, want := range map[string]bool{"p2p2": true, "em1": false, "eno3": false, "bond0": false, "br0": false, "vnet0": false} {
+	physical("em5", "10000", "full")
+	write("em5.821", "uevent", "DEVTYPE=vlan\nINTERFACE=em5.821")
+	if err := os.Symlink(filepath.Join("..", "em5.821"), filepath.Join(root, "em5", "upper_em5.821")); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"p2p2": true, "em5": false, "em1": false, "eno3": false, "bond0": false, "br0": false, "vnet0": false} {
 		if got := linuxStandaloneNIC(root, name); got != want {
 			t.Fatalf("linuxStandaloneNIC(%s) = %v, want %v", name, got, want)
 		}

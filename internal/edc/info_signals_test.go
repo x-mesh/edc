@@ -122,6 +122,21 @@ func TestInfoVerboseNetworkAndDiskDetails(t *testing.T) {
 	if !strings.Contains(compact.String(), "└── Local IP\n    └── eno1") || strings.Contains(compact.String(), "Interfaces") || strings.Contains(compact.String(), "options:") {
 		t.Fatalf("기본 출력이 바뀌었다:\n%s", compact.String())
 	}
+
+	// 링크 속도는 기본 출력에서도 주소 뒤, 기본 경로 앞에 붙는다.
+	var linked strings.Builder
+	printInfo(&linked, "test", hostDetails{}, interfaces, nil, nil, infoSignals{DNS: signals.DNS, LinkSpeeds: map[string]string{"eno1": "10 Gb/s"}}, false, false)
+	if want := "    └── eno1           : 192.0.2.5/24 · 10 Gb/s · default · Gateway: 192.0.2.1\n"; !strings.Contains(linked.String(), want) {
+		t.Fatalf("기본 출력에 %q가 없다:\n%s", want, linked.String())
+	}
+}
+
+func TestFormatLinkSpeed(t *testing.T) {
+	for mbps, want := range map[int]string{100: "100 Mb/s", 1000: "1 Gb/s", 2500: "2.5 Gb/s", 10000: "10 Gb/s", 25000: "25 Gb/s", 100000: "100 Gb/s"} {
+		if got := formatLinkSpeed(mbps); got != want {
+			t.Fatalf("formatLinkSpeed(%d) = %q, want %q", mbps, got, want)
+		}
+	}
 }
 
 func TestInfoPressureLineColorsOOMKillsOnlyWhenPresent(t *testing.T) {

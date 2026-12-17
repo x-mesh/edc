@@ -25,6 +25,8 @@ type infoSignals struct {
 	// Pressure는 PSI some avg10의 CPU, memory, I/O 순서다. 없으면 nil이다.
 	Pressure []float64
 	Disks    map[string]diskSignal
+	// LinkSpeeds는 인터페이스 이름별 링크 속도다. 기본 출력의 Local IP 줄에 붙는다. 속도를 알려 주지 않는 장치는 빠진다.
+	LinkSpeeds map[string]string
 
 	// 아래는 -v에서만 읽는다.
 	Interfaces  []infoInterface
@@ -37,7 +39,7 @@ type infoInterface struct {
 	MTU  int
 	MAC  string
 	IPv6 []string
-	// Link는 Linux가 알려 주는 속도와 duplex다. 가상 장치와 macOS는 비어 있다.
+	// Link는 물리 NIC가 알려 주는 속도와 duplex다. 가상 장치와 Wi-Fi는 비어 있다.
 	Link string
 }
 
@@ -290,6 +292,14 @@ func collectInfoInterfaces(link func(name string) string) []infoInterface {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result
+}
+
+// formatLinkSpeed는 NIC가 Mb/s로 알려 주는 속도를 1000 이상이면 Gb/s로 바꾼다. 2500은 2.5 Gb/s가 된다.
+func formatLinkSpeed(mbps int) string {
+	if mbps >= 1000 {
+		return strconv.FormatFloat(float64(mbps)/1000, 'f', -1, 64) + " Gb/s"
+	}
+	return fmt.Sprintf("%d Mb/s", mbps)
 }
 
 func infoInterfaceLine(iface infoInterface) string {

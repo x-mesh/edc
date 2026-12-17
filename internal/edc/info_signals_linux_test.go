@@ -2,7 +2,11 @@
 
 package edc
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestLinuxPlatformJoinsDMIAndHypervisor(t *testing.T) {
 	tests := []struct {
@@ -94,5 +98,85 @@ func TestParseLinuxFileNrAndMountOptions(t *testing.T) {
 	options := parseLinuxMountOptions("/dev/sda3 / ext4 rw,relatime 0 0\n/dev/sdb1 /mnt/my\\040disk xfs ro,noexec 0 0\n/dev/sdc1 / ext4 ro 0 0\n")
 	if options["/mnt/my disk"] != "ro,noexec" || options["/"] != "ro" {
 		t.Fatalf("options = %v", options)
+	}
+}
+
+func TestReadLinuxLinkFollowsBridgeVLANAndBond(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, file, value string) {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name, file), []byte(value+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lower := func(upper, name string) {
+		if err := os.Symlink(filepath.Join("..", name), filepath.Join(root, upper, "lower_"+name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	physical := func(name, speed, duplex string) {
+		write(name, "device", "")
+		write(name, "uevent", "INTERFACE="+name)
+		write(name, "speed", speed)
+		write(name, "duplex", duplex)
+	}
+	// 20.20.0.10과 같은 구성: bridge ← VLAN ← bond(1G 두 개) ← NIC, 그리고 VM 탭.
+	physical("em1", "1000", "full")
+	physical("em2", "1000", "full")
+	write("bond0", "uevent", "DEVTYPE=bond\nINTERFACE=bond0")
+	write("bond0", "speed", "2000")
+	write("bond0", "duplex", "full")
+	lower("bond0", "em1")
+	lower("bond0", "em2")
+	write("bond0.821", "uevent", "DEVTYPE=vlan\nINTERFACE=bond0.821")
+	write("bond0.821", "speed", "2000")
+	lower("bond0.821", "bond0")
+	write("vnet0", "speed", "10")
+	write("ovirtmgmt", "uevent", "DEVTYPE=bridge\nINTERFACE=ovirtmgmt")
+	lower("ovirtmgmt", "bond0.821")
+	lower("ovirtmgmt", "vnet0")
+	// jwserver68과 같은 구성: bridge가 10000을 알려 주지만 실제 uplink는 1G NIC다.
+	physical("eno1", "1000", "full")
+	write("br0", "uevent", "DEVTYPE=bridge\nINTERFACE=br0")
+	write("br0", "speed", "10000")
+	lower("br0", "eno1")
+	// docker bridge는 veth만 물고 있다. vxlan은 물리 NIC 위에 있지만 따라가지 않는다.
+	write("veth1", "speed", "10000")
+	write("docker0", "uevent", "DEVTYPE=bridge\nINTERFACE=docker0")
+	write("docker0", "speed", "10000")
+	lower("docker0", "veth1")
+	write("vxlan.calico", "uevent", "DEVTYPE=vxlan\nINTERFACE=vxlan.calico")
+	write("vxlan.calico", "speed", "1000")
+	lower("vxlan.calico", "eno1")
+	// 두 uplink를 가진 bridge, 그리고 링크가 내려간 NIC.
+	physical("eno2", "10000", "full")
+	physical("eno3", "-1", "unknown")
+	write("br1", "uevent", "DEVTYPE=bridge\nINTERFACE=br1")
+	lower("br1", "eno1")
+	lower("br1", "eno2")
+	lower("br1", "eno3")
+	// 물리 NIC가 아닌 장치에 speed만 있는 경우.
+	write("br9", "speed", "10000")
+
+	for name, want := range map[string][2]string{
+		"em1":          {"1 Gb/s", "1 Gb/s full"},
+		"bond0":        {"2 Gb/s", "2 Gb/s full"},
+		"bond0.821":    {"2 Gb/s via bond0", "2 Gb/s full via bond0"},
+		"ovirtmgmt":    {"2 Gb/s via bond0", "2 Gb/s full via bond0"},
+		"br0":          {"1 Gb/s via eno1", "1 Gb/s full via eno1"},
+		"br1":          {"1 Gb/s via eno1, 10 Gb/s via eno2", "1 Gb/s full via eno1, 10 Gb/s full via eno2"},
+		"docker0":      {"", ""},
+		"vxlan.calico": {"", ""},
+		"eno3":         {"", ""},
+		"vnet0":        {"", ""},
+		"br9":          {"", ""},
+		"missing":      {"", ""},
+	} {
+		brief, detail := readLinuxLink(root, name)
+		if brief != want[0] || detail != want[1] {
+			t.Fatalf("%s = %q / %q, want %q / %q", name, brief, detail, want[0], want[1])
+		}
 	}
 }

@@ -4,7 +4,7 @@ package edc
 
 import (
 	"encoding/hex"
-	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -34,8 +34,12 @@ func collectInfoSignals(verbose bool) infoSignals {
 		pressure = append(pressure, values[0])
 	}
 	signals.Pressure = pressure
+	signals.LinkSpeeds = linuxLinkSpeeds("/sys/class/net")
 	if verbose {
-		signals.Interfaces = collectInfoInterfaces(linuxLinkSpeed)
+		signals.Interfaces = collectInfoInterfaces(func(name string) string {
+			_, detail := readLinuxLink("/sys/class/net", name)
+			return detail
+		})
 		if data, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 			signals.IPv6Default = parseLinuxIPv6Default(string(data))
 		}
@@ -46,24 +50,95 @@ func collectInfoSignals(verbose bool) infoSignals {
 	return signals
 }
 
-// linuxLinkSpeed는 NIC가 알려 주는 속도와 duplex다. 가상 장치는 읽기가 실패하거나 -1을 준다.
-func linuxLinkSpeed(name string) string {
-	directory := filepath.Join("/sys/class/net", name)
-	data, err := os.ReadFile(filepath.Join(directory, "speed"))
+// linuxUplink는 속도를 실제로 알려 주는 장치 하나다. name은 물리 NIC나 bond의 이름이다.
+type linuxUplink struct{ name, speed, duplex string }
+
+// linuxLinkMaxDepth는 bridge → VLAN → bond처럼 내려가는 단계의 상한이다. 순환 구성에서도 끝나게 한다.
+const linuxLinkMaxDepth = 4
+
+// readLinuxLink는 name의 링크 속도다. brief는 기본 출력용 속도이고, detail은 -v용으로 duplex를 더한 것이다.
+// 물리 NIC와 bond는 자기 값을 쓴다. bond는 커널이 활성 slave 속도를 더해 준다. bridge와 VLAN은 자기 speed가 실제 회선
+// 속도가 아니므로(bridge는 10000을 주기도 한다) lower_* 링크를 따라 내려가 물리 NIC나 bond에 닿으면 그 값을 쓰고
+// "via <이름>"을 붙인다. VM 탭, veth, vxlan 같은 장치는 속도가 없다.
+func readLinuxLink(classNet, name string) (brief, detail string) {
+	uplinks := linuxUplinks(classNet, name, 0)
+	if len(uplinks) == 1 && uplinks[0].name == name {
+		return uplinks[0].speed, strings.TrimSpace(uplinks[0].speed + " " + uplinks[0].duplex)
+	}
+	var briefs, details []string
+	for _, uplink := range uplinks {
+		briefs = append(briefs, uplink.speed+" via "+uplink.name)
+		details = append(details, strings.TrimSpace(uplink.speed+" "+uplink.duplex)+" via "+uplink.name)
+	}
+	return strings.Join(briefs, ", "), strings.Join(details, ", ")
+}
+
+func linuxUplinks(classNet, name string, depth int) []linuxUplink {
+	directory := filepath.Join(classNet, name)
+	kind := linuxDevType(directory)
+	if kind == "bond" || (kind == "" && linuxPhysicalInterface(classNet, name)) {
+		speed, duplex := readLinuxSpeedFiles(directory)
+		if speed == "" {
+			return nil
+		}
+		return []linuxUplink{{name: name, speed: speed, duplex: duplex}}
+	}
+	if (kind != "bridge" && kind != "vlan") || depth >= linuxLinkMaxDepth {
+		return nil
+	}
+	lowers, _ := filepath.Glob(filepath.Join(directory, "lower_*"))
+	var uplinks []linuxUplink
+	for _, lower := range lowers {
+		uplinks = append(uplinks, linuxUplinks(classNet, strings.TrimPrefix(filepath.Base(lower), "lower_"), depth+1)...)
+	}
+	return uplinks
+}
+
+// linuxDevType은 uevent의 DEVTYPE이다. 물리 NIC, VM 탭, veth는 비어 있다.
+func linuxDevType(directory string) string {
+	data, err := os.ReadFile(filepath.Join(directory, "uevent"))
 	if err != nil {
 		return ""
 	}
-	speed, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || speed <= 0 {
-		return ""
-	}
-	link := fmt.Sprintf("%d Mb/s", speed)
-	if duplex, err := os.ReadFile(filepath.Join(directory, "duplex")); err == nil {
-		if value := strings.TrimSpace(string(duplex)); value != "" && value != "unknown" {
-			link += " " + value
+	for _, line := range strings.Split(string(data), "\n") {
+		if value, ok := strings.CutPrefix(line, "DEVTYPE="); ok {
+			return strings.TrimSpace(value)
 		}
 	}
-	return link
+	return ""
+}
+
+// readLinuxSpeedFiles는 speed와 duplex 파일을 읽는다. 링크가 내려가 있으면 읽기가 실패하거나 -1이라 speed가 비어 있다.
+func readLinuxSpeedFiles(directory string) (speed, duplex string) {
+	data, err := os.ReadFile(filepath.Join(directory, "speed"))
+	if err != nil {
+		return "", ""
+	}
+	mbps, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || mbps <= 0 {
+		return "", ""
+	}
+	if data, err := os.ReadFile(filepath.Join(directory, "duplex")); err == nil {
+		if value := strings.TrimSpace(string(data)); value != "unknown" {
+			duplex = value
+		}
+	}
+	return formatLinkSpeed(mbps), duplex
+}
+
+// linuxLinkSpeeds는 인터페이스마다 링크 속도를 읽는다. 기본 출력에도 쓰므로 -v가 아니어도 읽는다.
+func linuxLinkSpeeds(classNet string) map[string]string {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	speeds := map[string]string{}
+	for _, iface := range interfaces {
+		if speed, _ := readLinuxLink(classNet, iface.Name); speed != "" {
+			speeds[iface.Name] = speed
+		}
+	}
+	return speeds
 }
 
 const (

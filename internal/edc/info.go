@@ -459,15 +459,18 @@ func printInfo(writer io.Writer, version string, details hostDetails, interfaces
 		if index == len(interfaces)-1 {
 			branch = "└──"
 		}
-		gateway := ""
+		detail := ""
+		if speed := signals.LinkSpeeds[iface.Name]; speed != "" {
+			detail = style.dim(" · ") + speed
+		}
 		if iface.Gateway != "" {
-			gateway = style.dim(" · default · ") + style.kv("Gateway", iface.Gateway)
+			detail += style.dim(" · default · ") + style.kv("Gateway", iface.Gateway)
 		}
 		tags := ""
 		if kinds := infoInterfaceTags(iface); len(kinds) > 0 {
 			tags = style.dim(" · " + strings.Join(kinds, ", "))
 		}
-		style.line(writer, style.dim(indent+branch)+" "+style.kv(fmt.Sprintf("%-15s", iface.Name), infoInterfaceCIDR(iface)+gateway+tags))
+		style.line(writer, style.dim(indent+branch)+" "+style.kv(fmt.Sprintf("%-15s", iface.Name), infoInterfaceCIDR(iface)+detail+tags))
 	}
 	if showInterfaces {
 		style.tree(writer, "└──", style.dim("Interfaces"))

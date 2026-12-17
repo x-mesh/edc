@@ -4,12 +4,14 @@ package edc
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -421,7 +423,109 @@ func collectInfoMemory() (infoMemory, error) {
 	if err != nil {
 		return infoMemory{}, err
 	}
-	return infoMemoryFromLinux(values)
+	memory, err := infoMemoryFromLinux(values)
+	if err == nil {
+		memory.Kernel = linuxMemoryKernelLines(values, "/", func(path string) string {
+			data, _ := os.ReadFile(path)
+			return strings.TrimSpace(string(data))
+		})
+	}
+	return memory, err
+}
+
+// linuxOvercommitModes는 vm.overcommit_memory 값의 뜻이다. CommitLimit은 2일 때만 할당을 막는다.
+var linuxOvercommitModes = map[string]string{"0": "heuristic", "1": "always", "2": "strict"}
+
+// linuxMemoryKernelLines는 edc info -v의 메모리 상세 줄이다. values는 readMemInfo의 바이트 값이고, HugePages_* 개수는
+// readMemInfo가 1024를 곱했으므로 다시 나눈다. root는 테스트에서 /proc과 /sys를 바꿔 끼우는 자리다.
+func linuxMemoryKernelLines(values map[string]uint64, root string, read func(path string) string) [][]infoMemoryValue {
+	path := func(parts ...string) string { return filepath.Join(append([]string{root}, parts...)...) }
+	bytes := func(key string) string { return formatBytes(values[key]) }
+	// 커널 메모리와 dirty 페이지는 MB 단위인 경우가 많아 formatBytes로 쓰면 0.00 GB가 된다.
+	small := func(key string) string { return formatSizeShort(values[key]) }
+	var lines [][]infoMemoryValue
+	add := func(line ...infoMemoryValue) {
+		if len(line) > 0 {
+			lines = append(lines, line)
+		}
+	}
+	add(infoMemoryValue{"Anonymous", bytes("AnonPages")}, infoMemoryValue{"Shared (tmpfs/shm)", small("Shmem")})
+	add(infoMemoryValue{"Unreclaimable slab", small("SUnreclaim")}, infoMemoryValue{"Page tables", small("PageTables")}, infoMemoryValue{"Kernel stacks", small("KernelStack")})
+	add(infoMemoryValue{"Dirty", small("Dirty")}, infoMemoryValue{"Writeback", small("Writeback")})
+	if limit, found := values["CommitLimit"]; found && limit > 0 {
+		commit := []infoMemoryValue{{"Committed", fmt.Sprintf("%s of %s limit (%.0f%%)", bytes("Committed_AS"), formatBytes(limit), float64(values["Committed_AS"])/float64(limit)*100)}}
+		if mode := read(path("proc", "sys", "vm", "overcommit_memory")); mode != "" {
+			commit = append(commit, infoMemoryValue{"Overcommit", cmp.Or(linuxOvercommitModes[mode], mode)})
+		}
+		add(commit...)
+	}
+	var huge []infoMemoryValue
+	// enabled 파일은 "always [madvise] never"처럼 고른 값을 대괄호로 감싼다.
+	if enabled := read(path("sys", "kernel", "mm", "transparent_hugepage", "enabled")); enabled != "" {
+		if start, end := strings.Index(enabled, "["), strings.Index(enabled, "]"); start >= 0 && end > start {
+			enabled = enabled[start+1 : end]
+		}
+		huge = append(huge, infoMemoryValue{"THP", enabled})
+	}
+	if anonHuge, found := values["AnonHugePages"]; found {
+		huge = append(huge, infoMemoryValue{"THP in use", formatBytes(anonHuge)})
+	}
+	if total := values["HugePages_Total"] / 1024; total > 0 {
+		huge = append(huge, infoMemoryValue{"Huge pages", fmt.Sprintf("%d free of %d × %s", values["HugePages_Free"]/1024, total, formatLinuxPageSize(values["Hugepagesize"]))})
+	}
+	add(huge...)
+	if swappiness := read(path("proc", "sys", "vm", "swappiness")); swappiness != "" {
+		add(infoMemoryValue{"Swappiness", swappiness})
+	}
+	// NUMA 노드가 하나면 위의 합계와 같으므로 쓰지 않는다.
+	nodes, _ := filepath.Glob(path("sys", "devices", "system", "node", "node[0-9]*"))
+	if len(nodes) > 1 {
+		sort.Slice(nodes, func(i, j int) bool { return linuxNodeNumber(nodes[i]) < linuxNodeNumber(nodes[j]) })
+		var line []infoMemoryValue
+		for _, node := range nodes {
+			total, free := linuxNodeMemory(read(filepath.Join(node, "meminfo")))
+			if total > 0 {
+				line = append(line, infoMemoryValue{"Node " + strconv.Itoa(linuxNodeNumber(node)), formatBytes(total-free) + " / " + formatBytes(total)})
+			}
+		}
+		add(line...)
+	}
+	if corrupted := values["HardwareCorrupted"]; corrupted > 0 {
+		add(infoMemoryValue{"Hardware corrupted", formatSizeShort(corrupted)})
+	}
+	return lines
+}
+
+func formatLinuxPageSize(size uint64) string {
+	if size >= 1<<30 {
+		return fmt.Sprintf("%d GB", size>>30)
+	}
+	return fmt.Sprintf("%d MB", size>>20)
+}
+
+func linuxNodeNumber(path string) int {
+	number, _ := strconv.Atoi(strings.TrimPrefix(filepath.Base(path), "node"))
+	return number
+}
+
+// linuxNodeMemory는 노드의 meminfo에서 MemTotal과 MemFree를 바이트로 읽는다. 줄은 "Node 0 MemTotal: 263552072 kB" 꼴이다.
+func linuxNodeMemory(meminfo string) (total, free uint64) {
+	for _, line := range strings.Split(meminfo, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		switch fields[2] {
+		case "MemTotal:":
+			total = parseUint(fields[3]) * 1024
+		case "MemFree:":
+			free = parseUint(fields[3]) * 1024
+		}
+	}
+	if free > total {
+		free = total
+	}
+	return total, free
 }
 
 func infoMemoryFromLinux(values map[string]uint64) (infoMemory, error) {

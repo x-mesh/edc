@@ -228,7 +228,11 @@ type infoMemory struct {
 	SwapUsed, SwapTotal uint64
 	Basis               string
 	Details             []infoMemoryDetail
+	// Kernel은 -v에서만 보여 주는 줄이다. 줄마다 이름과 값의 쌍을 가진다. Linux에서만 채운다.
+	Kernel [][]infoMemoryValue
 }
+
+type infoMemoryValue struct{ Name, Value string }
 
 type infoMemoryDetail struct {
 	Name  string
@@ -292,6 +296,13 @@ func printInfoMemory(writer io.Writer, memory infoMemory, memoryErr error, signa
 			style.tree(writer, branch, style.join(" · ", parts...))
 		}
 		if verbose {
+			for _, line := range memory.Kernel {
+				var parts []string
+				for _, value := range line {
+					parts = append(parts, style.kv(value.Name, value.Value))
+				}
+				style.tree(writer, "├──", style.join(" · ", parts...))
+			}
 			style.tree(writer, "├──", style.kv("Basis", memory.Basis))
 			style.tree(writer, "└──", style.dim("Detail counters can overlap; they are not parts to add together."))
 		}

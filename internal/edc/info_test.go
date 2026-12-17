@@ -373,3 +373,16 @@ func TestInfoDiskLongPathsDoNotMoveCapacityColumns(t *testing.T) {
 		}
 	}
 }
+
+func TestParseInfoSections(t *testing.T) {
+	if sections, err := parseInfoSections(nil); sections != nil || err != nil {
+		t.Fatalf("no args = %v, %v", sections, err)
+	}
+	sections, err := parseInfoSections([]string{"network", "disk", "network"})
+	if err != nil || len(sections) != 2 || !sections["network"] || !sections["disk"] {
+		t.Fatalf("network disk = %v, %v", sections, err)
+	}
+	if _, err := parseInfoSections([]string{"net"}); err == nil || !strings.Contains(err.Error(), "system, network, disk, memory, process, listen, limits") {
+		t.Fatalf("unknown section error = %v", err)
+	}
+}

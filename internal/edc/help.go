@@ -481,14 +481,17 @@ var commandDocs = []commandDoc{
 	},
 	{
 		name: "info", group: "observe",
-		usage: []string{"edc info [--public=false] [--timeout 3s] [-v]"},
+		usage: []string{infoUsage},
 		options: []optionDoc{
+			{"section...", "command.info.option.section"},
 			{"--public=false", "command.info.option.public"},
 			{"--timeout 3s", "command.info.option.timeout"},
 			{"-v, --verbose", "command.info.option.verbose"},
 		},
 		examples: []string{
 			"edc info",
+			"edc info network",
+			"edc info network disk -v",
 			"edc info --public=false",
 			"edc info -v",
 		},

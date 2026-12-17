@@ -240,6 +240,7 @@ command:
   info:
     summary: "system, network, disk 정보"
     option:
+      section: "이 섹션만 출력: system, network, disk, memory, process, listen, limits"
       public: "외부 public IP 조회를 끕니다(DNS, -v에서는 ipinfo.io)"
       timeout: "public 조회 제한 시간"
       verbose: "public 조회 실패 원인 출력"

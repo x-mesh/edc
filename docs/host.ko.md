@@ -8,6 +8,8 @@
 
 `edc info`는 기본으로 public IP를 조회합니다. `ns1.google.com`에 `o-o.myaddr.l.google.com` DNS 질의 하나를 IPv4로 보냅니다. `-v`를 주면 ipinfo.io에도 물어 기관, 도시, 지역, 국가, 시간대를 함께 보여 줍니다. 3초 안에 응답이 없으면 조회를 멈추고 그 줄을 빼고 출력합니다. 조회를 끄려면 `--public=false`를, 제한 시간을 바꾸려면 `--timeout`을, 실패 원인을 보려면 `-v`를 씁니다. 외부 DNS 서버로 가는 질의를 막는 네트워크에서는 기본 출력에 public IP가 나오지 않습니다.
 
+일부 섹션만 보려면 섹션 이름을 인자로 줍니다. 이름은 `system`, `network`, `disk`, `memory`, `process`, `listen`, `limits`입니다. 예를 들어 `edc info network`는 네트워크 섹션만, `edc info network disk -v`는 두 섹션을 상세하게 보여 줍니다. 섹션을 고르면 banner 없이 전체 출력과 같은 순서로 출력합니다. 고른 섹션에 필요한 정보만 모으므로 `edc info network`는 디스크와 프로세스를 읽지 않습니다. `system`에 `-v`를 주면 진단 지원 여부도 함께 나옵니다. macOS에서 `limits`는 `Unsupported`로 나옵니다. 모르는 이름을 주면 종료 코드 2로 끝납니다.
+
 `edc info`는 메모리 상태, 프로세스 요약, 진단 기능의 지원 여부도 표시합니다. Linux의 사용량은 `MemTotal - MemAvailable`이며, 제공되는 캐시·buffer·회수 가능한 slab 값을 함께 보여 줍니다. macOS의 회수 가능량은 Mach의 free·inactive page를 기준으로 추정하며, 파일 기반 메모리와 압축된 물리 메모리를 구분합니다. 세부 카운터는 서로 겹칠 수 있으므로 합산하지 않습니다. 이 값만으로 메모리 압박을 판정하지 않습니다.
 
 프로세스 요약에는 관측한 프로세스 수, thread 수와 그 수집 범위, RSS가 높은 상위 3개를 표시합니다. 프로세스별 공유 page가 중복될 수 있으므로 RSS를 합산해 host 메모리 사용량으로 해석하지 않습니다.
@@ -21,7 +23,9 @@
 - 마운트가 읽기 전용이거나 inode 사용률이 80% 이상이면 디스크 줄 끝에 `(read-only)`나 `(inodes N%)`를 붙입니다. macOS의 서명된 system volume은 원래 읽기 전용이므로 표시하지 않습니다.
 - Linux에서는 지워진 파일을 process가 아직 열고 있으면 디스크 줄 끝에 `(deleted-open 12.0 GB in 3 files, java)`도 붙입니다. 이 공간은 `du`에는 보이지 않지만 `df`에는 잡히고, 마지막 process가 파일을 닫아야 풀립니다. edc는 `/proc/<pid>/fd`를 읽어 inode마다 한 번만 세고, 가장 큰 파일을 잡은 process 이름을 적습니다. `-v`는 가장 큰 파일 5개를 PID, process, 경로와 함께 보여 줍니다. root가 아니면 다른 사용자의 파일을 읽지 못해 값이 하한이고 `≥`를 붙입니다. file descriptor 200000개에서 멈춥니다.
 
-`-v`는 시스템 전체의 열린 파일 수, IPv6 기본 경로(Linux), 인터페이스별 MTU·MAC·링크 속도(Linux)·IPv6 주소, 마운트 옵션을 더합니다. 인터페이스는 IPv4 주소나 링크 로컬이 아닌 IPv6 주소를 가진 것만 보여 줍니다.
+Local IP 줄마다 인터페이스의 링크 속도를 `10 Gb/s`처럼 붙입니다. Linux에서 NIC와 bond는 자기 속도를 보여 줍니다. bridge와 VLAN은 uplink의 속도를 알려 주지 않으므로 `lower_*` 링크를 따라 bond나 NIC까지 내려가 `2 Gb/s via bond0`처럼 적습니다. VM 탭, veth, vxlan에는 속도를 붙이지 않습니다. macOS에서는 `SIOCGIFMEDIA` ioctl로 Ethernet 포트의 속도를 읽고, Wi-Fi에는 붙이지 않습니다.
+
+`-v`는 시스템 전체의 열린 파일 수, IPv6 기본 경로(Linux), 인터페이스별 MTU·MAC·링크 속도와 duplex·IPv6 주소, 마운트 옵션을 더합니다. 인터페이스는 IPv4 주소나 링크 로컬이 아닌 IPv6 주소를 가진 것만 보여 줍니다. Linux에서는 링크가 올라와 있고 bond, bridge, VLAN에 속하지 않은 NIC도 주소가 없으면 줄 끝에 `no address`를 붙여 보여 줍니다.
 
 `Listening Ports`는 연결을 기다리는 TCP·UDP 소켓의 수를 표시합니다. loopback 주소에 바인드한 소켓은 개수에만 포함하고, 나머지는 포트·주소·프로세스를 최대 5줄까지 나열합니다. 주소나 PID만 다른 소켓은 `edc listen`처럼 한 줄로 묶습니다. 묶은 주소가 가장 긴 주소 하나보다 넓으면 `100.83.200.248 +1`처럼 첫 주소와 나머지 주소 수를 보여 줍니다. `-v`는 TCP·UDP 소켓을 모두 나열하며, 전체 표는 `edc listen`으로 봅니다. macOS에서 root가 아니면 다른 계정의 소켓은 목록에 나오지 않습니다.
 
@@ -53,14 +57,14 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 | `storage` | SMART가 디스크 실패를 알리거나, NVMe의 남은 예비 블록이 기준보다 적거나, 보증 쓰기 수명을 100% 이상 썼거나, md RAID가 degraded 또는 inactive | 보증 쓰기 수명을 90% 이상 썼거나, NVMe에 미디어 오류가 있거나, ATA 디스크에 재할당·대기·복구 불가 섹터가 있거나, md 배열이 recovery, resync, reshape 중 |
 | `kernel` | 최근 1시간에 OOM kill, 디스크 I/O 오류, 읽기 전용 전환, lockup, oops가 있음 | 최근 1시간에 segfault, hung task, 커널 WARNING이 있음 |
 | `time` | | 시계가 동기화되지 않음 |
-| `network` | default route가 없거나, route interface가 내려갔거나 carrier가 없거나, conntrack·TCP 메모리·`tcp_max_orphans` 사용률이 90% 이상 | `/etc/resolv.conf`나 nameserver가 없거나, 같은 사용률이 80% 이상이거나, gateway의 neighbor 항목이 `FAILED`나 `INCOMPLETE`이거나, drop 카운터가 1초 사이에 늘어났거나, Tailscale이 로그인을 요구하거나, 업데이트·`--accept-routes` 알림 밖의 문제(health)를 알리거나, exit node가 offline이거나, node key가 7일 안에 만료됨 |
+| `network` | default route가 없거나, route interface가 내려갔거나 carrier가 없거나, conntrack·TCP 메모리·`tcp_max_orphans` 사용률이 90% 이상 | `/etc/resolv.conf`나 nameserver가 없거나, 같은 사용률이 80% 이상이거나, gateway의 neighbor 항목이 `FAILED`나 `INCOMPLETE`이거나, drop 카운터가 1초 사이에 늘어났거나, bond slave가 내려갔거나 같은 bond의 다른 slave보다 느리거나(Linux), Tailscale이 로그인을 요구하거나, 업데이트·`--accept-routes` 알림 밖의 문제(health)를 알리거나, exit node가 offline이거나, node key가 7일 안에 만료됨 |
 | `endpoint` | `require_endpoints`의 주소가 TCP 연결을 거부했거나, 5초 안에 응답하지 않았거나, 이름을 찾지 못함 | TCP 연결에 1초 넘게 걸림 |
 | `container` | restart policy가 있는 container가 0이 아닌 코드나 메모리 부족으로 멈춤, 또는 `always`나 `unless-stopped` container가 코드 0으로 멈춤 | restart policy가 없는 container가 최근 24시간 안에 오류로 멈췄거나, container가 재시작·일시 정지 중이거나 unhealthy |
 | `filehandles` | `fs.file-max`의 90% 이상을 사용 | `fs.file-max`의 80% 이상을 사용 |
 | `reboot` | | 패키지가 재부팅을 요구하거나 `/boot`에 실행 중인 커널보다 새 커널이 있음 |
 | `updates` | | Ubuntu에 설치하지 않은 보안 업데이트가 1개 이상 있음 |
 
-fail이 하나라도 있으면 종료 코드가 1입니다. NIC drop처럼 부팅 뒤 늘어나기만 하는 카운터는 한 번 읽어서는 언제 늘었는지 알 수 없습니다. 그래서 Linux의 `network`는 drop 카운터를 1초 간격으로 두 번 읽고, 늘어난 카운터가 있으면 warn입니다. 보는 카운터는 listen 대기열의 overflow와 drop, softnet drop, NIC의 missed·FIFO 오류, conntrack drop과 insert 실패, UDP 수신 buffer 오류, TCP 메모리 pressure와 abort입니다. 두 번째로 읽기 전에 `--timeout`이 끝나면 카운터는 판정하지 않고 요약에 그렇게 적습니다. tun, WireGuard, Tailscale 같은 가상 interface는 link 상태를 `unknown`으로 알리므로 판정하지 않습니다. gateway는 neighbor table만 읽고 패킷을 보내지 않습니다. table에 gateway 항목이 없으면 아직 gateway로 보낸 적이 없는 것이라 경고하지 않습니다. `tailscaled`가 실행 중이면 로컬 socket에 상태를 묻고, tailnet으로는 패킷을 보내지 않습니다. `tailscale down`은 의도한 상태일 수 있어 `Stopped`는 판정하지 않습니다. socket이 1초 안에 답하지 않으면 요약에 적고 판정하지 않습니다. Mac App Store판 Tailscale은 읽지 않습니다.
+fail이 하나라도 있으면 종료 코드가 1입니다. NIC drop처럼 부팅 뒤 늘어나기만 하는 카운터는 한 번 읽어서는 언제 늘었는지 알 수 없습니다. 그래서 Linux의 `network`는 drop 카운터를 1초 간격으로 두 번 읽고, 늘어난 카운터가 있으면 warn입니다. 보는 카운터는 listen 대기열의 overflow와 drop, softnet drop, NIC의 missed·FIFO 오류, conntrack drop과 insert 실패, UDP 수신 buffer 오류, TCP 메모리 pressure와 abort입니다. 두 번째로 읽기 전에 `--timeout`이 끝나면 카운터는 판정하지 않고 요약에 그렇게 적습니다. tun, WireGuard, Tailscale 같은 가상 interface는 link 상태를 `unknown`으로 알리므로 판정하지 않습니다. gateway는 neighbor table만 읽고 패킷을 보내지 않습니다. table에 gateway 항목이 없으면 아직 gateway로 보낸 적이 없는 것이라 경고하지 않습니다. Linux에서는 backup slave까지 bond slave마다 `mii_status`와 속도를 읽습니다. active-backup 모드에서 bond의 속도는 활성 slave의 속도뿐이므로, 느린 slave로 failover하면 bond가 그 속도로 떨어집니다. 802.3ad 모드에서는 커널이 속도가 다른 포트를 묶지 않습니다. `mii_status`를 읽지 못한 slave는 판정하지 않습니다. link failure 수는 부팅 뒤 늘어나기만 하므로 판정하지 않습니다. `tailscaled`가 실행 중이면 로컬 socket에 상태를 묻고, tailnet으로는 패킷을 보내지 않습니다. `tailscale down`은 의도한 상태일 수 있어 `Stopped`는 판정하지 않습니다. socket이 1초 안에 답하지 않으면 요약에 적고 판정하지 않습니다. Mac App Store판 Tailscale은 읽지 않습니다.
 
 macOS에서는 다음 원천을 읽습니다.
 

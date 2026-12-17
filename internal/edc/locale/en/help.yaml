@@ -240,6 +240,7 @@ command:
   info:
     summary: "System, network, and disk information"
     option:
+      section: "print only these sections: system, network, disk, memory, process, listen, limits"
       public: "skip the public IP lookup (DNS; ipinfo.io with -v)"
       timeout: "time limit of the public lookup"
       verbose: "print the cause of a failed lookup"

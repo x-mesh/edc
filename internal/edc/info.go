@@ -1,8 +1,10 @@
 package edc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,13 +38,17 @@ func runInfo(args []string, version string) int {
 	verbose := configuredBoolFallback(config.Verbose, activeConfig.Defaults.Common.Verbose, false)
 	set.BoolVar(&verbose, "verbose", verbose, T("command.info.option.verbose"))
 	set.BoolVar(&verbose, "v", verbose, T("option.verbose"))
-	if err := set.Parse(args); err != nil {
+	positional, err := parseInterspersed(set, args)
+	if err != nil {
 		return 2
 	}
-	if set.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, T("cli.usage", "edc info [--public=false] [--timeout 3s] [-v]"))
+	sections, err := parseInfoSections(positional)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, T("cli.usage", infoUsage))
 		return 2
 	}
+	want := func(section string) bool { return sections == nil || sections[section] }
 	// 수집기는 서로 의존하지 않는다. 공인 IP 조회와 python shim 확인은 각각 수백 ms가 걸리므로 순서대로 돌리면 시간이 더해진다.
 	var (
 		collectors                                            sync.WaitGroup
@@ -60,35 +67,48 @@ func runInfo(args []string, version string) int {
 		signals                                               infoSignals
 		diskSignals                                           map[string]diskSignal
 	)
+	// 섹션을 고르면 그 섹션에 쓰는 수집기만 돌린다. host 정보는 swap과 CPU 수를 다른 섹션도 써서 늘 읽는다.
 	collectors.Go(func() { details, hostErr = collectHostDetails() })
 	// python 확인은 shim에 따라 수백 ms가 걸려 info 기본 실행에서 가장 느렸다. top과 info 기본 실행에서는 빼고 -v에서만 한다.
-	if verbose {
+	if verbose && want("system") {
 		collectors.Go(func() { pythonVersion = detectPythonVersion() })
+		collectors.Go(func() { capabilities = collectInfoCapabilities() })
 	}
-	collectors.Go(func() {
-		defaultInterface, gateway := collectDefaultRoute()
-		interfaces, interfaceErr = networkInterfaces(defaultInterface, gateway)
-	})
-	collectors.Go(func() {
-		disks, diskErr = collectDisks()
-		diskSignals = collectDiskSignals(disks, verbose)
-	})
+	if want("network") {
+		collectors.Go(func() {
+			defaultInterface, gateway := collectDefaultRoute()
+			interfaces, interfaceErr = networkInterfaces(defaultInterface, gateway)
+		})
+	}
+	if want("disk") {
+		collectors.Go(func() {
+			disks, diskErr = collectDisks()
+			diskSignals = collectDiskSignals(disks, verbose)
+		})
+	}
 	collectors.Go(func() { signals = collectInfoSignals(verbose) })
-	collectors.Go(func() { memory, memoryErr = collectInfoMemory() })
-	collectors.Go(func() { processes, processErr = collectInfoProcesses() })
-	collectors.Go(func() { capabilities = collectInfoCapabilities() })
-	collectors.Go(func() { listen = probeListen(context.Background(), defaultListenFamilies()) })
-	collectors.Go(func() { health = collectNetworkHealth() })
+	if want("memory") {
+		collectors.Go(func() { memory, memoryErr = collectInfoMemory() })
+	}
+	if want("process") {
+		collectors.Go(func() { processes, processErr = collectInfoProcesses() })
+	}
+	if want("listen") {
+		collectors.Go(func() { listen = probeListen(context.Background(), defaultListenFamilies()) })
+	}
+	if want("limits") {
+		collectors.Go(func() { health = collectNetworkHealth() })
+	}
 	// 기본은 DNS로 IP만 받는다. ipinfo.io는 TLS 뒤 첫 응답까지 약 190ms가 걸려 info에서 가장 느린 항목이었다.
 	// 기관과 지역은 ipinfo만 주므로 -v에서만 함께 묻는다.
-	if *includePublic {
+	if *includePublic && want("network") {
 		collectors.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 			defer cancel()
 			publicIP, publicIPErr = fetchPublicIPByDNS(ctx)
 		})
 	}
-	if *includePublic && verbose {
+	if *includePublic && verbose && want("network") {
 		collectors.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 			defer cancel()
@@ -120,16 +140,68 @@ func runInfo(args []string, version string) int {
 	}
 	color := richEnabled(os.Stdout)
 	memory.SwapUsed, memory.SwapTotal = details.SwapUsed, details.SwapTotal
-	printInfo(os.Stdout, version, details, interfaces, disks, public, signals, color, verbose)
-	printInfoResources(os.Stdout, memory, memoryErr, signals, processes, processErr, capabilities, color, verbose)
-	printInfoListen(os.Stdout, listen, runtime.GOOS == "darwin" && os.Geteuid() != 0, color, verbose)
-	printInfoNetworkHealth(os.Stdout, health, color, verbose)
+	hidesOtherAccounts := runtime.GOOS == "darwin" && os.Geteuid() != 0
+	if sections == nil {
+		printInfo(os.Stdout, version, details, interfaces, disks, public, signals, color, verbose)
+		printInfoResources(os.Stdout, memory, memoryErr, signals, processes, processErr, capabilities, color, verbose)
+		printInfoListen(os.Stdout, listen, hidesOtherAccounts, color, verbose)
+		printInfoNetworkHealth(os.Stdout, health, color, verbose)
+	} else {
+		// 섹션을 고르면 banner 없이 그 섹션만 정해진 순서로 출력한다. 섹션은 빈 줄로 시작하므로 맨 앞의 빈 줄만 뗀다.
+		var output bytes.Buffer
+		for _, section := range infoSectionNames {
+			if !sections[section] {
+				continue
+			}
+			switch section {
+			case "system":
+				printInfoSystem(&output, details, signals, color, verbose)
+				if verbose {
+					printInfoCapabilities(&output, capabilities, color)
+				}
+			case "network":
+				printInfoNetwork(&output, interfaces, public, signals, color, verbose)
+			case "disk":
+				printDiskUsage(&output, disks, signals.Disks, color, verbose)
+			case "memory":
+				printInfoMemory(&output, memory, memoryErr, signals, color, verbose)
+			case "process":
+				printInfoProcesses(&output, processes, processErr, color, verbose)
+			case "listen":
+				printInfoListen(&output, listen, hidesOtherAccounts, color, verbose)
+			case "limits":
+				// 기본 출력은 지원하지 않는 OS에서 이 섹션을 뺀다. 직접 고른 섹션은 Unsupported라도 보여 준다.
+				printInfoNetworkHealth(&output, health, color, verbose || health == nil || !health.Supported)
+			}
+		}
+		os.Stdout.WriteString(strings.TrimPrefix(output.String(), "\n"))
+	}
 	// 포트 요약은 info에 새로 붙은 섹션이다. sock_diag나 libproc을 막는 sandbox에서 읽지 못해도 섹션에 Unavailable만 적고,
 	// 전에 0으로 끝나던 info의 exit code는 바꾸지 않는다.
 	if interfaceErr != nil || diskErr != nil || memoryErr != nil || processErr != nil {
 		return 1
 	}
 	return 0
+}
+
+const infoUsage = "edc info [section...] [--public=false] [--timeout 3s] [-v]"
+
+// infoSectionNames는 edc info가 인자로 받는 섹션 이름이다. 순서는 전체 출력의 순서와 같고, 섹션을 고르면 이 순서로 출력한다.
+var infoSectionNames = []string{"system", "network", "disk", "memory", "process", "listen", "limits"}
+
+// parseInfoSections는 인자로 받은 섹션 이름을 모은다. 인자가 없으면 nil이고, 전체를 출력한다는 뜻이다.
+func parseInfoSections(args []string) (map[string]bool, error) {
+	if len(args) == 0 {
+		return nil, nil
+	}
+	sections := map[string]bool{}
+	for _, arg := range args {
+		if !slices.Contains(infoSectionNames, arg) {
+			return nil, errors.New(T("cli.info.unknown_section", arg, strings.Join(infoSectionNames, ", ")))
+		}
+		sections[arg] = true
+	}
+	return sections, nil
 }
 
 type infoMemory struct {
@@ -158,6 +230,14 @@ func infoSwapText(style textStyle, used, total uint64) string {
 }
 
 func printInfoResources(writer io.Writer, memory infoMemory, memoryErr error, signals infoSignals, processes []topProcess, processErr error, capabilities []infoCapability, color, verbose bool) {
+	printInfoMemory(writer, memory, memoryErr, signals, color, verbose)
+	printInfoProcesses(writer, processes, processErr, color, verbose)
+	if verbose {
+		printInfoCapabilities(writer, capabilities, color)
+	}
+}
+
+func printInfoMemory(writer io.Writer, memory infoMemory, memoryErr error, signals infoSignals, color, verbose bool) {
 	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("📊 Memory Status"))
@@ -197,6 +277,10 @@ func printInfoResources(writer io.Writer, memory infoMemory, memoryErr error, si
 			style.tree(writer, "└──", style.dim("Detail counters can overlap; they are not parts to add together."))
 		}
 	}
+}
+
+func printInfoProcesses(writer io.Writer, processes []topProcess, processErr error, color, verbose bool) {
+	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("Process Snapshot"))
 	if processErr != nil {
@@ -236,9 +320,11 @@ func printInfoResources(writer io.Writer, memory infoMemory, memoryErr error, si
 			style.write(writer, "    ", "    ", style.dim("PID")+" "+fmt.Sprintf("%-7d ", process.PID)+name+" "+rss)
 		}
 	}
-	if !verbose {
-		return
-	}
+}
+
+// printInfoCapabilities는 -v에서만 보이는 진단 도구 지원 여부다. 섹션을 고르면 system에 붙는다.
+func printInfoCapabilities(writer io.Writer, capabilities []infoCapability, color bool) {
+	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("Diagnostic Support"))
 	for index, capability := range capabilities {
@@ -390,12 +476,22 @@ func infoCapabilityState(style textStyle, state string) string {
 func printInfo(writer io.Writer, version string, details hostDetails, interfaces []interfaceDetails, disks []diskDetails, public *publicNetworkInfo, signals infoSignals, color, verbose bool) {
 	style := newInfoStyle(color)
 	// banner가 이미 버전을 담으므로 Version 줄을 따로 두지 않는다.
-	fmt.Fprintf(writer, "%s\n\n", formatBanner(version, color))
+	fmt.Fprintf(writer, "%s\n", formatBanner(version, color))
 	if verbose {
+		fmt.Fprintln(writer)
 		style.line(writer, style.dim("Description :")+" This command displays server resource information.")
 		style.line(writer, style.dim("Author      :")+" "+author)
-		fmt.Fprintln(writer)
 	}
+	printInfoSystem(writer, details, signals, color, verbose)
+	printInfoNetwork(writer, interfaces, public, signals, color, verbose)
+	printDiskUsage(writer, disks, signals.Disks, color, verbose)
+}
+
+// 아래 섹션 출력은 모두 빈 줄로 시작한다. 이어서 출력하면 섹션 사이가 한 줄씩 띄워진다.
+
+func printInfoSystem(writer io.Writer, details hostDetails, signals infoSignals, color, verbose bool) {
+	style := newInfoStyle(color)
+	fmt.Fprintln(writer)
 	style.line(writer, style.heading("🖥️  System Information"))
 	limits := newTopLimits(details.Cores, false)
 	loads := make([]string, 0, len(details.Load))
@@ -424,6 +520,10 @@ func printInfo(writer io.Writer, version string, details hostDetails, interfaces
 		}
 	}
 	style.tree(writer, "└──", style.kv("Files (edc soft/hard)", formatLimit(details.RLimitSoft)+"/"+formatLimit(details.RLimitHard)))
+}
+
+func printInfoNetwork(writer io.Writer, interfaces []interfaceDetails, public *publicNetworkInfo, signals infoSignals, color, verbose bool) {
+	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("🛜 Network Interface"))
 	// 조회하지 못하면 줄 자체를 빼서 없는 값을 설명하지 않는다.
@@ -482,7 +582,6 @@ func printInfo(writer io.Writer, version string, details hostDetails, interfaces
 			style.line(writer, style.dim("    "+branch)+" "+infoInterfaceLine(iface))
 		}
 	}
-	printDiskUsage(writer, disks, signals.Disks, color, verbose)
 }
 
 // infoInterfacesByRoute는 기본 경로를 가진 인터페이스를 맨 위로 올린다. 나머지의 순서는 그대로다.

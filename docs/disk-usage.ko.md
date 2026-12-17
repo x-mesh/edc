@@ -94,6 +94,7 @@ edc clean --json -              # 후보를 metrics.candidates에 담음
 | `temp-xcode-builds` (macOS) | `/tmp`의 Xcode 빌드 폴더 |
 | `cargo-registry`, `cargo-git` | `$CARGO_HOME/registry`, `$CARGO_HOME/git`, 없으면 `~/.cargo/registry`, `~/.cargo/git` |
 | `cargo-target` | `$CARGO_TARGET_DIR`, 없으면 `$CARGO_BUILD_TARGET_DIR`. 기본 경로가 없어서 두 변수가 모두 없으면 상태는 `absent`입니다. |
+| `cargo-build` | `$CARGO_BUILD_BUILD_DIR`, 없으면 `$CARGO_HOME/config`나 `$CARGO_HOME/config.toml`의 `build.build-dir`. 두 파일이 모두 있으면 Cargo처럼 `config`를 읽습니다. 값의 `{workspace-path-hash}` 앞 폴더를 잽니다. 그 폴더에 Cargo 해시 폴더(16진수 두 글자)가 아닌 항목이 있으면 상태는 `rejected`, 이유는 `shared_folder`입니다. `{workspace-root}`처럼 작업 공간마다 폴더가 다르면 이유는 `per_workspace`, 설정 파일을 읽지 못하면 `invalid_config`이고 상태는 `unknown_location`입니다. 설정이 없으면 상태는 `absent`입니다. 폴더에 Cargo 해시 폴더만 있으면 그 폴더를 지우는 `rm -rf`를 보입니다. 템플릿이 없는 값은 사용자가 고른 폴더 전체라서 보이지 않습니다. |
 | `zig` | `$ZIG_GLOBAL_CACHE_DIR`, `$XDG_CACHE_HOME/zig`, 없으면 `~/.cache/zig` |
 | `bun` | `$BUN_INSTALL_CACHE_DIR`, `$BUN_INSTALL/install/cache`, `$XDG_CACHE_HOME/.bun/install/cache`, 없으면 `~/.bun/install/cache` |
 | `playwright` | `$PLAYWRIGHT_BROWSERS_PATH`, 없으면 `~/Library/Caches/ms-playwright` (macOS) 또는 `$XDG_CACHE_HOME/ms-playwright`, `~/.cache/ms-playwright` (Linux) |

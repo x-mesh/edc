@@ -47,6 +47,8 @@ check:
     tcp_memory: "TCP メモリが tcp_mem の %.0f%%"
     link_down: "route interface %s がダウンしています (%s)"
     gateway_neighbor: "gateway %s の neighbor エントリが %s です"
+    bond_slave_down: "ダウンした bond slave: %s"
+    bond_slave_slow: "他の slave より遅い bond slave: %s"
     tcp_orphans: "orphan TCP socket が tcp_max_orphans の %.0f%%"
     counters: "%s の間に増えた drop カウンタ: %s"
     counters_skipped: " (--timeout 内に drop カウンタを比較できず)"

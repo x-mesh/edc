@@ -149,8 +149,32 @@ func readCheckNetwork(ctx context.Context) checkNetwork {
 			network.Orphans, network.OrphansOK = float64(*orphans)/float64(limit)*100, true
 		}
 	}
+	network.Bonds = readLinuxCheckBonds("/sys/class/net")
 	network.Tailscale = <-tailscale
 	return network
+}
+
+// readLinuxCheckBonds는 bond마다 bonding/slaves에 적힌 slave의 mii_status와 speed를 읽는다. root가 필요 없다.
+func readLinuxCheckBonds(classNet string) []checkBond {
+	lists, _ := filepath.Glob(filepath.Join(classNet, "*", "bonding", "slaves"))
+	read := func(path string) string {
+		data, _ := os.ReadFile(path)
+		return strings.TrimSpace(string(data))
+	}
+	var bonds []checkBond
+	for _, list := range lists {
+		bond := checkBond{Name: filepath.Base(filepath.Dir(filepath.Dir(list)))}
+		for _, name := range strings.Fields(read(list)) {
+			directory := filepath.Join(classNet, name)
+			slave := checkBondSlave{Name: name, MII: read(filepath.Join(directory, "bonding_slave", "mii_status"))}
+			if mbps, err := strconv.Atoi(read(filepath.Join(directory, "speed"))); err == nil && mbps > 0 {
+				slave.Mbps = mbps
+			}
+			bond.Slaves = append(bond.Slaves, slave)
+		}
+		bonds = append(bonds, bond)
+	}
+	return bonds
 }
 
 func readLinuxCheckLink(classNet, iface string) checkNetworkLink {

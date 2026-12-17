@@ -200,3 +200,25 @@ func TestParseIfconfigLink(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckNetworkWarnsAboutBondSlaves(t *testing.T) {
+	// 20.20.0.11의 NAS bond: backup slave em3가 100M로 붙어 있어 failover하면 bond가 100M로 떨어진다.
+	slow := checkBond{Name: "bond1", Slaves: []checkBondSlave{{Name: "em3", MII: "up", Mbps: 100}, {Name: "em4", MII: "up", Mbps: 1000}}}
+	down := checkBond{Name: "bond0", Slaves: []checkBondSlave{{Name: "em1", MII: "up", Mbps: 1000}, {Name: "em2", MII: "down"}}}
+	healthy := checkBond{Name: "bond2", Slaves: []checkBondSlave{{Name: "p1", MII: "up", Mbps: 10000}, {Name: "p2", MII: "up", Mbps: 10000}}}
+	// mii_status를 읽지 못한 slave는 내려갔다고 보지 않는다.
+	unread := checkBond{Name: "bond3", Slaves: []checkBondSlave{{Name: "x1"}, {Name: "x2", MII: "up", Mbps: 1000}}}
+
+	result := checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{healthy, unread}}), checkTestPolicy)
+	if result.Status != StatusPass {
+		t.Fatalf("healthy bonds = %+v", result)
+	}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{slow}}), checkTestPolicy)
+	if result.Status != StatusWarn || !strings.Contains(result.Summary, "bond1: em3 100 Mb/s < 1 Gb/s") || result.Next != "cat /proc/net/bonding/bond1" {
+		t.Fatalf("slow slave = %+v", result)
+	}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{slow, down}}), checkTestPolicy)
+	if result.Status != StatusWarn || !strings.Contains(result.Summary, "bond0: em2 down") || !strings.Contains(result.Summary, "bond1: em3") || result.Next != "cat /proc/net/bonding/bond0" {
+		t.Fatalf("down and slow = %+v", result)
+	}
+}

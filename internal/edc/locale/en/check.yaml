@@ -47,6 +47,8 @@ check:
     tcp_memory: "TCP memory %.0f%% of tcp_mem"
     link_down: "route interface %s is down (%s)"
     gateway_neighbor: "gateway %s neighbor entry is %s"
+    bond_slave_down: "bond slave down: %s"
+    bond_slave_slow: "bond slave slower than the others: %s"
     tcp_orphans: "orphan TCP sockets %.0f%% of tcp_max_orphans"
     counters: "drop counters grew in %s: %s"
     counters_skipped: " (drop counters not compared before --timeout)"

@@ -48,6 +48,41 @@ func (link checkNetworkLink) detail() string {
 	return link.State
 }
 
+// checkBond는 bond 하나와 그 slave다.
+type checkBond struct {
+	Name   string
+	Slaves []checkBondSlave
+}
+
+type checkBondSlave struct {
+	Name string
+	// MII는 bonding driver가 판정한 slave의 링크 상태(up, down, going back 등)다. 읽지 못하면 비어 있다.
+	MII string
+	// Mbps는 협상한 속도다. 링크가 없거나 읽지 못하면 0이다.
+	Mbps int
+}
+
+// checkBondIssues는 이중화나 대역폭을 잃은 slave를 "bond: slave" 꼴로 적는다. 내려간 slave가 있으면 failover할 곳이 없다.
+// 다른 slave보다 느린 slave는 active-backup에서 failover하면 bond 전체가 그 속도로 떨어지고, 802.3ad에서는 속도가 다른 포트를
+// 한 aggregator로 묶지 않는다. 그래서 평소 bond 속도에는 드러나지 않는 backup slave까지 본다.
+func checkBondIssues(bonds []checkBond) (down, slow []string) {
+	for _, bond := range bonds {
+		fastest := 0
+		for _, slave := range bond.Slaves {
+			fastest = max(fastest, slave.Mbps)
+		}
+		for _, slave := range bond.Slaves {
+			switch {
+			case slave.MII != "" && slave.MII != "up":
+				down = append(down, fmt.Sprintf("%s: %s %s", bond.Name, slave.Name, slave.MII))
+			case slave.Mbps > 0 && slave.Mbps < fastest:
+				slow = append(slow, fmt.Sprintf("%s: %s %s < %s", bond.Name, slave.Name, formatLinkSpeed(slave.Mbps), formatLinkSpeed(fastest)))
+			}
+		}
+	}
+	return down, slow
+}
+
 // checkRouteParts는 "gateway dev interface"나 "dev interface" 모양의 route에서 gateway와 interface를 꺼낸다.
 func checkRouteParts(route string) (string, string) {
 	gateway, iface, found := strings.Cut(" "+route, " dev ")

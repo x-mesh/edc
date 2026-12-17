@@ -126,6 +126,8 @@ type checkNetwork struct {
 	CountersSkipped bool
 	// Tailscale은 tailscaled의 상태다. nil이면 이 호스트에 Tailscale이 없다.
 	Tailscale *checkTailscale
+	// Bonds는 bond마다 slave의 MII 상태와 속도다. Linux에서만 읽는다.
+	Bonds []checkBond
 }
 
 // checkBackup은 마지막 Time Machine 백업이다. Configured가 false면 백업 대상이 없다.
@@ -959,6 +961,16 @@ func checkNetworkResult(facts checkFacts, policy checkPolicy) Result {
 	if len(network.CountersGrown) > 0 {
 		issues.add(StatusWarn, T("check.network.counters", checkCounterInterval.String(), checkNames(network.CountersGrown)))
 		suggest(checkCounterNext(network.CountersGrown[0]))
+	}
+	if down, slow := checkBondIssues(network.Bonds); len(down)+len(slow) > 0 {
+		if len(down) > 0 {
+			issues.add(StatusWarn, T("check.network.bond_slave_down", checkNames(down)))
+		}
+		if len(slow) > 0 {
+			issues.add(StatusWarn, T("check.network.bond_slave_slow", checkNames(slow)))
+		}
+		first, _, _ := strings.Cut(append(down, slow...)[0], ":")
+		suggest("cat /proc/net/bonding/" + first)
 	}
 	now := facts.Now
 	if now.IsZero() {

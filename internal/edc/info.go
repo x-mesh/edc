@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -48,6 +49,9 @@ func runInfo(args []string, version string) int {
 		fmt.Fprintln(os.Stderr, T("cli.usage", infoUsage))
 		return 2
 	}
+	explicitVerbose := false
+	set.Visit(func(flag *flag.Flag) { explicitVerbose = explicitVerbose || flag.Name == "v" || flag.Name == "verbose" })
+	verbose = infoSectionVerbose(sections, verbose, explicitVerbose)
 	want := func(section string) bool { return sections == nil || sections[section] }
 	// 수집기는 서로 의존하지 않는다. 공인 IP 조회와 python shim 확인은 각각 수백 ms가 걸리므로 순서대로 돌리면 시간이 더해진다.
 	var (
@@ -188,6 +192,15 @@ const infoUsage = "edc info [section...] [--public=false] [--timeout 3s] [-v]"
 
 // infoSectionNames는 edc info가 인자로 받는 섹션 이름이다. 순서는 전체 출력의 순서와 같고, 섹션을 고르면 이 순서로 출력한다.
 var infoSectionNames = []string{"system", "network", "disk", "memory", "process", "listen", "limits"}
+
+// infoSectionVerbose는 섹션을 골랐을 때 상세 출력을 기본으로 한다. 섹션을 고른 것은 그 부분을 자세히 보려는 것이고, 출력이
+// 그 섹션으로 좁혀져 길이도 문제가 되지 않는다. 명령줄에서 -v나 --verbose를 직접 주면 그 값을 따르므로 -v=false로 짧게 볼 수 있다.
+func infoSectionVerbose(sections map[string]bool, verbose, explicit bool) bool {
+	if sections == nil || explicit {
+		return verbose
+	}
+	return true
+}
 
 // parseInfoSections는 인자로 받은 섹션 이름을 모은다. 인자가 없으면 nil이고, 전체를 출력한다는 뜻이다.
 func parseInfoSections(args []string) (map[string]bool, error) {

@@ -491,7 +491,8 @@ var commandDocs = []commandDoc{
 		examples: []string{
 			"edc info",
 			"edc info network",
-			"edc info network disk -v",
+			"edc info network disk",
+			"edc info disk -v=false",
 			"edc info --public=false",
 			"edc info -v",
 		},

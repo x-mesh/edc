@@ -386,3 +386,23 @@ func TestParseInfoSections(t *testing.T) {
 		t.Fatalf("unknown section error = %v", err)
 	}
 }
+
+func TestInfoSectionVerbose(t *testing.T) {
+	network := map[string]bool{"network": true}
+	for _, test := range []struct {
+		name              string
+		sections          map[string]bool
+		verbose, explicit bool
+		want              bool
+	}{
+		{"full output stays compact", nil, false, false, false},
+		{"full output with -v", nil, true, true, true},
+		{"section defaults to detail", network, false, false, true},
+		{"section with -v=false", network, false, true, false},
+		{"section with -v", network, true, true, true},
+	} {
+		if got := infoSectionVerbose(test.sections, test.verbose, test.explicit); got != test.want {
+			t.Errorf("%s = %v, want %v", test.name, got, test.want)
+		}
+	}
+}

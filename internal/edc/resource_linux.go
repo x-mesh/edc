@@ -558,7 +558,8 @@ func collectInfoProcesses() ([]topProcess, error) {
 			continue
 		}
 		if stat, valid := parseLinuxProcessStat(pid, string(data)); valid {
-			processes = append(processes, topProcess{PID: pid, Command: stat.Command, RSS: stat.RSSPages * uint64(os.Getpagesize()), Threads: stat.Threads})
+			processes = append(processes, topProcess{PID: pid, PPID: stat.PPID, Command: stat.Command, RSS: stat.RSSPages * uint64(os.Getpagesize()), Threads: stat.Threads,
+				State: stat.State, CPUTime: time.Duration(stat.Ticks) * time.Second / linuxClockTicks})
 		}
 	}
 	if len(processes) == 0 {

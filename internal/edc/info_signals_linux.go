@@ -41,6 +41,7 @@ func collectInfoSignals(verbose bool) infoSignals {
 			return detail
 		}, func(name string) bool { return linuxStandaloneNIC("/sys/class/net", name) })
 		signals.Bonds = readLinuxCheckBonds("/sys/class/net")
+		signals.ThreadStates = readLinuxThreadStates("/proc")
 		if data, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 			signals.IPv6Default = parseLinuxIPv6Default(string(data))
 		}
@@ -363,6 +364,38 @@ func linuxPhysicalDisks(sysBlock string, disks []diskDetails, kernelName func(de
 		}
 	}
 	return physical
+}
+
+// infoStuckThreadRows는 D 상태 thread를 몇 개까지 담을지다. 수는 Counts가 전부 센다.
+const infoStuckThreadRows = 5
+
+// readLinuxThreadStates는 /proc/<pid>/task/<tid>/stat마다 state를 센다. 읽는 사이에 끝난 thread는 건너뛴다.
+func readLinuxThreadStates(proc string) *infoThreadStates {
+	tasks, _ := filepath.Glob(filepath.Join(proc, "[0-9]*", "task", "[0-9]*", "stat"))
+	if len(tasks) == 0 {
+		return nil
+	}
+	states := &infoThreadStates{Counts: map[string]int{}}
+	for _, task := range tasks {
+		data, err := os.ReadFile(task)
+		if err != nil {
+			continue
+		}
+		text := string(data)
+		open, end := strings.IndexByte(text, '('), strings.LastIndexByte(text, ')')
+		fields := strings.Fields(text[min(end+1, len(text)):])
+		if open < 0 || end < open || len(fields) == 0 {
+			continue
+		}
+		state := fields[0]
+		states.Counts[state]++
+		if state == "D" && len(states.Stuck) < infoStuckThreadRows {
+			tid, _ := strconv.Atoi(filepath.Base(filepath.Dir(task)))
+			pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(task)))))
+			states.Stuck = append(states.Stuck, infoStuckThread{PID: pid, TID: tid, Command: text[open+1 : end]})
+		}
+	}
+	return states
 }
 
 // linuxCloudAssetTags는 제조사 이름에 클라우드가 드러나지 않는 곳의 chassis asset tag다. OCI는 sys_vendor를 QEMU로 둔다.

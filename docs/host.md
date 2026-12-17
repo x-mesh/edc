@@ -39,6 +39,8 @@ For each mount, `-v` adds the filesystem type (macOS and Linux) and the inode us
 
 On Linux, `-v` adds memory lines from `/proc/meminfo` and the kernel settings: anonymous and shared memory, unreclaimable slab, page tables, kernel stacks, dirty and writeback pages, committed memory against the commit limit with the overcommit mode, transparent huge pages and static huge pages, swappiness, the use of each NUMA node when there is more than one, and hardware-corrupted memory when it is not zero. The commit limit stops allocations only when the overcommit mode is `strict`.
 
+In the process details, `-v` shows the top 10 processes by RSS, the top 5 by CPU time since start, and the top 5 by thread count. On Linux, it also counts the state of each thread, and lists threads in uninterruptible sleep (D) and zombie processes with their parent. The count uses threads, because the state of a process is the state of its main thread only. A process with one I/O thread in D does not show as D.
+
 `Listening Ports` shows the count of TCP and UDP sockets that wait for connections. A socket on a loopback address adds to the count only. The other sockets show in a list of up to five rows with the port, the address, and the process. Sockets that differ only by address or PID show in one row, as in `edc listen`. If the addresses of a row are wider than the longest single address, the row shows the first address and the number of other addresses, for example `100.83.200.248 +1`. `-v` lists all TCP and UDP sockets. `edc listen` shows the full table. On macOS without root, the list does not include the sockets of other accounts.
 
 Diagnostic support tests process I/O access for the current process and PSI availability. Access to other PIDs can differ.

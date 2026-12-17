@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInfoResourcesRanksRSSWithoutChangingTheProcessList(t *testing.T) {
@@ -18,8 +19,13 @@ func TestInfoResourcesRanksRSSWithoutChangingTheProcessList(t *testing.T) {
 			t.Fatalf("missing %q: %s", want, text)
 		}
 	}
-	if strings.Contains(text, "cpu-heavy") || strings.Contains(text, "\033") || processes[0].PID != 1 {
-		t.Fatalf("only RSS leaders must appear, without color or input mutation: %s", text)
+	if strings.Contains(text, "\033") || processes[0].PID != 1 {
+		t.Fatalf("output must have no color and keep the input order: %s", text)
+	}
+	var compact strings.Builder
+	printInfoProcesses(&compact, processes, nil, nil, false, false)
+	if strings.Contains(compact.String(), "cpu-heavy") || strings.Contains(compact.String(), "Top threads") {
+		t.Fatalf("the short form shows only the three RSS leaders: %s", compact.String())
 	}
 	if strings.Index(text, "memory-heavy") > strings.Index(text, "second") || strings.Index(text, "second") > strings.Index(text, "third") {
 		t.Fatalf("RSS order is incorrect: %s", text)
@@ -403,6 +409,41 @@ func TestInfoSectionVerbose(t *testing.T) {
 	} {
 		if got := infoSectionVerbose(test.sections, test.verbose, test.explicit); got != test.want {
 			t.Errorf("%s = %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+func TestInfoVerboseProcessesShowStatesStuckProcessesAndCPUTime(t *testing.T) {
+	processes := []topProcess{
+		{PID: 1, Command: "systemd", State: "S", RSS: 10 << 20, Threads: 1, CPUTime: 90 * time.Minute},
+		{PID: 2, Command: "kthreadd", State: "S"},
+		{PID: 30, Command: "rcu_gp", State: "I"},
+		{PID: 400, Command: "qemu-kvm", State: "R", RSS: 32 << 30, Threads: 40, CPUTime: 50 * time.Hour},
+		{PID: 501, Command: "nfsd", State: "D", PPID: 2},
+		{PID: 777, Command: "defunct-child", State: "Z", PPID: 400},
+		{PID: 800, Command: "odd", State: "X"},
+	}
+	var output strings.Builder
+	threads := &infoThreadStates{Counts: map[string]int{"R": 1, "S": 2, "I": 1, "D": 7, "Z": 1, "X": 1},
+		Stuck: []infoStuckThread{{PID: 400, TID: 412, Command: "IO iothread1"}, {PID: 501, TID: 501, Command: "nfsd"}}}
+	printInfoProcesses(&output, processes, nil, threads, false, true)
+	text := output.String()
+	for _, want := range []string{
+		"├── Thread states: 1 running · 2 sleeping · 1 idle kernel · 7 uninterruptible (D) · 1 zombie · 1 other\n",
+		"├── Uninterruptible (D) threads · 5 more\n│   PID 400     TID 412     IO iothread1\n│   PID 501     TID 501     nfsd\n",
+		"├── Zombie\n│   PID 777     defunct-child                        parent 400\n",
+		"├── Top CPU time\n│   user + system time since the process started\n│   PID 400     qemu-kvm                                 2d 2h\n│   PID 1       systemd                                 1h 30m\n",
+		"└── Top threads\n    PID 400     qemu-kvm                                    40\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q:\n%s", want, text)
+		}
+	}
+	var unknown strings.Builder
+	printInfoProcesses(&unknown, []topProcess{{PID: 1, Command: "launchd", RSS: 1 << 20}}, nil, nil, false, true)
+	for _, absent := range []string{"Thread states", "Uninterruptible", "Zombie", "Top CPU time", "Top threads"} {
+		if strings.Contains(unknown.String(), absent) {
+			t.Fatalf("%q shown without data:\n%s", absent, unknown.String())
 		}
 	}
 }

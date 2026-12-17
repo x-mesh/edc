@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -176,7 +177,7 @@ func runInfo(args []string, version string) int {
 			case "memory":
 				printInfoMemory(&output, memory, memoryErr, signals, color, verbose)
 			case "process":
-				printInfoProcesses(&output, processes, processErr, color, verbose)
+				printInfoProcesses(&output, processes, processErr, signals.ThreadStates, color, verbose)
 			case "listen":
 				printInfoListen(&output, listen, hidesOtherAccounts, color, verbose)
 			case "limits":
@@ -254,7 +255,7 @@ func infoSwapText(style textStyle, used, total uint64) string {
 
 func printInfoResources(writer io.Writer, memory infoMemory, memoryErr error, signals infoSignals, processes []topProcess, processErr error, capabilities []infoCapability, color, verbose bool) {
 	printInfoMemory(writer, memory, memoryErr, signals, color, verbose)
-	printInfoProcesses(writer, processes, processErr, color, verbose)
+	printInfoProcesses(writer, processes, processErr, signals.ThreadStates, color, verbose)
 	if verbose {
 		printInfoCapabilities(writer, capabilities, color)
 	}
@@ -309,7 +310,7 @@ func printInfoMemory(writer io.Writer, memory infoMemory, memoryErr error, signa
 	}
 }
 
-func printInfoProcesses(writer io.Writer, processes []topProcess, processErr error, color, verbose bool) {
+func printInfoProcesses(writer io.Writer, processes []topProcess, processErr error, threadStates *infoThreadStates, color, verbose bool) {
 	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("Process Snapshot"))
@@ -334,22 +335,132 @@ func printInfoProcesses(writer io.Writer, processes []topProcess, processErr err
 			line += style.kv("Threads", style.dim("unavailable"))
 		}
 		style.tree(writer, "├──", line)
-		style.tree(writer, "└──", style.dim("Top RSS"))
+		var groups []infoProcessGroup
 		if verbose {
-			style.line(writer, style.dim("    Resident memory; shared pages can appear in multiple processes."))
-		}
-		ordered := append([]topProcess(nil), processes...)
-		sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].RSS > ordered[j].RSS })
-		for _, process := range ordered[:min(3, len(ordered))] {
-			rss := style.paint(fmt.Sprintf("%9s", infoProcessSize(process.RSS)), richSizeColor(int64(process.RSS)))
-			nameWidth := 36
-			if style.width > 0 {
-				nameWidth = max(8, style.width-27)
+			if states := infoThreadStateLine(style, threadStates); states != "" {
+				style.tree(writer, "├──", style.kv("Thread states", states))
 			}
-			name := liveCell(ansi.Truncate(topProcessName(process.Command, 4096), nameWidth, "…"), nameWidth)
-			style.write(writer, "    ", "    ", style.dim("PID")+" "+fmt.Sprintf("%-7d ", process.PID)+name+" "+rss)
+			if threadStates != nil && len(threadStates.Stuck) > 0 {
+				title := "Uninterruptible (D) threads"
+				if more := threadStates.Counts["D"] - len(threadStates.Stuck); more > 0 {
+					title += fmt.Sprintf(" · %d more", more)
+				}
+				style.tree(writer, "├──", style.dim(title))
+				for _, thread := range threadStates.Stuck {
+					style.line(writer, style.dim("│   PID")+" "+fmt.Sprintf("%-7d ", thread.PID)+style.dim("TID")+" "+fmt.Sprintf("%-7d ", thread.TID)+thread.Command)
+				}
+			}
+			groups = append(groups, infoZombieGroup(processes))
+		}
+		rows := 3
+		if verbose {
+			rows = 10
+		}
+		groups = append(groups, infoProcessGroup{title: "Top RSS", processes: infoTopProcesses(processes, rows, func(process topProcess) uint64 { return process.RSS }),
+			value: func(process topProcess) string {
+				return style.paint(fmt.Sprintf("%9s", infoProcessSize(process.RSS)), richSizeColor(int64(process.RSS)))
+			}})
+		if verbose {
+			groups[len(groups)-1].note = "Resident memory; shared pages can appear in multiple processes."
+			groups = append(groups,
+				infoProcessGroup{title: "Top CPU time", note: "user + system time since the process started",
+					processes: infoTopProcesses(processes, 5, func(process topProcess) uint64 { return uint64(process.CPUTime) }),
+					value:     func(process topProcess) string { return fmt.Sprintf("%9s", svcFormatUptime(process.CPUTime)) }},
+				infoProcessGroup{title: "Top threads", processes: infoTopProcesses(processes, 5, func(process topProcess) uint64 { return uint64(process.Threads) }),
+					value: func(process topProcess) string { return fmt.Sprintf("%9d", process.Threads) }})
+		}
+		var shown []infoProcessGroup
+		for _, group := range groups {
+			if len(group.processes) > 0 {
+				shown = append(shown, group)
+			}
+		}
+		for index, group := range shown {
+			branch, indent := "├──", "│   "
+			if index == len(shown)-1 {
+				branch, indent = "└──", "    "
+			}
+			style.tree(writer, branch, style.dim(group.title))
+			if group.note != "" {
+				style.line(writer, style.dim(indent+group.note))
+			}
+			for _, process := range group.processes {
+				nameWidth := 36
+				if style.width > 0 {
+					nameWidth = max(8, style.width-27)
+				}
+				name := liveCell(ansi.Truncate(topProcessName(process.Command, 4096), nameWidth, "…"), nameWidth)
+				// D 목록처럼 값이 없는 줄은 이름 칸의 공백을 끝에 남기지 않는다.
+				style.write(writer, indent, indent, strings.TrimRight(style.dim("PID")+" "+fmt.Sprintf("%-7d ", process.PID)+name+" "+group.value(process), " "))
+			}
 		}
 	}
+}
+
+// infoProcessGroup은 Process Snapshot 아래의 목록 하나다. 고른 process가 없으면 제목도 쓰지 않는다.
+type infoProcessGroup struct {
+	title, note string
+	processes   []topProcess
+	value       func(topProcess) string
+}
+
+// infoTopProcesses는 key가 큰 순서로 limit개를 고른다. key가 0인 process는 값을 모르거나 해당이 없으므로 뺀다.
+func infoTopProcesses(processes []topProcess, limit int, key func(topProcess) uint64) []topProcess {
+	var ordered []topProcess
+	for _, process := range processes {
+		if key(process) > 0 {
+			ordered = append(ordered, process)
+		}
+	}
+	sort.SliceStable(ordered, func(i, j int) bool { return key(ordered[i]) > key(ordered[j]) })
+	return ordered[:min(limit, len(ordered))]
+}
+
+// infoProcessStateNames는 Linux thread state 문자를 사람이 읽는 이름으로 바꾼다. 출력 순서도 이 순서다.
+var infoProcessStateNames = []struct{ code, name string }{
+	{"R", "running"}, {"S", "sleeping"}, {"I", "idle kernel"}, {"D", "uninterruptible (D)"}, {"Z", "zombie"}, {"T", "stopped"}, {"t", "traced"},
+}
+
+// infoThreadStateLine은 state별 thread 수다. 세지 못했으면 빈 문자열이다. D와 zombie는 경고색으로 쓴다.
+func infoThreadStateLine(style infoStyle, threads *infoThreadStates) string {
+	if threads == nil || len(threads.Counts) == 0 {
+		return ""
+	}
+	counts := maps.Clone(threads.Counts)
+	var parts []string
+	for _, state := range infoProcessStateNames {
+		if counts[state.code] == 0 {
+			continue
+		}
+		text := fmt.Sprintf("%d %s", counts[state.code], state.name)
+		if state.code == "D" || state.code == "Z" {
+			text = style.warn(text)
+		}
+		parts = append(parts, text)
+		delete(counts, state.code)
+	}
+	// 위 목록에 없는 state(X, W 등)는 합쳐서 센다.
+	other := 0
+	for _, count := range counts {
+		other += count
+	}
+	if other > 0 {
+		parts = append(parts, fmt.Sprintf("%d other", other))
+	}
+	return strings.Join(parts, style.dim(" · "))
+}
+
+// infoZombieGroup은 zombie process 목록이다. zombie는 부모가 거두지 않은 process라 PID를 차지하고, 부모를 고쳐야 사라진다.
+func infoZombieGroup(processes []topProcess) infoProcessGroup {
+	var zombies []topProcess
+	for _, process := range processes {
+		if process.State == "Z" {
+			zombies = append(zombies, process)
+		}
+	}
+	sort.SliceStable(zombies, func(i, j int) bool { return zombies[i].PID < zombies[j].PID })
+	return infoProcessGroup{title: "Zombie", processes: zombies[:min(5, len(zombies))],
+		value: func(process topProcess) string { return fmt.Sprintf("parent %d", process.PPID) }}
 }
 
 // printInfoCapabilities는 -v에서만 보이는 진단 도구 지원 여부다. 섹션을 고르면 system에 붙는다.

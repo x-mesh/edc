@@ -266,3 +266,32 @@ func TestParseLinuxMountTypes(t *testing.T) {
 		t.Fatalf("types = %v", types)
 	}
 }
+
+func TestReadLinuxThreadStatesCountsEveryThread(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, value string) {
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// qemu의 main thread는 S이고 vCPU thread는 R, I/O thread 하나는 D다. comm에 공백과 괄호가 있어도 마지막 ')' 뒤를 읽는다.
+	write("400/task/400/stat", "400 (qemu-kvm) S 1 400 400 0")
+	write("400/task/410/stat", "410 (CPU 0/KVM) R 1 400 400 0")
+	write("400/task/412/stat", "412 (IO (iothread1)) D 1 400 400 0")
+	write("501/task/501/stat", "501 (nfsd) D 2 0 0 0")
+	write("777/task/777/stat", "777 (defunct) Z 400 0 0 0")
+	write("self/task/1/stat", "1 (ignored) R 0 0 0 0")
+	got := readLinuxThreadStates(root)
+	want := &infoThreadStates{Counts: map[string]int{"S": 1, "R": 1, "D": 2, "Z": 1},
+		Stuck: []infoStuckThread{{PID: 400, TID: 412, Command: "IO (iothread1)"}, {PID: 501, TID: 501, Command: "nfsd"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("thread states = %+v, want %+v", got, want)
+	}
+	if readLinuxThreadStates(t.TempDir()) != nil {
+		t.Fatal("no tasks should give nil")
+	}
+}

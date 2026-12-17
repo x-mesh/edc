@@ -32,6 +32,8 @@ type infoSignals struct {
 	Interfaces []infoInterface
 	// PhysicalDisks는 물리 디스크와 그 위에 있는 마운트다. Linux에서만 -v일 때 채운다.
 	PhysicalDisks []infoPhysicalDisk
+	// ThreadStates는 thread별 state 수와 D 상태 thread다. Linux에서만 -v일 때 채운다.
+	ThreadStates *infoThreadStates
 	// Bonds는 bond마다 slave별 속도와 상태다. Linux에서만 채운다.
 	Bonds       []checkBond
 	IPv6Default string
@@ -436,4 +438,17 @@ type infoPhysicalDisk struct {
 	Name, Kind, Model string
 	Size              uint64
 	Mounts            []string
+}
+
+// infoThreadStates는 모든 thread의 state 수다. /proc/<pid>/stat의 state는 main thread 하나의 것이라, vCPU thread가 도는
+// qemu도 main thread가 기다리면 S로 보이고 I/O thread만 D인 process도 놓친다. 그래서 task마다 센다.
+type infoThreadStates struct {
+	Counts map[string]int
+	// Stuck은 D 상태 thread다. 앞의 몇 개만 담고, Counts["D"]가 전체 수다.
+	Stuck []infoStuckThread
+}
+
+type infoStuckThread struct {
+	PID, TID int
+	Command  string
 }

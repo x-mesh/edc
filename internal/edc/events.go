@@ -178,8 +178,9 @@ var (
 		regexp.MustCompile(`()forced readonly`),
 		regexp.MustCompile(`()Filesystem has been shut down`),
 	}
-	eventsLinkNIC   = regexp.MustCompile(`(\S+):? NIC Link is (Up|Down)`)
-	eventsLinkPlain = regexp.MustCompile(`(\S+): Link is (Up|Down)`)
+	// tg3처럼 상태를 소문자로 쓰는 드라이버가 있다("em3: Link is down", "Link is up at 100 Mbps").
+	eventsLinkNIC   = regexp.MustCompile(`(\S+):? NIC Link is (Up|Down|up|down)`)
+	eventsLinkPlain = regexp.MustCompile(`(\S+): Link is (Up|Down|up|down)`)
 	eventsLinkReady = regexp.MustCompile(`(\S+): link becomes ready`)
 	// comm에 콜론이 들어가도(kworker/u8:3) 탐욕 매칭이 마지막 콜론을 pid 앞으로 둔다.
 	eventsHungTaskLine    = regexp.MustCompile(`INFO: task (\S+):(\d+) blocked for more than (\d+) seconds`)
@@ -523,7 +524,7 @@ func matchKernelLine(line kernelLine, cgroups map[string]string) (eventsSignal, 
 	}
 	for _, pattern := range []*regexp.Regexp{eventsLinkNIC, eventsLinkPlain} {
 		if match := pattern.FindStringSubmatch(message); match != nil {
-			return linkSignal(signal, match[1], match[2] == "Up"), true
+			return linkSignal(signal, match[1], strings.EqualFold(match[2], "up")), true
 		}
 	}
 	if match := eventsLinkReady.FindStringSubmatch(message); match != nil {

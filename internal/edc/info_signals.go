@@ -30,6 +30,8 @@ type infoSignals struct {
 
 	// 아래는 -v에서만 읽는다.
 	Interfaces []infoInterface
+	// PhysicalDisks는 물리 디스크와 그 위에 있는 마운트다. Linux에서만 -v일 때 채운다.
+	PhysicalDisks []infoPhysicalDisk
 	// Bonds는 bond마다 slave별 속도와 상태다. Linux에서만 채운다.
 	Bonds       []checkBond
 	IPv6Default string
@@ -65,8 +67,8 @@ type infoDNS struct {
 type diskSignal struct {
 	ReadOnly                bool
 	InodesUsed, InodesTotal uint64
-	// Options는 -v에서 보여 주는 마운트 옵션이다.
-	Options string
+	// Options와 FSType은 -v에서 보여 주는 마운트 옵션과 파일시스템 종류다. FSType은 Linux에서만 채운다.
+	Options, FSType string
 	// DeletedOpen은 지워졌지만 process가 아직 열고 있는 파일이다. du에는 보이지 않는데 df에는 잡히는 공간이다.
 	DeletedOpen deletedOpenSummary
 }
@@ -426,4 +428,12 @@ func diskSignalSuffix(signal diskSignal) string {
 		return ""
 	}
 	return "  (" + strings.Join(parts, " · ") + ")"
+}
+
+// infoPhysicalDisk는 물리 디스크 하나다. Kind는 커널의 rotational 값으로 정한 SSD나 HDD다. RAID 컨트롤러가 만든 가상 디스크는
+// 컨트롤러가 알려 주는 값이라 실제 매체와 다를 수 있다. Mounts는 파티션, LVM, multipath를 거쳐 이 디스크 위에 놓인 마운트다.
+type infoPhysicalDisk struct {
+	Name, Kind, Model string
+	Size              uint64
+	Mounts            []string
 }

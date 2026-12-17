@@ -2,6 +2,7 @@ package edc
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,6 +71,7 @@ func runInfo(args []string, version string) int {
 		publicIP, pythonVersion                               string
 		signals                                               infoSignals
 		diskSignals                                           map[string]diskSignal
+		physicalDisks                                         []infoPhysicalDisk
 	)
 	// 섹션을 고르면 그 섹션에 쓰는 수집기만 돌린다. host 정보는 swap과 CPU 수를 다른 섹션도 써서 늘 읽는다.
 	collectors.Go(func() { details, hostErr = collectHostDetails() })
@@ -88,6 +90,9 @@ func runInfo(args []string, version string) int {
 		collectors.Go(func() {
 			disks, diskErr = collectDisks()
 			diskSignals = collectDiskSignals(disks, verbose)
+			if verbose {
+				physicalDisks = collectPhysicalDisks(disks)
+			}
 		})
 	}
 	collectors.Go(func() { signals = collectInfoSignals(verbose) })
@@ -129,7 +134,7 @@ func runInfo(args []string, version string) int {
 		return 1
 	}
 	details.PythonVersion = pythonVersion
-	signals.Disks = diskSignals
+	signals.Disks, signals.PhysicalDisks = diskSignals, physicalDisks
 	// 조회는 기본 동작이므로 실패해도 줄만 빼고 진단은 계속한다. 원인은 -v로 본다.
 	if verbose {
 		for _, err := range []error{publicIPErr, publicErr} {
@@ -167,6 +172,7 @@ func runInfo(args []string, version string) int {
 				printInfoNetwork(&output, interfaces, public, signals, color, verbose)
 			case "disk":
 				printDiskUsage(&output, disks, signals.Disks, color, verbose)
+				printInfoPhysicalDisks(&output, signals.PhysicalDisks, color)
 			case "memory":
 				printInfoMemory(&output, memory, memoryErr, signals, color, verbose)
 			case "process":
@@ -498,6 +504,34 @@ func printInfo(writer io.Writer, version string, details hostDetails, interfaces
 	printInfoSystem(writer, details, signals, color, verbose)
 	printInfoNetwork(writer, interfaces, public, signals, color, verbose)
 	printDiskUsage(writer, disks, signals.Disks, color, verbose)
+	printInfoPhysicalDisks(writer, signals.PhysicalDisks, color)
+}
+
+// printInfoPhysicalDisks는 물리 디스크마다 크기, 종류, 모델을 쓰고 그 아래에 디스크 위의 마운트를 쓴다. 디스크가 없으면 아무것도
+// 쓰지 않는다. 마운트 목록만으로는 LVM이나 multipath 아래의 실제 디스크가 보이지 않는다.
+func printInfoPhysicalDisks(writer io.Writer, disks []infoPhysicalDisk, color bool) {
+	if len(disks) == 0 {
+		return
+	}
+	style := newInfoStyle(color)
+	fmt.Fprintln(writer)
+	style.line(writer, style.heading("💽 Physical Disks"))
+	for index, disk := range disks {
+		branch, indent := "├──", "│   "
+		if index == len(disks)-1 {
+			branch, indent = "└──", "    "
+		}
+		parts := []string{formatBytes(disk.Size)}
+		for _, part := range []string{disk.Kind, disk.Model} {
+			if part != "" {
+				parts = append(parts, part)
+			}
+		}
+		style.tree(writer, branch, style.kv(fmt.Sprintf("%-10s", disk.Name), strings.Join(parts, style.dim(" · "))))
+		if len(disk.Mounts) > 0 {
+			style.write(writer, indent, indent, style.kv("mounts", strings.Join(disk.Mounts, ", ")))
+		}
+	}
 }
 
 // 아래 섹션 출력은 모두 빈 줄로 시작한다. 이어서 출력하면 섹션 사이가 한 줄씩 띄워진다.
@@ -801,6 +835,9 @@ func printDiskUsageStyled(writer io.Writer, disks []diskDetails, signals map[str
 		if count := shared[disk.Mount]; count > 1 {
 			device += style.dim(fmt.Sprintf(" · %d mounts", count))
 		}
+		if verbose {
+			device += infoDiskFilesystem(style, disk, signals[disk.Mount])
+		}
 		style.write(writer, indent, indent, device)
 		// 마운트 옵션은 -v에서만 읽으므로 기본 출력에서는 비어 있다.
 		if options := signals[disk.Mount].Options; options != "" {
@@ -820,6 +857,18 @@ func printDiskUsageStyled(writer io.Writer, disks []diskDetails, signals map[str
 		}
 		style.line(writer, style.dim(fmt.Sprintf("    %d %s hidden · edc disk check", images, noun)))
 	}
+}
+
+// infoDiskFilesystem은 -v의 Device 줄 뒤에 붙는 파일시스템 종류와 inode 사용률이다. 기본 출력은 inode가 경고 수준일 때만 보인다.
+func infoDiskFilesystem(style infoStyle, disk diskDetails, signal diskSignal) string {
+	text := ""
+	if fsType := cmp.Or(disk.FSType, signal.FSType); fsType != "" {
+		text += style.dim(" · ") + fsType
+	}
+	if signal.InodesTotal > 0 {
+		text += style.dim(" · ") + fmt.Sprintf("inodes %.1f%%", float64(signal.InodesUsed)/float64(signal.InodesTotal)*100)
+	}
+	return text
 }
 
 func countDiskImages(disks []diskDetails) int {

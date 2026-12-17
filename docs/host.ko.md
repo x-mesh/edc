@@ -27,6 +27,8 @@ Local IP 줄마다 인터페이스의 링크 속도를 `10 Gb/s`처럼 붙입니
 
 `-v`는 시스템 전체의 열린 파일 수, IPv6 기본 경로(Linux), 인터페이스별 MTU·MAC·링크 속도와 duplex·IPv6 주소, 마운트 옵션을 더합니다. 인터페이스는 IPv4 주소나 링크 로컬이 아닌 IPv6 주소를 가진 것만 보여 줍니다. Linux에서는 링크가 올라와 있고 bond, bridge, VLAN에 속하지 않은 NIC도 주소가 없으면 줄 끝에 `no address`를 붙여 보여 줍니다. Linux의 `-v`는 bond마다 모드와 속도를 쓰고, 그 아래에 slave별 속도를 씁니다. active-backup 모드에서는 slave마다 `active`나 `backup`을 붙이고, MII 상태가 `up`이 아닌 slave에는 그 상태를 붙입니다.
 
+`-v`는 마운트마다 Device 줄에 파일시스템 종류(macOS·Linux)와 inode 사용률을 붙입니다. Linux에서는 마운트 목록 뒤에 Physical Disks 블록이 나옵니다. 디스크마다 크기, `SSD`나 `HDD`, 모델을 쓰고, 파티션·LVM·multipath를 거쳐 그 디스크 위에 놓인 마운트를 씁니다. `SSD`와 `HDD`는 커널의 rotational 값으로 정합니다. RAID 컨트롤러가 만든 가상 디스크는 컨트롤러가 이 값을 정하므로 실제 매체와 다를 수 있습니다. 광학 드라이브는 나오지 않습니다.
+
 `Listening Ports`는 연결을 기다리는 TCP·UDP 소켓의 수를 표시합니다. loopback 주소에 바인드한 소켓은 개수에만 포함하고, 나머지는 포트·주소·프로세스를 최대 5줄까지 나열합니다. 주소나 PID만 다른 소켓은 `edc listen`처럼 한 줄로 묶습니다. 묶은 주소가 가장 긴 주소 하나보다 넓으면 `100.83.200.248 +1`처럼 첫 주소와 나머지 주소 수를 보여 줍니다. `-v`는 TCP·UDP 소켓을 모두 나열하며, 전체 표는 `edc listen`으로 봅니다. macOS에서 root가 아니면 다른 계정의 소켓은 목록에 나오지 않습니다.
 
 기본 출력은 관련 값을 한 행에 묶습니다. `-v`를 주면 긴 커널 정보, 메모리 계산 기준, 공유 page 주의사항, Python 버전도 표시합니다. Python 버전 확인은 pyenv 같은 shim을 거치면 수백 ms가 걸리므로 기본 출력에서는 하지 않습니다.

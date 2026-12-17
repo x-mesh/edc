@@ -279,3 +279,33 @@ func TestInfoVerboseNetworkShowsBondSlaves(t *testing.T) {
 		t.Fatalf("compact output shows bonds:\n%s", compact.String())
 	}
 }
+
+func TestInfoVerboseDiskShowsFilesystemAndPhysicalDisks(t *testing.T) {
+	disks := []diskDetails{{Mount: "/", Device: "/dev/mapper/onn-root", Total: 100 << 30, Used: 10 << 30, Percent: 10}}
+	signals := map[string]diskSignal{"/": {FSType: "ext4", InodesUsed: 21, InodesTotal: 1000}}
+	var verbose, compact bytes.Buffer
+	printDiskUsage(&verbose, disks, signals, false, true)
+	printDiskUsage(&compact, disks, signals, false, false)
+	if !strings.Contains(verbose.String(), "Device: /dev/mapper/onn-root · ext4 · inodes 2.1%\n") {
+		t.Fatalf("verbose disk =\n%s", verbose.String())
+	}
+	if strings.Contains(compact.String(), "ext4") || strings.Contains(compact.String(), "inodes") {
+		t.Fatalf("compact disk shows filesystem details:\n%s", compact.String())
+	}
+	var physical bytes.Buffer
+	printInfoPhysicalDisks(&physical, []infoPhysicalDisk{
+		{Name: "sda", Kind: "HDD", Model: "DELL PERC H730P Mini", Size: 299 << 30, Mounts: []string{"/", "/boot"}},
+		{Name: "sdc", Size: 1 << 40},
+	}, false)
+	want := "\n💽 Physical Disks\n" +
+		"├── sda       : 299.00 GB · HDD · DELL PERC H730P Mini\n" +
+		"│   mounts: /, /boot\n" +
+		"└── sdc       : 1.00 TB\n"
+	if physical.String() != want {
+		t.Fatalf("physical =\n%q\nwant\n%q", physical.String(), want)
+	}
+	var none bytes.Buffer
+	if printInfoPhysicalDisks(&none, nil, false); none.Len() != 0 {
+		t.Fatalf("no disks printed %q", none.String())
+	}
+}

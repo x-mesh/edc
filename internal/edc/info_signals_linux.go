@@ -209,17 +209,18 @@ func parseLinuxFileNr(input string) *infoFileHandles {
 }
 
 func collectDiskSignals(disks []diskDetails, verbose bool) map[string]diskSignal {
-	var options map[string]string
+	var options, types map[string]string
 	if verbose {
 		if data, err := os.ReadFile("/proc/self/mounts"); err == nil {
 			options = parseLinuxMountOptions(string(data))
+			types = parseLinuxMountTypes(string(data))
 		}
 	}
 	signals := map[string]diskSignal{}
 	deleted := scanDeletedOpen("/proc", linuxDeletedOpenStat, infoDeletedOpenFDLimit)
 	for _, disk := range visibleDisks(disks) {
 		if signal, ok := statfsDiskSignal(disk.Mount); ok {
-			signal.Options = options[disk.Mount]
+			signal.Options, signal.FSType = options[disk.Mount], types[disk.Mount]
 			if dev, ok := mountDevice(disk.Mount); ok && deleted[dev] != nil {
 				signal.DeletedOpen = *deleted[dev]
 			}
@@ -260,6 +261,108 @@ func parseLinuxMountOptions(input string) map[string]string {
 		}
 	}
 	return options
+}
+
+// parseLinuxMountTypes는 /proc/self/mounts에서 마운트 지점마다 파일시스템 종류를 읽는다.
+func parseLinuxMountTypes(input string) map[string]string {
+	types := map[string]string{}
+	for _, line := range strings.Split(input, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 {
+			types[unescapeMountField(fields[1])] = fields[2]
+		}
+	}
+	return types
+}
+
+func collectPhysicalDisks(disks []diskDetails) []infoPhysicalDisk {
+	return linuxPhysicalDisks("/sys/block", visibleDisks(disks), func(device string) string {
+		// /dev/mapper/onn-var는 /dev/dm-10을 가리킨다. 커널 이름을 알아야 /sys/block에서 찾을 수 있다.
+		if resolved, err := filepath.EvalSymlinks(device); err == nil {
+			device = resolved
+		}
+		return filepath.Base(device)
+	})
+}
+
+// linuxPhysicalDisks는 /sys/block에서 device 링크가 있고 크기가 0이 아닌 디스크를 고르고, 광학 드라이브는 뺀다. dm, md, loop, zram은 device 링크가
+// 없어 빠진다. 마운트는 장치의 커널 이름에서 시작해 파티션이면 부모 디스크로, dm이나 md면 slaves로 내려가 닿은 디스크에 붙인다.
+func linuxPhysicalDisks(sysBlock string, disks []diskDetails, kernelName func(device string) string) []infoPhysicalDisk {
+	entries, err := os.ReadDir(sysBlock)
+	if err != nil {
+		return nil
+	}
+	read := func(parts ...string) string {
+		data, _ := os.ReadFile(filepath.Join(append([]string{sysBlock}, parts...)...))
+		return strings.TrimSpace(string(data))
+	}
+	parent := map[string]string{}
+	var physical []infoPhysicalDisk
+	index := map[string]int{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if children, err := os.ReadDir(filepath.Join(sysBlock, name)); err == nil {
+			for _, child := range children {
+				if _, err := os.Stat(filepath.Join(sysBlock, name, child.Name(), "partition")); err == nil {
+					parent[child.Name()] = name
+				}
+			}
+		}
+		if _, err := os.Stat(filepath.Join(sysBlock, name, "device")); err != nil {
+			continue
+		}
+		// SCSI type 5는 광학 드라이브다. 미디어가 없어도 1 GB 가까운 크기를 보고하므로 디스크로 보지 않는다.
+		if read(name, "device", "type") == "5" {
+			continue
+		}
+		sectors, err := strconv.ParseUint(read(name, "size"), 10, 64)
+		if err != nil || sectors == 0 {
+			continue
+		}
+		disk := infoPhysicalDisk{Name: name, Size: sectors * 512}
+		switch read(name, "queue", "rotational") {
+		case "0":
+			disk.Kind = "SSD"
+		case "1":
+			disk.Kind = "HDD"
+		}
+		vendor := read(name, "device", "vendor")
+		// SATA 디스크는 vendor가 모두 ATA라 구분에 쓸모가 없다.
+		if vendor == "ATA" {
+			vendor = ""
+		}
+		disk.Model = strings.TrimSpace(vendor + " " + read(name, "device", "model"))
+		index[name] = len(physical)
+		physical = append(physical, disk)
+	}
+	var leaves func(name string, depth int) []string
+	leaves = func(name string, depth int) []string {
+		if disk, ok := parent[name]; ok {
+			name = disk
+		}
+		if _, ok := index[name]; ok || depth >= linuxLinkMaxDepth*2 {
+			return []string{name}
+		}
+		slaves, _ := os.ReadDir(filepath.Join(sysBlock, name, "slaves"))
+		var found []string
+		for _, slave := range slaves {
+			found = append(found, leaves(slave.Name(), depth+1)...)
+		}
+		return found
+	}
+	for _, disk := range disks {
+		if !strings.HasPrefix(disk.Device, "/dev/") {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, leaf := range leaves(kernelName(disk.Device), 0) {
+			if position, ok := index[leaf]; ok && !seen[leaf] {
+				seen[leaf] = true
+				physical[position].Mounts = append(physical[position].Mounts, disk.Mount)
+			}
+		}
+	}
+	return physical
 }
 
 // linuxCloudAssetTags는 제조사 이름에 클라우드가 드러나지 않는 곳의 chassis asset tag다. OCI는 sys_vendor를 QEMU로 둔다.

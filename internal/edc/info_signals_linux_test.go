@@ -5,6 +5,7 @@ package edc
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -195,5 +196,73 @@ func TestReadLinuxLinkFollowsBridgeVLANAndBond(t *testing.T) {
 		if brief != want[0] || detail != want[1] {
 			t.Fatalf("%s = %q / %q, want %q / %q", name, brief, detail, want[0], want[1])
 		}
+	}
+}
+
+// 20.20.0.10의 구성이다. /는 sda3 위의 LVM thin pool에, /datastore는 nvme0n1 위의 multipath에, /boot는 sda2에 있다.
+// sdb는 크기가 0인 가상 floppy이고, sr0은 광학 드라이브이며, dm 장치는 device 링크가 없어 물리 디스크가 아니다.
+func TestLinuxPhysicalDisksFollowPartitionsLVMAndMultipath(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, value string) {
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	disk := func(name, sectors, rotational, vendor, model string) {
+		write(name+"/size", sectors)
+		write(name+"/queue/rotational", rotational)
+		write(name+"/device/model", model)
+		if vendor != "" {
+			write(name+"/device/vendor", vendor)
+		}
+	}
+	slaves := func(name string, names ...string) {
+		write(name+"/size", "100")
+		for _, slave := range names {
+			write(name+"/slaves/"+slave+"/.keep", "")
+		}
+	}
+	disk("sda", "584843264", "1", "DELL", "PERC H730P Mini")
+	write("sda/sda2/partition", "2")
+	write("sda/sda3/partition", "3")
+	disk("nvme0n1", "7814037168", "0", "", "INTEL SSDPEDKE040T7")
+	disk("sdb", "0", "1", "Linux", "Virtual Floppy")
+	disk("sdc", "1000", "0", "ATA", "Samsung SSD 870")
+	disk("sr0", "2097151", "1", "HL-DT-ST", "DVD+-RW GU90N")
+	write("sr0/device/type", "5")
+	write("sda/device/type", "0")
+	slaves("dm-0", "sda3")
+	slaves("dm-1", "sda3")
+	slaves("dm-2", "dm-0", "dm-1")
+	slaves("dm-3", "dm-2")
+	slaves("dm-5", "nvme0n1")
+	slaves("dm-6", "dm-5")
+
+	disks := []diskDetails{
+		{Mount: "/", Device: "/dev/mapper/onn-root"},
+		{Mount: "/boot", Device: "/dev/sda2"},
+		{Mount: "/datastore", Device: "/dev/mapper/eui.0100p1"},
+		{Mount: "/mnt/nfs", Device: "10.50.249.10:/nfs_vol"},
+	}
+	names := map[string]string{"/dev/mapper/onn-root": "dm-3", "/dev/sda2": "sda2", "/dev/mapper/eui.0100p1": "dm-6"}
+	got := linuxPhysicalDisks(root, disks, func(device string) string { return names[device] })
+	want := []infoPhysicalDisk{
+		{Name: "nvme0n1", Kind: "SSD", Model: "INTEL SSDPEDKE040T7", Size: 7814037168 * 512, Mounts: []string{"/datastore"}},
+		{Name: "sda", Kind: "HDD", Model: "DELL PERC H730P Mini", Size: 584843264 * 512, Mounts: []string{"/", "/boot"}},
+		{Name: "sdc", Kind: "SSD", Model: "Samsung SSD 870", Size: 1000 * 512},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("physical disks =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+func TestParseLinuxMountTypes(t *testing.T) {
+	types := parseLinuxMountTypes("/dev/sda3 / ext4 rw 0 0\nnas:/vol /mnt/my\\040nfs nfs4 rw 0 0\n")
+	if types["/"] != "ext4" || types["/mnt/my nfs"] != "nfs4" {
+		t.Fatalf("types = %v", types)
 	}
 }

@@ -29,7 +29,9 @@ type infoSignals struct {
 	LinkSpeeds map[string]string
 
 	// 아래는 -v에서만 읽는다.
-	Interfaces  []infoInterface
+	Interfaces []infoInterface
+	// Bonds는 bond마다 slave별 속도와 상태다. Linux에서만 채운다.
+	Bonds       []checkBond
 	IPv6Default string
 	FileHandles *infoFileHandles
 }

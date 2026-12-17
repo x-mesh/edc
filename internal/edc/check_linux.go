@@ -154,7 +154,8 @@ func readCheckNetwork(ctx context.Context) checkNetwork {
 	return network
 }
 
-// readLinuxCheckBonds는 bond마다 bonding/slaves에 적힌 slave의 mii_status와 speed를 읽는다. root가 필요 없다.
+// readLinuxCheckBonds는 bond마다 모드, 활성 slave, 속도와 bonding/slaves에 적힌 slave의 mii_status와 speed를 읽는다.
+// root가 필요 없다. edc info -v의 Bonds도 이 값을 쓴다.
 func readLinuxCheckBonds(classNet string) []checkBond {
 	lists, _ := filepath.Glob(filepath.Join(classNet, "*", "bonding", "slaves"))
 	read := func(path string) string {
@@ -163,7 +164,15 @@ func readLinuxCheckBonds(classNet string) []checkBond {
 	}
 	var bonds []checkBond
 	for _, list := range lists {
-		bond := checkBond{Name: filepath.Base(filepath.Dir(filepath.Dir(list)))}
+		directory := filepath.Dir(filepath.Dir(list))
+		bond := checkBond{Name: filepath.Base(directory), Active: read(filepath.Join(directory, "bonding", "active_slave"))}
+		// mode 파일은 "active-backup 1"처럼 이름 뒤에 번호가 붙는다.
+		if fields := strings.Fields(read(filepath.Join(directory, "bonding", "mode"))); len(fields) > 0 {
+			bond.Mode = fields[0]
+		}
+		if mbps, err := strconv.Atoi(read(filepath.Join(directory, "speed"))); err == nil && mbps > 0 {
+			bond.Mbps = mbps
+		}
 		for _, name := range strings.Fields(read(list)) {
 			directory := filepath.Join(classNet, name)
 			slave := checkBondSlave{Name: name, MII: read(filepath.Join(directory, "bonding_slave", "mii_status"))}

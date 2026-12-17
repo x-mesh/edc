@@ -25,7 +25,7 @@
 
 Local IP 줄마다 인터페이스의 링크 속도를 `10 Gb/s`처럼 붙입니다. Linux에서 NIC와 bond는 자기 속도를 보여 줍니다. bridge와 VLAN은 uplink의 속도를 알려 주지 않으므로 `lower_*` 링크를 따라 bond나 NIC까지 내려가 `2 Gb/s via bond0`처럼 적습니다. VM 탭, veth, vxlan에는 속도를 붙이지 않습니다. macOS에서는 `SIOCGIFMEDIA` ioctl로 Ethernet 포트의 속도를 읽고, Wi-Fi에는 붙이지 않습니다.
 
-`-v`는 시스템 전체의 열린 파일 수, IPv6 기본 경로(Linux), 인터페이스별 MTU·MAC·링크 속도와 duplex·IPv6 주소, 마운트 옵션을 더합니다. 인터페이스는 IPv4 주소나 링크 로컬이 아닌 IPv6 주소를 가진 것만 보여 줍니다. Linux에서는 링크가 올라와 있고 bond, bridge, VLAN에 속하지 않은 NIC도 주소가 없으면 줄 끝에 `no address`를 붙여 보여 줍니다.
+`-v`는 시스템 전체의 열린 파일 수, IPv6 기본 경로(Linux), 인터페이스별 MTU·MAC·링크 속도와 duplex·IPv6 주소, 마운트 옵션을 더합니다. 인터페이스는 IPv4 주소나 링크 로컬이 아닌 IPv6 주소를 가진 것만 보여 줍니다. Linux에서는 링크가 올라와 있고 bond, bridge, VLAN에 속하지 않은 NIC도 주소가 없으면 줄 끝에 `no address`를 붙여 보여 줍니다. Linux의 `-v`는 bond마다 모드와 속도를 쓰고, 그 아래에 slave별 속도를 씁니다. active-backup 모드에서는 slave마다 `active`나 `backup`을 붙이고, MII 상태가 `up`이 아닌 slave에는 그 상태를 붙입니다.
 
 `Listening Ports`는 연결을 기다리는 TCP·UDP 소켓의 수를 표시합니다. loopback 주소에 바인드한 소켓은 개수에만 포함하고, 나머지는 포트·주소·프로세스를 최대 5줄까지 나열합니다. 주소나 PID만 다른 소켓은 `edc listen`처럼 한 줄로 묶습니다. 묶은 주소가 가장 긴 주소 하나보다 넓으면 `100.83.200.248 +1`처럼 첫 주소와 나머지 주소 수를 보여 줍니다. `-v`는 TCP·UDP 소켓을 모두 나열하며, 전체 표는 `edc listen`으로 봅니다. macOS에서 root가 아니면 다른 계정의 소켓은 목록에 나오지 않습니다.
 

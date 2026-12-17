@@ -560,10 +560,11 @@ func printInfoNetwork(writer io.Writer, interfaces []interfaceDetails, public *p
 	if signals.IPv6Default != "" {
 		style.tree(writer, "├──", style.kv("IPv6 default route", signals.IPv6Default))
 	}
-	// -v는 인터페이스 상세를 Local IP 아래에 하나 더 붙이므로 Local IP가 마지막 가지가 아니다.
+	// -v는 인터페이스와 bond 상세를 Local IP 아래에 더 붙이므로 Local IP가 마지막 가지가 아니다.
 	showInterfaces := verbose && len(signals.Interfaces) > 0
+	showBonds := verbose && len(signals.Bonds) > 0
 	branch, indent := "└──", "    "
-	if showInterfaces {
+	if showInterfaces || showBonds {
 		branch, indent = "├──", "│   "
 	}
 	style.tree(writer, branch, style.dim("Local IP"))
@@ -586,15 +587,72 @@ func printInfoNetwork(writer io.Writer, interfaces []interfaceDetails, public *p
 		style.line(writer, style.dim(indent+branch)+" "+style.kv(fmt.Sprintf("%-15s", iface.Name), infoInterfaceCIDR(iface)+detail+tags))
 	}
 	if showInterfaces {
-		style.tree(writer, "└──", style.dim("Interfaces"))
+		branch, indent := "└──", "    "
+		if showBonds {
+			branch, indent = "├──", "│   "
+		}
+		style.tree(writer, branch, style.dim("Interfaces"))
 		for index, iface := range signals.Interfaces {
 			branch := "├──"
 			if index == len(signals.Interfaces)-1 {
 				branch = "└──"
 			}
-			style.line(writer, style.dim("    "+branch)+" "+infoInterfaceLine(iface))
+			style.line(writer, style.dim(indent+branch)+" "+infoInterfaceLine(iface))
 		}
 	}
+	if showBonds {
+		printInfoBonds(writer, style, signals.Bonds)
+	}
+}
+
+// printInfoBonds는 bond마다 모드와 속도를 쓰고, 그 아래에 slave별 속도와 상태를 쓴다. active-backup의 bond 속도는 활성 slave의
+// 속도뿐이라, 백업 slave가 느리거나 내려가 있어도 bond 줄에는 드러나지 않는다.
+func printInfoBonds(writer io.Writer, style infoStyle, bonds []checkBond) {
+	style.tree(writer, "└──", style.dim("Bonds"))
+	for index, bond := range bonds {
+		branch, indent := "├──", "    │   "
+		if index == len(bonds)-1 {
+			branch, indent = "└──", "        "
+		}
+		var parts []string
+		if bond.Mode != "" {
+			parts = append(parts, bond.Mode)
+		}
+		if bond.Mbps > 0 {
+			parts = append(parts, formatLinkSpeed(bond.Mbps))
+		}
+		style.line(writer, style.dim("    "+branch)+" "+style.kv(fmt.Sprintf("%-15s", bond.Name), strings.Join(parts, style.dim(" · "))))
+		for slaveIndex, slave := range bond.Slaves {
+			branch := "├──"
+			if slaveIndex == len(bond.Slaves)-1 {
+				branch = "└──"
+			}
+			style.line(writer, style.dim(indent+branch)+" "+style.kv(fmt.Sprintf("%-11s", slave.Name), infoBondSlaveLine(style, bond, slave)))
+		}
+	}
+}
+
+// infoBondSlaveLine은 slave 하나의 속도와 상태다. mii_status가 up이 아니면 그 값을 그대로 보여 준다.
+func infoBondSlaveLine(style infoStyle, bond checkBond, slave checkBondSlave) string {
+	speed := "no link"
+	if slave.Mbps > 0 {
+		speed = formatLinkSpeed(slave.Mbps)
+	}
+	var states []string
+	if slave.MII != "" && slave.MII != "up" {
+		states = append(states, slave.MII)
+	}
+	if bond.Active != "" {
+		if slave.Name == bond.Active {
+			states = append(states, "active")
+		} else {
+			states = append(states, "backup")
+		}
+	}
+	if len(states) == 0 {
+		return speed
+	}
+	return speed + style.dim(" · "+strings.Join(states, ", "))
 }
 
 // infoInterfacesByRoute는 기본 경로를 가진 인터페이스를 맨 위로 올린다. 나머지의 순서는 그대로다.

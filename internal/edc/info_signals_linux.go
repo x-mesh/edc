@@ -40,6 +40,7 @@ func collectInfoSignals(verbose bool) infoSignals {
 			_, detail := readLinuxLink("/sys/class/net", name)
 			return detail
 		}, func(name string) bool { return linuxStandaloneNIC("/sys/class/net", name) })
+		signals.Bonds = readLinuxCheckBonds("/sys/class/net")
 		if data, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 			signals.IPv6Default = parseLinuxIPv6Default(string(data))
 		}

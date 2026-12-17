@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"os"
@@ -246,5 +247,35 @@ func TestDeletedOpenSummaryKeepsTheLargestFiles(t *testing.T) {
 	lines := deletedOpenLines(deletedOpenSummary{Top: []deletedOpenFile{{Path: "/var/log/app.log", Size: 4 << 30, PID: 100, Comm: "java"}}})
 	if len(lines) != 1 || lines[0] != "   4.0 GB  pid 100 java  /var/log/app.log" {
 		t.Fatalf("lines = %q", lines)
+	}
+}
+
+func TestInfoVerboseNetworkShowsBondSlaves(t *testing.T) {
+	signals := infoSignals{
+		Interfaces: []infoInterface{{Name: "NAS", MTU: 1500, Link: "1 Gb/s full via bond1"}},
+		Bonds: []checkBond{
+			{Name: "bond0", Mode: "802.3ad", Mbps: 2000, Slaves: []checkBondSlave{{Name: "em1", MII: "up", Mbps: 1000}, {Name: "em2", MII: "up", Mbps: 1000}}},
+			{Name: "bond1", Mode: "active-backup", Active: "em4", Mbps: 1000, Slaves: []checkBondSlave{{Name: "em3", MII: "up", Mbps: 100}, {Name: "em4", MII: "up", Mbps: 1000}, {Name: "em5", MII: "down"}}},
+		},
+	}
+	var out bytes.Buffer
+	printInfoNetwork(&out, []interfaceDetails{{Name: "NAS", Address: "10.0.0.2", Mask: "255.255.255.0"}}, nil, signals, false, true)
+	want := "├── Local IP\n│   └── NAS            : 10.0.0.2/24\n" +
+		"├── Interfaces\n│   └── NAS            : mtu 1500 · 1 Gb/s full via bond1\n" +
+		"└── Bonds\n" +
+		"    ├── bond0          : 802.3ad · 2 Gb/s\n" +
+		"    │   ├── em1        : 1 Gb/s\n" +
+		"    │   └── em2        : 1 Gb/s\n" +
+		"    └── bond1          : active-backup · 1 Gb/s\n" +
+		"        ├── em3        : 100 Mb/s · backup\n" +
+		"        ├── em4        : 1 Gb/s · active\n" +
+		"        └── em5        : no link · down, backup\n"
+	if !strings.HasSuffix(out.String(), want) {
+		t.Fatalf("network =\n%s\nwant suffix\n%s", out.String(), want)
+	}
+	var compact bytes.Buffer
+	printInfoNetwork(&compact, []interfaceDetails{{Name: "NAS", Address: "10.0.0.2", Mask: "255.255.255.0"}}, nil, signals, false, false)
+	if strings.Contains(compact.String(), "Bonds") {
+		t.Fatalf("compact output shows bonds:\n%s", compact.String())
 	}
 }

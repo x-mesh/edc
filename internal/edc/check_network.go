@@ -50,8 +50,12 @@ func (link checkNetworkLink) detail() string {
 
 // checkBond는 bond 하나와 그 slave다.
 type checkBond struct {
-	Name   string
-	Slaves []checkBondSlave
+	Name string
+	// Mode는 bonding 모드 이름(active-backup, 802.3ad 등)이고, Active는 active-backup에서 지금 트래픽을 받는 slave다.
+	// Mbps는 커널이 활성 slave로 계산한 bond 속도다. 읽지 못하면 비어 있거나 0이다.
+	Mode, Active string
+	Mbps         int
+	Slaves       []checkBondSlave
 }
 
 type checkBondSlave struct {

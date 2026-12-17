@@ -21,6 +21,9 @@ func TestReadLinuxCheckBonds(t *testing.T) {
 		}
 	}
 	write("bond1/bonding/slaves", "em3 em4")
+	write("bond1/bonding/mode", "active-backup 1")
+	write("bond1/bonding/active_slave", "em4")
+	write("bond1/speed", "1000")
 	write("em3/bonding_slave/mii_status", "up")
 	write("em3/speed", "100")
 	write("em4/bonding_slave/mii_status", "up")
@@ -32,7 +35,7 @@ func TestReadLinuxCheckBonds(t *testing.T) {
 
 	want := []checkBond{
 		{Name: "bond0", Slaves: []checkBondSlave{{Name: "em1", MII: "down"}}},
-		{Name: "bond1", Slaves: []checkBondSlave{{Name: "em3", MII: "up", Mbps: 100}, {Name: "em4", MII: "up", Mbps: 1000}}},
+		{Name: "bond1", Mode: "active-backup", Active: "em4", Mbps: 1000, Slaves: []checkBondSlave{{Name: "em3", MII: "up", Mbps: 100}, {Name: "em4", MII: "up", Mbps: 1000}}},
 	}
 	if got := readLinuxCheckBonds(root); !reflect.DeepEqual(got, want) {
 		t.Fatalf("bonds = %+v, want %+v", got, want)

@@ -26,7 +26,7 @@ func collectInfoSignals(verbose bool) infoSignals {
 	if verbose {
 		signals.Interfaces = collectInfoInterfaces(func(name string) string {
 			return strings.TrimSpace(media[name].speed + " " + media[name].duplex)
-		})
+		}, func(string) bool { return false })
 		used, usedErr := syscall.SysctlUint32("kern.num_files")
 		limit, limitErr := syscall.SysctlUint32("kern.maxfiles")
 		if usedErr == nil && limitErr == nil {

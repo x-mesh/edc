@@ -160,6 +160,17 @@ func TestReadLinuxLinkFollowsBridgeVLANAndBond(t *testing.T) {
 	// 물리 NIC가 아닌 장치에 speed만 있는 경우.
 	write("br9", "speed", "10000")
 
+	if err := os.Symlink(filepath.Join("..", "bond0"), filepath.Join(root, "em1", "master")); err != nil {
+		t.Fatal(err)
+	}
+	// IP 없이 꽂혀 있는 10G 포트는 -v에 나오고, bond slave, 내려간 포트, bridge는 나오지 않는다.
+	physical("p2p2", "10000", "full")
+	for name, want := range map[string]bool{"p2p2": true, "em1": false, "eno3": false, "bond0": false, "br0": false, "vnet0": false} {
+		if got := linuxStandaloneNIC(root, name); got != want {
+			t.Fatalf("linuxStandaloneNIC(%s) = %v, want %v", name, got, want)
+		}
+	}
+
 	for name, want := range map[string][2]string{
 		"em1":          {"1 Gb/s", "1 Gb/s full"},
 		"bond0":        {"2 Gb/s", "2 Gb/s full"},

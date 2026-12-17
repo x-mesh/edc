@@ -41,6 +41,8 @@ type infoInterface struct {
 	IPv6 []string
 	// Link는 물리 NIC가 알려 주는 속도와 duplex다. 가상 장치와 Wi-Fi는 비어 있다.
 	Link string
+	// Unaddressed는 쓰는 주소가 없는 물리 NIC다. 링크가 올라와 있어도 Local IP 목록에는 나오지 않는다.
+	Unaddressed bool
 }
 
 type infoFileHandles struct{ Used, Max uint64 }
@@ -258,7 +260,8 @@ func readInfoDNS(root string) infoDNS {
 }
 
 // collectInfoInterfaces는 주소를 가진 인터페이스의 MTU, MAC, IPv6 주소를 읽는다. 기본 출력의 Local IP는 IPv4만 보여 준다.
-func collectInfoInterfaces(link func(name string) string) []infoInterface {
+// unaddressed가 true를 돌려주는 장치는 주소가 없어도 넣는다. 꽂혀 있지만 설정하지 않은 NIC를 보여 주려는 것이다.
+func collectInfoInterfaces(link func(name string) string, unaddressed func(name string) bool) []infoInterface {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil
@@ -285,7 +288,10 @@ func collectInfoInterfaces(link func(name string) string) []infoInterface {
 		}
 		// 링크 로컬 IPv6만 가진 장치는 모든 인터페이스가 자동으로 받는 주소뿐이다. macOS에는 이런 가상 장치가 수십 개다.
 		if !routable {
-			continue
+			if !unaddressed(iface.Name) {
+				continue
+			}
+			item.Unaddressed = true
 		}
 		item.Link = link(iface.Name)
 		result = append(result, item)
@@ -312,6 +318,9 @@ func infoInterfaceLine(iface infoInterface) string {
 	}
 	if len(iface.IPv6) > 0 {
 		parts = append(parts, "IPv6 "+strings.Join(iface.IPv6, ", "))
+	}
+	if iface.Unaddressed {
+		parts = append(parts, "no address")
 	}
 	return fmt.Sprintf("%-15s: %s", iface.Name, strings.Join(parts, " · "))
 }

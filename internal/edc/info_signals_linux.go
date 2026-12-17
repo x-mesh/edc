@@ -39,7 +39,7 @@ func collectInfoSignals(verbose bool) infoSignals {
 		signals.Interfaces = collectInfoInterfaces(func(name string) string {
 			_, detail := readLinuxLink("/sys/class/net", name)
 			return detail
-		})
+		}, func(name string) bool { return linuxStandaloneNIC("/sys/class/net", name) })
 		if data, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 			signals.IPv6Default = parseLinuxIPv6Default(string(data))
 		}
@@ -92,6 +92,20 @@ func linuxUplinks(classNet, name string, depth int) []linuxUplink {
 		uplinks = append(uplinks, linuxUplinks(classNet, strings.TrimPrefix(filepath.Base(lower), "lower_"), depth+1)...)
 	}
 	return uplinks
+}
+
+// linuxStandaloneNIC는 bond나 bridge에 속하지 않고 링크가 올라온 물리 NIC다. 주소가 없어도 -v에 보여 줄 장치다.
+// bond slave와 bridge 포트는 위쪽 장치의 "via"로 이미 보이므로 뺀다. 링크가 내려간 빈 포트도 뺀다.
+func linuxStandaloneNIC(classNet, name string) bool {
+	directory := filepath.Join(classNet, name)
+	if linuxDevType(directory) != "" || !linuxPhysicalInterface(classNet, name) {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(directory, "master")); err == nil {
+		return false
+	}
+	speed, _ := readLinuxSpeedFiles(directory)
+	return speed != ""
 }
 
 // linuxDevType은 uevent의 DEVTYPE이다. 물리 NIC, VM 탭, veth는 비어 있다.

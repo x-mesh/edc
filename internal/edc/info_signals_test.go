@@ -96,8 +96,11 @@ func TestInfoVerboseNetworkAndDiskDetails(t *testing.T) {
 		DNS:         infoDNS{Config: resolvConfig{Nameservers: []string{"192.0.2.53"}}},
 		IPv6Default: "fe80::1 dev eno1",
 		FileHandles: &infoFileHandles{Used: 2048, Max: 8192},
-		Interfaces:  []infoInterface{{Name: "eno1", MTU: 9000, MAC: "00:00:5e:00:53:01", Link: "1000 Mb/s full", IPv6: []string{"2001:db8::5/64"}}},
-		Disks:       map[string]diskSignal{"/": {Options: "rw,relatime"}, data: {ReadOnly: true, Options: "ro,noexec"}},
+		Interfaces: []infoInterface{
+			{Name: "eno1", MTU: 9000, MAC: "00:00:5e:00:53:01", Link: "1000 Mb/s full", IPv6: []string{"2001:db8::5/64"}},
+			{Name: "p2p2", MTU: 1500, MAC: "00:00:5e:00:53:02", Link: "10 Gb/s full", Unaddressed: true},
+		},
+		Disks: map[string]diskSignal{"/": {Options: "rw,relatime"}, data: {ReadOnly: true, Options: "ro,noexec"}},
 	}
 	interfaces := []interfaceDetails{{Name: "eno1", Address: "192.0.2.5", Mask: "255.255.255.0", Gateway: "192.0.2.1"}}
 	disks := []diskDetails{{Mount: "/", Device: "/dev/sda1", Total: 100, Used: 50, Percent: 50}, {Mount: data, Device: "/dev/sdb1", Total: 100, Used: 10, Percent: 10}}
@@ -107,7 +110,8 @@ func TestInfoVerboseNetworkAndDiskDetails(t *testing.T) {
 		"├── Open files (system): 2048 / 8192 (25.00%)\n",
 		"├── IPv6 default route: fe80::1 dev eno1\n",
 		"├── Local IP\n│   └── eno1           : 192.0.2.5/24 · default · Gateway: 192.0.2.1\n└── Interfaces\n",
-		"    └── eno1           : mtu 9000 · 1000 Mb/s full · MAC 00:00:5e:00:53:01 · IPv6 2001:db8::5/64\n",
+		"    ├── eno1           : mtu 9000 · 1000 Mb/s full · MAC 00:00:5e:00:53:01 · IPv6 2001:db8::5/64\n",
+		"    └── p2p2           : mtu 1500 · 10 Gb/s full · MAC 00:00:5e:00:53:02 · no address\n",
 		"│   options: rw,relatime\n",
 		"(read-only)\n    Device: /dev/sdb1\n    options: ro,noexec\n",
 	} {

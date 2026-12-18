@@ -855,6 +855,9 @@ func infoRAIDDiskLine(style textStyle, disk checkRAIDDisk) string {
 	if disk.PredFail > 0 {
 		counter("predictive failures", uint64(disk.PredFail))
 	}
+	if ata := disk.ATA; ata != nil {
+		parts = append(parts, infoATAParts(style, ata)...)
+	}
 	sas := disk.SAS
 	if sas == nil {
 		return strings.Join(parts, style.dim(" · "))
@@ -1533,4 +1536,41 @@ func formatDuration(value time.Duration) string {
 	hours := int(value.Hours()) % 24
 	minutes := int(value.Minutes()) % 60
 	return fmt.Sprintf("%d days, %d hours, %d minutes", days, hours, minutes)
+}
+
+// infoATAParts는 SATA 디스크 줄의 SMART 값이다. 디스크가 주지 않은 값은 뺀다. 임계값을 읽지 못했으면 SMART 판정을 쓰지 않는다.
+func infoATAParts(style textStyle, ata *checkATAHealth) []string {
+	var parts []string
+	if len(ata.Failing) > 0 {
+		parts = append(parts, style.bad("SMART attribute "+ata.failingNames()+" failing"))
+	} else if ata.Judged {
+		parts = append(parts, style.good("SMART ok"))
+	}
+	if ata.Temperature != nil {
+		parts = append(parts, fmt.Sprintf("%d °C", *ata.Temperature))
+	}
+	if ata.PowerOnHours != nil {
+		parts = append(parts, fmt.Sprintf("%d power-on hours", *ata.PowerOnHours))
+	}
+	if ata.Wear != nil {
+		text := fmt.Sprintf("%d%% endurance used", *ata.Wear)
+		if checkUsageStatus(float64(*ata.Wear), checkWearLimits) != StatusPass {
+			text = style.warn(text)
+		}
+		parts = append(parts, text)
+	}
+	for _, sectors := range []struct {
+		label string
+		value *uint64
+	}{{"reallocated", ata.Reallocated}, {"pending", ata.Pending}, {"uncorrectable", ata.Uncorrectable}} {
+		if sectors.value == nil {
+			continue
+		}
+		text := fmt.Sprintf("%s %d", sectors.label, *sectors.value)
+		if *sectors.value > 0 {
+			text = style.warn(text)
+		}
+		parts = append(parts, text)
+	}
+	return parts
 }

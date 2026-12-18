@@ -161,8 +161,17 @@ func smartctlReadRAIDHost(devices []checkStorageDevice, host int) bool {
 
 // smartctlFailedRAIDDisk는 smartctl이 컨트롤러 host의 device id 디스크를 읽고 SMART 실패로 판정했는지다.
 func smartctlFailedRAIDDisk(devices []checkStorageDevice, host, id int) bool {
+	device := smartctlRAIDDisk(devices, host, id)
+	return device != nil && device.Failing
+}
+
+// smartctlRAIDDisk는 smartctl이 컨트롤러 host의 device id 디스크를 읽은 결과다. 읽지 않았으면 nil이다.
+func smartctlRAIDDisk(devices []checkStorageDevice, host, id int) *checkStorageDevice {
 	name := fmt.Sprintf("/dev/bus/%d [megaraid,%d]", host, id)
-	return slices.ContainsFunc(devices, func(device checkStorageDevice) bool { return device.Name == name && device.Failing })
+	if index := slices.IndexFunc(devices, func(device checkStorageDevice) bool { return device.Name == name }); index >= 0 {
+		return &devices[index]
+	}
+	return nil
 }
 
 // checkRAIDIssues는 RAID 컨트롤러의 디스크·VD·배터리를 판정한다. 컨트롤러가 디스크를 failed로 내렸거나 VD가 degraded면 fail이고,
@@ -189,13 +198,36 @@ func checkRAIDIssues(controller checkRAIDController, devices []checkStorageDevic
 				flag(StatusWarn, T("check.storage.raid_sas_warning", name, sasIECode(*sas.IE)), command)
 			}
 		}
-		// 컨트롤러의 고장 예측 횟수와 log page의 ASC 0x5D는 같은 사건이다. 한 줄만 남긴다.
-		if disk.PredFail > 0 && !(ieReported && sas.failing()) {
+		ata := disk.ATA
+		smartctl := smartctlRAIDDisk(devices, controller.Host, disk.ID)
+		ataFailReported := false
+		if ata != nil && len(ata.Failing) > 0 && (smartctl == nil || !smartctl.Failing) {
+			ataFailReported = true
+			flag(StatusFail, T("check.storage.raid_ata_failing", name, ata.failingNames()), command)
+		}
+		// 컨트롤러의 고장 예측 횟수는 log page의 ASC 0x5D나 임계값 아래로 내려간 ATA 속성과 같은 사건이다. 한 줄만 남긴다.
+		if disk.PredFail > 0 && !(ieReported && sas.failing()) && !ataFailReported {
 			flag(StatusWarn, T("check.storage.raid_pred_fail", name, disk.PredFail), command)
 		}
 		// log page의 정정 불가 오류는 컨트롤러가 센 미디어 오류와 같은 사건이라 따로 판정하지 않고, 판단을 돕는 값만 덧붙인다.
 		if disk.MediaErrors > 0 {
 			flag(StatusWarn, T("check.storage.media_errors", name, disk.MediaErrors)+sasMediaDetail(sas), command)
+		}
+		if ata != nil {
+			// smartctl이 같은 디스크에서 이 섹터 값을 모두 이미 보고했으면 다시 적지 않는다. smartctl이 속성 표를 주지 않았거나 edc가
+			// 읽은 값 가운데 하나라도 smartctl보다 크면 edc가 읽은 값으로 판정한다. smartctl은 ATA 디스크의 수명을 읽지 않으므로 수명은
+			// 여기서 판정한다.
+			reallocated, pending, uncorrectable := ataCount(ata.Reallocated), ataCount(ata.Pending), ataCount(ata.Uncorrectable)
+			smartctlSectors := smartctl != nil && smartctl.Reallocated+smartctl.Pending+smartctl.Uncorrectable > 0 &&
+				reallocated <= smartctl.Reallocated && pending <= smartctl.Pending && uncorrectable <= smartctl.Uncorrectable
+			if !smartctlSectors && reallocated+pending+uncorrectable > 0 {
+				flag(StatusWarn, T("check.storage.sectors", name, reallocated, pending, uncorrectable), command)
+			}
+			if ata.Wear != nil {
+				if status := checkUsageStatus(float64(*ata.Wear), checkWearLimits); status != StatusPass {
+					flag(status, T("check.storage.wear", name, *ata.Wear), command)
+				}
+			}
 		}
 		if sas == nil {
 			continue
@@ -387,4 +419,12 @@ func sasMediaDetail(sas *checkSASHealth) string {
 		return ""
 	}
 	return " (" + strings.Join(parts, ", ") + ")"
+}
+
+// ataCount는 SATA 디스크가 주지 않은 섹터 수를 0으로 센다.
+func ataCount(value *uint64) uint64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }

@@ -111,7 +111,7 @@ func TestParseMegaRAIDDisks(t *testing.T) {
 	}
 	sata, _ := parseMegaRAIDPDInfo(megaraidPDInfo(0, 0, "ATA", "SSDSC2KG960G8R", 0x18, 0, 0))
 	sas, _ := parseMegaRAIDPDInfo(megaraidPDInfo(1, 1, "SEAGATE", "ST300MP0026", 0x11, 3, 2))
-	if !sata.SATA || sata.sasReadable() {
+	if !sata.SATA || sata.sasReadable() || !sata.ataReadable() || sas.ataReadable() {
 		t.Fatalf("SATA 디스크에 SCSI 명령을 보내려 한다: %+v", sata)
 	}
 	if sata.Model != "SSDSC2KG960G8R" || sas.Model != "SEAGATE ST300MP0026" || sas != (checkRAIDDisk{ID: 1, Slot: 1, Model: "SEAGATE ST300MP0026", State: 0x11, MediaErrors: 3, PredFail: 2}) {

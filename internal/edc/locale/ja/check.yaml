@@ -109,6 +109,7 @@ check:
     raid_sas_failing: "%s: SMART が故障を予測 (%s)"
     raid_sas_warning: "%s: SMART 警告 (%s)"
     raid_sas_hot: "%s: %d °C で限界温度 %d °C 以上"
+    raid_ata_failing: "%s: SMART 属性 %s が故障しきい値以下"
     sas_defects: "grown defect %d 件"
     sas_power_on: "%s 稼働"
     failing: "%s: SMART 健全性判定が失敗"

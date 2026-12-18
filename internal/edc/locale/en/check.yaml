@@ -109,6 +109,7 @@ check:
     raid_sas_failing: "%s: SMART predicts a failure (%s)"
     raid_sas_warning: "%s: SMART warning (%s)"
     raid_sas_hot: "%s: %d °C, at or above its trip temperature of %d °C"
+    raid_ata_failing: "%s: SMART attribute %s is at or below its failure threshold"
     sas_defects: "%d grown defects"
     sas_power_on: "on for %s"
     failing: "%s: SMART health check failed"

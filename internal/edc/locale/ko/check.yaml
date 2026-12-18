@@ -109,6 +109,7 @@ check:
     raid_sas_failing: "%s: SMART가 고장을 예측함 (%s)"
     raid_sas_warning: "%s: SMART 경고 (%s)"
     raid_sas_hot: "%s: %d °C로 한계 온도 %d °C 이상"
+    raid_ata_failing: "%s: SMART 속성 %s이 고장 임계값 이하"
     sas_defects: "grown defect %d개"
     sas_power_on: "%s 가동"
     failing: "%s: SMART 건강 판정 실패"

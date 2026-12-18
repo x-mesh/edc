@@ -51,7 +51,8 @@ var megaraidReadOnly = map[uint32]bool{
 	megaraidDCMDPDGetList: true, megaraidDCMDPDGetInfo: true, megaraidDCMDLDGetList: true, megaraidDCMDLDGetProp: true, megaraidDCMDBBUGetStat: true,
 }
 
-// megaraidSCSIReadOnly는 pass-through로 보내는 SCSI 명령이다. 모두 디스크 상태를 읽기만 하고, 그 밖의 opcode는 보내지 않는다.
+// megaraidSCSIReadOnly는 megaraidSCSI로 보내는 SCSI 명령이다. 모두 디스크 상태를 읽기만 하고, 그 밖의 opcode는 거절한다.
+// SATA 디스크의 ATA PASS-THROUGH는 megaraidATASMART만 보낸다.
 // pass-through는 어떤 CDB든 디스크에 전하므로 쓰기 명령이 나갈 수 없게 여기서 막는다.
 var megaraidSCSIReadOnly = map[byte]bool{scsiLogSense: true, scsiReadDefect10: true}
 
@@ -149,19 +150,26 @@ func readMegaRAIDController(fd int, host int) (checkRAIDController, error) {
 	return controller, nil
 }
 
-// readMegaRAIDSASHealth는 SAS 디스크마다 건강을 읽는다. 일부 디스크(SEAGATE ST300MP0026)는 READ DEFECT DATA에 약 400ms가 걸려
+// readMegaRAIDSASHealth는 SAS 디스크와 SATA 디스크마다 건강을 읽는다. 일부 디스크(SEAGATE ST300MP0026)는 READ DEFECT DATA에 약 400ms가 걸려
 // 디스크를 차례로 읽으면 디스크 수만큼 늘어나므로 디스크마다 따로 보낸다. 드라이버는 관리 ioctl을 여러 개 함께 받는다.
 // SAS 건강은 판정을 보태는 값이라 읽지 못해도 컨트롤러가 준 디스크 상태는 판정한다.
 func readMegaRAIDSASHealth(fd int, host int, disks []checkRAIDDisk) {
 	var group sync.WaitGroup
 	for index := range disks {
-		if !disks[index].sasReadable() {
-			continue
+		disk := &disks[index]
+		target := uint8(disk.ID)
+		switch {
+		case disk.sasReadable():
+			group.Go(func() {
+				disk.SAS = readSASHealth(func(cdb, data []byte) error { return megaraidSCSI(fd, host, target, cdb, data) })
+			})
+		case disk.ataReadable():
+			group.Go(func() {
+				disk.ATA = readATAHealth(func(feature, log byte, data []byte) error {
+					return megaraidATASMART(fd, host, target, feature, log, data)
+				})
+			})
 		}
-		group.Go(func() {
-			target := uint8(disks[index].ID)
-			disks[index].SAS = readSASHealth(func(cdb, data []byte) error { return megaraidSCSI(fd, host, target, cdb, data) })
-		})
 	}
 	group.Wait()
 }
@@ -201,6 +209,19 @@ func megaraidSCSI(fd int, host int, target uint8, cdb, data []byte) error {
 	if len(cdb) == 0 || len(cdb) > 16 || !megaraidSCSIReadOnly[cdb[0]] {
 		return fmt.Errorf("SCSI command %x is not a read-only command", cdb)
 	}
+	return megaraidIoctl(fd, megaraidPthruPacket(megaraidWordSize, host, target, cdb, uint64(uintptr(unsafe.Pointer(&data[0]))), len(data)), data)
+}
+
+// megaraidATASMART는 SATA 디스크에 SMART 명령 하나를 ATA PASS-THROUGH(16)로 보낸다. ATA PASS-THROUGH는 어떤 ATA 명령이든 실어
+// 나를 수 있어 opcode 허용 목록에 넣지 않고, 읽기 전용 SMART feature로 여기서만 CDB를 만든다.
+func megaraidATASMART(fd int, host int, target uint8, feature, log byte, data []byte) error {
+	if len(data) == 0 || len(data)%ataSectorSize != 0 {
+		return fmt.Errorf("ATA SMART buffer of %d bytes is not whole sectors", len(data))
+	}
+	if err := ataSMARTReadOnly(feature, log, len(data)/ataSectorSize); err != nil {
+		return err
+	}
+	cdb := ataSMARTCDB(feature, log, len(data)/ataSectorSize)
 	return megaraidIoctl(fd, megaraidPthruPacket(megaraidWordSize, host, target, cdb, uint64(uintptr(unsafe.Pointer(&data[0]))), len(data)), data)
 }
 

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"math"
 	"math/big"
 	"net"
 	"net/url"
@@ -440,15 +441,28 @@ func TestFileCertBrokenDERWarns(t *testing.T) {
 	}
 }
 
+// 끝나지 않은 BEGIN이 반복되면 블록마다 남은 데이터 전체에서 END를 찾기 쉽다. 그러면 입력 크기의 제곱에 비례한다.
+// 절대 시간은 공유 CI runner의 부하에 따라 바뀌므로, 입력을 4배로 늘렸을 때 걸린 시간의 비율을 잰다.
+// 선형이면 약 4배, 제곱이면 약 16배다. 각 크기에서 가장 빠른 실행을 써서 GC와 스케줄링 잡음을 줄인다.
 func TestFileCertRepeatedBeginWithoutEndIsLinear(t *testing.T) {
-	data := []byte(strings.Repeat("-----BEGIN CERTIFICATE-----\n", checkCertMaxSize/28))
-	started := time.Now()
-	parsed := fileCertParse(data, "pem")
-	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
-		t.Fatalf("parsing took %s", elapsed)
+	const line = "-----BEGIN CERTIFICATE-----\n"
+	fastest := func(lines int) time.Duration {
+		data := []byte(strings.Repeat(line, lines))
+		best := time.Duration(math.MaxInt64)
+		for range 5 {
+			started := time.Now()
+			parsed := fileCertParse(data, "pem")
+			best = min(best, time.Since(started))
+			if parsed.Blocks != lines || len(parsed.Warnings) > fileCertShownMax+1 {
+				t.Fatalf("blocks %d of %d, warnings %d", parsed.Blocks, lines, len(parsed.Warnings))
+			}
+		}
+		return best
 	}
-	if parsed.Blocks != len(data)/28 || len(parsed.Warnings) > fileCertShownMax+1 {
-		t.Fatalf("blocks %d warnings %d", parsed.Blocks, len(parsed.Warnings))
+	full := checkCertMaxSize / len(line)
+	small, large := fastest(full/4), fastest(full)
+	if ratio := float64(large) / float64(small); ratio > 8 {
+		t.Fatalf("parsing 4x the input took %.1fx as long (%s vs %s)", ratio, large, small)
 	}
 }
 

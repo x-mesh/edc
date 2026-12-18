@@ -302,7 +302,15 @@ func runCheck(args []string, version string) int {
 	if *routine != "" {
 		target = map[string]interface{}{"routine": *routine}
 	}
-	return emitNotify(options, buildReport(version, started, target, evaluateCheck(collectCheckFacts(ctx, sources, policy.commands), policy), options.redact), "check", version, *notify)
+	// network는 카운터를 1초 간격으로 두 번 읽고 storage와 bmc는 외부 명령을 기다려, 바쁜 호스트에서는 몇 초 동안 아무것도
+	// 출력하지 않는다. 화면이 멈춘 것처럼 보이지 않게 대기 줄을 그린다.
+	stopPending := func() {}
+	if options.jsonPath == "" && liveTerminal() {
+		stopPending = startPendingLine(os.Stdout, "check", true, probeLiveDelay)
+	}
+	facts := collectCheckFacts(ctx, sources, policy.commands)
+	stopPending()
+	return emitNotify(options, buildReport(version, started, target, evaluateCheck(facts, policy), options.redact), "check", version, *notify)
 }
 
 // collectCheckFacts는 원천을 함께 읽는다. systemctl, journalctl, docker socket이 각각 외부 호출이라 차례로 읽으면 느리다.

@@ -41,7 +41,7 @@ Linux의 `-v`는 `/proc/meminfo`와 커널 설정에서 읽은 메모리 줄을 
 
 메모리나 프로세스 수집에 실패하면 오류를 표시하고 종료 코드 `1`을 반환합니다.
 
-Linux에서는 `edc info`의 `Network Limits`에 conntrack 사용량과 한도, `tcp_mem` 상한 대비 TCP memory page와 orphan socket 수, 임시 port 범위와 예약 port, accept/SYN 대기열 한도, socket buffer 상한, 패킷 처리 backlog/budget, neighbor 한도, forwarding과 `rp_filter`를 요약합니다. `-v`는 TCP buffer 설정과 개별 sysctl 이름, 읽지 못한 이유도 표시합니다. 값이 없거나 권한이 부족하면 `unavailable`로 표시하며, macOS에서는 이 항목을 `unsupported`로 표시합니다. 설정값만으로 연결 실패를 판정하지 않습니다.
+Linux에서는 `edc info`의 `Network Limits`에 conntrack 사용량과 한도, `tcp_mem` 상한 대비 TCP memory page와 orphan socket 수, 임시 port 범위와 예약 port, accept/SYN 대기열 한도, socket buffer 상한, 패킷 처리 backlog/budget, neighbor 한도, forwarding과 `rp_filter`를 요약합니다. `-v`는 TCP buffer 설정과 개별 sysctl 이름, 읽지 못한 이유도 표시합니다. `-v`는 TCP socket 수와 0이 아닌 drop·오류 카운터도 보여 줍니다. 이 카운터는 부팅 뒤 늘어나기만 하므로 한 번 읽어서는 언제 늘었는지 알 수 없고, 지금도 늘고 있는지는 두 번 읽는 `edc check`로 봅니다. Linux에서 `-v`는 `Kernel Limits`도 보여 줍니다. task 수와 `kernel.pid_max`·`kernel.threads-max`, 사용자별 inotify 한도, `vm.max_map_count`입니다. thread도 PID를 하나씩 쓰므로 `/proc/loadavg`의 task 수를 `pid_max`와 비교합니다. 값이 없거나 권한이 부족하면 `unavailable`로 표시하며, macOS에서는 이 항목을 `unsupported`로 표시합니다. 설정값만으로 연결 실패를 판정하지 않습니다.
 
 ## 상태 점검 (Linux와 macOS)
 

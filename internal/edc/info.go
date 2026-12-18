@@ -156,6 +156,9 @@ func runInfo(args []string, version string) int {
 		printInfoResources(os.Stdout, memory, memoryErr, signals, processes, processErr, capabilities, color, verbose)
 		printInfoListen(os.Stdout, listen, signals.TCP, hidesOtherAccounts, color, verbose)
 		printInfoNetworkHealth(os.Stdout, health, color, verbose)
+		if verbose {
+			printInfoKernelLimits(os.Stdout, signals.KernelLimits, color)
+		}
 	} else {
 		// 섹션을 고르면 banner 없이 그 섹션만 정해진 순서로 출력한다. 섹션은 빈 줄로 시작하므로 맨 앞의 빈 줄만 뗀다.
 		var output bytes.Buffer
@@ -183,6 +186,9 @@ func runInfo(args []string, version string) int {
 			case "limits":
 				// 기본 출력은 지원하지 않는 OS에서 이 섹션을 뺀다. 직접 고른 섹션은 Unsupported라도 보여 준다.
 				printInfoNetworkHealth(&output, health, color, verbose || health == nil || !health.Supported)
+				if verbose {
+					printInfoKernelLimits(&output, signals.KernelLimits, color)
+				}
 			}
 		}
 		os.Stdout.WriteString(strings.TrimPrefix(output.String(), "\n"))
@@ -592,6 +598,39 @@ func printInfoListen(writer io.Writer, result Result, connections *infoTCPConnec
 	}
 	for _, line := range rest {
 		branch, _ := next()
+		style.tree(writer, branch, line)
+	}
+}
+
+// printInfoKernelLimits는 network 밖에서 자주 닿는 커널 한도다. 값을 하나도 읽지 못한 OS에서는 섹션을 쓰지 않는다.
+func printInfoKernelLimits(writer io.Writer, limits *infoKernelLimits, color bool) {
+	if limits == nil {
+		return
+	}
+	style := newInfoStyle(color)
+	value := func(number *uint64) string {
+		if number == nil {
+			return "unavailable"
+		}
+		return fmt.Sprint(*number)
+	}
+	tasks := value(limits.Tasks) + " / " + value(limits.PIDMax) + " pid_max"
+	if limits.Tasks != nil && limits.PIDMax != nil && *limits.PIDMax > 0 {
+		usage := float64(*limits.Tasks) / float64(*limits.PIDMax) * 100
+		tasks += " " + style.level(fmt.Sprintf("(%.1f%%)", usage), topThreshold{warn: 80, danger: 95}.level(usage))
+	}
+	lines := []string{
+		style.kv("Tasks", style.join(" · ", tasks, "threads-max="+value(limits.ThreadsMax))),
+		style.kv("inotify per user", style.join(" · ", "watches="+value(limits.InotifyWatches), "instances="+value(limits.InotifyInstances))),
+		style.kv("Memory maps per process", value(limits.MaxMapCount)),
+	}
+	fmt.Fprintln(writer)
+	style.line(writer, style.heading("Kernel Limits"))
+	for index, line := range lines {
+		branch := "├──"
+		if index == len(lines)-1 {
+			branch = "└──"
+		}
 		style.tree(writer, branch, line)
 	}
 }

@@ -43,6 +43,7 @@ func collectInfoSignals(verbose bool) infoSignals {
 		signals.Bonds = readLinuxCheckBonds("/sys/class/net")
 		signals.ThreadStates = readLinuxThreadStates("/proc")
 		signals.TCP = readLinuxTCPConnections("/proc/net")
+		signals.KernelLimits = readLinuxKernelLimits("/proc")
 		if data, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 			signals.IPv6Default = parseLinuxIPv6Default(string(data))
 		}
@@ -365,6 +366,41 @@ func linuxPhysicalDisks(sysBlock string, disks []diskDetails, kernelName func(de
 		}
 	}
 	return physical
+}
+
+// readLinuxKernelLimits는 /proc/sys의 커널 한도와 /proc/loadavg의 task 수를 읽는다. 하나도 읽지 못하면 nil이다.
+func readLinuxKernelLimits(proc string) *infoKernelLimits {
+	read := func(path string, field int) *uint64 {
+		data, err := os.ReadFile(filepath.Join(proc, path))
+		fields := strings.Fields(string(data))
+		if err != nil || len(fields) <= field {
+			return nil
+		}
+		value, err := strconv.ParseUint(fields[field], 10, 64)
+		if err != nil {
+			return nil
+		}
+		return &value
+	}
+	limits := &infoKernelLimits{
+		PIDMax: read("sys/kernel/pid_max", 0), ThreadsMax: read("sys/kernel/threads-max", 0),
+		InotifyWatches: read("sys/fs/inotify/max_user_watches", 0), InotifyInstances: read("sys/fs/inotify/max_user_instances", 0),
+		MaxMapCount: read("sys/vm/max_map_count", 0),
+	}
+	// loadavg의 넷째 칸은 "실행 중/전체" task 수다.
+	if data, err := os.ReadFile(filepath.Join(proc, "loadavg")); err == nil {
+		if fields := strings.Fields(string(data)); len(fields) > 3 {
+			if _, total, found := strings.Cut(fields[3], "/"); found {
+				if value, err := strconv.ParseUint(total, 10, 64); err == nil {
+					limits.Tasks = &value
+				}
+			}
+		}
+	}
+	if *limits == (infoKernelLimits{}) {
+		return nil
+	}
+	return limits
 }
 
 // readLinuxTCPConnections는 /proc/net/tcp와 tcp6에서 대기 socket을 뺀 연결을 상태별로 세고, 대기 포트를 local port로

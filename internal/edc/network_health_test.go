@@ -151,3 +151,52 @@ func TestNetworkHistoryUsesSelectedSampleAndFitsTerminal(t *testing.T) {
 		t.Fatalf("peaks = %s", peaks)
 	}
 }
+
+func TestInfoVerboseNetworkLimitsShowSocketsAndNonZeroDrops(t *testing.T) {
+	health := &networkHealth{Supported: true, Scope: "net:[1]", Settings: map[string]networkReading{},
+		Gauges: map[string]networkReading{"tcp_inuse": networkNumber(12), "tcp_established": networkNumber(9), "tcp_time_wait": networkNumber(92)},
+		Counters: map[string]networkReading{"listen_overflows": networkNumber(3), "listen_drops": networkNumber(0), "nic_rx_missed": networkNumber(41),
+			"softnet_dropped": networkUnavailable("not exposed")}}
+	var verbose bytes.Buffer
+	printInfoNetworkHealth(&verbose, health, false, true)
+	text := verbose.String()
+	for _, want := range []string{
+		"├── TCP sockets: in use=12 · established=9 · TIME_WAIT=92\n",
+		"└── Drops since boot (edc check shows whether they still grow)\n    listen overflows             3\n    NIC rx missed                41\n    Scope: net:[1]",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%q가 없다:\n%s", want, text)
+		}
+	}
+	// 0인 카운터와 읽지 못한 카운터는 drop으로 적지 않는다.
+	if strings.Contains(text, "listen drops") || strings.Contains(text, "softnet drops") {
+		t.Fatalf("0이거나 읽지 못한 카운터를 적었다:\n%s", text)
+	}
+
+	health.Counters = map[string]networkReading{"listen_overflows": networkNumber(0)}
+	verbose.Reset()
+	printInfoNetworkHealth(&verbose, health, false, true)
+	if !strings.Contains(verbose.String(), "└── Drops since boot: none\n") {
+		t.Fatalf("drop이 없다는 줄이 없다:\n%s", verbose.String())
+	}
+	var compact bytes.Buffer
+	printInfoNetworkHealth(&compact, health, false, false)
+	if strings.Contains(compact.String(), "TCP sockets") || strings.Contains(compact.String(), "Drops since boot") {
+		t.Fatalf("기본 출력에 상세 줄이 있다:\n%s", compact.String())
+	}
+}
+
+func TestInfoKernelLimitsShowTaskUsageAndMissingValues(t *testing.T) {
+	number := func(value uint64) *uint64 { return &value }
+	var output bytes.Buffer
+	printInfoKernelLimits(&output, &infoKernelLimits{Tasks: number(1981), PIDMax: number(294912), ThreadsMax: number(4120822), InotifyWatches: number(8192), MaxMapCount: number(65530)}, false)
+	want := "\nKernel Limits\n├── Tasks: 1981 / 294912 pid_max (0.7%) · threads-max=4120822\n├── inotify per user: watches=8192 · instances=unavailable\n└── Memory maps per process: 65530\n"
+	if output.String() != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", output.String(), want)
+	}
+	output.Reset()
+	printInfoKernelLimits(&output, nil, false)
+	if output.Len() != 0 {
+		t.Fatalf("한도를 읽지 못했는데 섹션을 썼다: %q", output.String())
+	}
+}

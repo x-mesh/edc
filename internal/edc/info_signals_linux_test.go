@@ -331,3 +331,30 @@ func TestReadLinuxTCPConnectionsCountsStatesAndInboundByPort(t *testing.T) {
 		t.Fatal("두 파일을 모두 읽지 못하면 nil이어야 한다")
 	}
 }
+
+func TestReadLinuxKernelLimits(t *testing.T) {
+	root := t.TempDir()
+	for path, value := range map[string]string{
+		"sys/kernel/pid_max": "294912\n", "sys/kernel/threads-max": "4120822\n",
+		"sys/fs/inotify/max_user_watches": "8192\n", "sys/vm/max_map_count": "65530\n",
+		"loadavg": "1.66 1.39 1.47 2/1981 202056\n",
+	} {
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	limits := readLinuxKernelLimits(root)
+	if limits == nil || *limits.Tasks != 1981 || *limits.PIDMax != 294912 || *limits.ThreadsMax != 4120822 || *limits.InotifyWatches != 8192 || *limits.MaxMapCount != 65530 {
+		t.Fatalf("limits = %+v", limits)
+	}
+	if limits.InotifyInstances != nil {
+		t.Fatal("없는 파일의 값을 채웠다")
+	}
+	if readLinuxKernelLimits(filepath.Join(root, "missing")) != nil {
+		t.Fatal("하나도 읽지 못하면 nil이어야 한다")
+	}
+}

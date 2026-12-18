@@ -59,6 +59,7 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 | `filehandles` | `fs.file-max`의 90% 이상을 사용 | `fs.file-max`의 80% 이상을 사용 |
 | `reboot` | | 패키지가 재부팅을 요구하거나 `/boot`에 실행 중인 커널보다 새 커널이 있음 |
 | `updates` | | Ubuntu에 설치하지 않은 보안 업데이트가 1개 이상 있음 |
+| `bmc` | BMC 임계값 센서(온도, 팬, 전압)가 critical(`cr`)이나 non-recoverable(`nr`) 단계임 | BMC 임계값 센서가 non-critical(`nc`) 단계임 |
 
 fail이 하나라도 있으면 종료 코드가 1입니다. NIC drop처럼 부팅 뒤 늘어나기만 하는 카운터는 한 번 읽어서는 언제 늘었는지 알 수 없습니다. 그래서 Linux의 `network`는 drop 카운터를 1초 간격으로 두 번 읽고, 늘어난 카운터가 있으면 warn입니다. 보는 카운터는 listen 대기열의 overflow와 drop, softnet drop, NIC의 missed·FIFO 오류, conntrack drop과 insert 실패, UDP 수신 buffer 오류, TCP 메모리 pressure와 abort입니다. 두 번째로 읽기 전에 `--timeout`이 끝나면 카운터는 판정하지 않고 요약에 그렇게 적습니다. tun, WireGuard, Tailscale 같은 가상 interface는 link 상태를 `unknown`으로 알리므로 판정하지 않습니다. gateway는 neighbor table만 읽고 패킷을 보내지 않습니다. table에 gateway 항목이 없으면 아직 gateway로 보낸 적이 없는 것이라 경고하지 않습니다. `tailscaled`가 실행 중이면 로컬 socket에 상태를 묻고, tailnet으로는 패킷을 보내지 않습니다. `tailscale down`은 의도한 상태일 수 있어 `Stopped`는 판정하지 않습니다. socket이 1초 안에 답하지 않으면 요약에 적고 판정하지 않습니다. Mac App Store판 Tailscale은 읽지 않습니다.
 
@@ -81,7 +82,7 @@ macOS에서는 다음 원천을 읽습니다.
 
 Linux의 `storage`는 `/proc/mdstat`과 `smartctl --json`을 읽습니다. `smartctl`이 없으면 SMART 쪽은 `skip`이고, `smartmontools`를 설치하면 확인할 수 있습니다. `smartctl`은 root가 필요합니다. root가 아니면 md 배열만 판정하고 경고 줄을 남깁니다. MegaRAID 컨트롤러 뒤의 디스크는 `/dev/bus/0 [megaraid,1]`처럼 `-d` 종류를 함께 보여 줍니다.
 
-macOS에서 `time`, `reboot`, `updates`는 `skip`입니다. Linux 결과에는 `thermal`과 `backup`이 없습니다.
+macOS에서 `time`, `reboot`, `updates`는 `skip`입니다. Linux 결과에는 `thermal`과 `backup`이 없습니다. `bmc`는 `ipmitool sdr list full`을 한 번 실행하며 root가 필요합니다. IPMI 장치(`/dev/ipmi0`, `/dev/ipmi/0`, `/dev/ipmidev/0`)가 있는 Linux 호스트에서만 결과에 나옵니다. 임계값 센서의 상태만 판정합니다. 배터리나 전원 공급 장치 같은 이산형 센서는 상태가 `ok`나 `ns`뿐이고, `ns`는 빈 슬롯에도 나오므로 판정하지 않습니다.
 
 `reboot`는 `/var/run/reboot-required`, `/var/run/reboot-required.pkgs`, `/boot`의 커널을 읽습니다. 요약에는 재부팅이 필요한 이유가 나옵니다. `/boot`에 실행 중인 것보다 새 커널이 있으면 커널 업데이트가 재부팅해야 적용된다는 뜻입니다. 커널이 아닌 패키지도 재부팅을 요청할 수 있고, 그 업데이트도 재부팅해야 적용될 수 있습니다. 근거에는 재부팅을 요청한 시각과 지난 일수, 설치된 커널과 실행 중인 커널의 부팅 시각, 요청한 패키지가 나옵니다. `-v`가 없으면 근거의 묶음마다 앞의 5줄과 나머지 줄 수만 보이고, `-v`와 `--json`은 모두 보여 줍니다.
 

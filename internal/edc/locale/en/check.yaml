@@ -104,6 +104,11 @@ check:
     truncated: "only the first %d certificate files were read"
   thermal:
     level: "thermal pressure %s"
+  bmc:
+    ok: "%d BMC threshold sensors are in range"
+    sensor: "%s %s (%s)"
+    none: "the BMC reported no threshold sensor"
+    no_ipmitool: "an IPMI device is present but ipmitool is not installed. Install ipmitool to check the BMC sensors"
   backup:
     none: "no Time Machine destination"
     unknown: "could not read the time of the latest backup"

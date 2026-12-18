@@ -104,6 +104,11 @@ check:
     truncated: "인증서 파일은 처음 %d개만 읽었습니다"
   thermal:
     level: "thermal pressure %s"
+  bmc:
+    ok: "BMC 임계값 센서 %d개가 정상 범위임"
+    sensor: "%s %s (%s)"
+    none: "BMC가 임계값 센서를 알려 주지 않음"
+    no_ipmitool: "IPMI 장치는 있지만 ipmitool이 설치되지 않았습니다. BMC 센서를 확인하려면 ipmitool을 설치하세요"
   backup:
     none: "Time Machine 백업 대상이 없습니다"
     unknown: "마지막 백업 시각을 읽지 못했습니다"

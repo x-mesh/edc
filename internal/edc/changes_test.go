@@ -487,3 +487,29 @@ func TestChangesCollectionUsesTypedFactsAndExplicitPartialFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectServiceChangesOmitsNRestartsOnOldSystemd(t *testing.T) {
+	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
+	for version, want := range map[int]bool{219: false, 255: true, 0: true} {
+		var requested string
+		fake := fakeSystemctl("FinishTimestampMonotonic=10000000\n", "ssh.service a b c\n", "Id=ssh.service\nExecMainStartTimestampMonotonic=5000000\n")
+		sources := changesSources{
+			now: now,
+			systemctl: func(ctx context.Context, args ...string) ([]byte, error) {
+				if args[0] == "show" && len(args) > 2 {
+					requested = strings.Join(args, " ")
+				}
+				return fake(ctx, args...)
+			},
+			systemdVersion: version,
+			bootTime:       func() (time.Time, error) { return now.Add(-48 * time.Hour), nil },
+		}
+		result := changesResult("services", now, collectServiceChanges(context.Background(), sources, now.Add(-24*time.Hour)))
+		if result.Status != StatusPass {
+			t.Fatalf("version %d: result = %+v", version, result)
+		}
+		if got := strings.Contains(requested, "NRestarts"); got != want {
+			t.Fatalf("version %d: show args = %q", version, requested)
+		}
+	}
+}

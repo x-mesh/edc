@@ -24,6 +24,10 @@ const (
 	megaraidBBUSize    = 64
 
 	megaraidCacheWriteBack = 0x01
+
+	// SCSI opcode다. 모두 읽기만 하는 명령이다.
+	scsiLogSense     = 0x4d
+	scsiReadDefect10 = 0x37
 )
 
 // checkRAIDController는 하드웨어 RAID 컨트롤러 하나다. Host는 SCSI host 번호로, smartctl의 /dev/bus/N과 같은 번호다.
@@ -37,11 +41,24 @@ type checkRAIDController struct {
 }
 
 // checkRAIDDisk는 컨트롤러 뒤의 물리 디스크다. PredFail은 디스크가 SMART 임계값을 넘었다고 알린 횟수다.
+// SATA는 inquiry의 제조사가 ATA인 디스크이고, SAS는 SAS 디스크가 log page로 알려 준 건강이다. 읽지 않았거나 못 읽었으면 nil이다.
 type checkRAIDDisk struct {
 	ID, Slot              int
 	Model                 string
 	State                 uint16
 	MediaErrors, PredFail uint32
+	SATA                  bool
+	SAS                   *checkSASHealth
+}
+
+// sasReadable은 SCSI 명령을 보내도 되는 디스크다. 고장·offline·unconfigured bad 디스크는 펌웨어가 명령을 timeout까지 붙잡을 수
+// 있어 보내지 않는다. pass-through의 target id는 1바이트라 그보다 큰 device id는 가리킬 수 없다.
+func (disk checkRAIDDisk) sasReadable() bool {
+	switch disk.State {
+	case 0x01, 0x10, 0x11:
+		return false
+	}
+	return !disk.SATA && disk.ID >= 0 && disk.ID <= 0xff
 }
 
 // checkRAIDVolume은 가상 디스크(VD)다. CacheKnown이 false면 캐시 정책을 읽지 못했다.
@@ -123,7 +140,7 @@ func parseMegaRAIDPDInfo(data []byte) (checkRAIDDisk, error) {
 	}
 	return checkRAIDDisk{
 		ID: int(megaraidLE.Uint16(data[0:])), Slot: int(data[259]), Model: model, State: megaraidLE.Uint16(data[184:]),
-		MediaErrors: megaraidLE.Uint32(data[168:]), PredFail: megaraidLE.Uint32(data[176:]),
+		MediaErrors: megaraidLE.Uint32(data[168:]), PredFail: megaraidLE.Uint32(data[176:]), SATA: vendor == "ATA",
 	}, nil
 }
 

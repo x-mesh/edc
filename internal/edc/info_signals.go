@@ -32,6 +32,8 @@ type infoSignals struct {
 	Interfaces []infoInterface
 	// PhysicalDisks는 물리 디스크와 그 위에 있는 마운트다. Linux에서만 -v일 때 채운다.
 	PhysicalDisks []infoPhysicalDisk
+	// RAID는 하드웨어 RAID 컨트롤러와 그 뒤의 디스크다. Linux에서 root로 -v일 때만 채운다.
+	RAID []checkRAIDController
 	// ThreadStates는 thread별 state 수와 D 상태 thread다. Linux에서만 -v일 때 채운다.
 	ThreadStates *infoThreadStates
 	// TCP는 TCP 연결의 상태별 수와 대기 포트별 수신 연결 수다. Linux에서만 -v일 때 채운다.

@@ -111,8 +111,20 @@ func TestParseMegaRAIDDisks(t *testing.T) {
 	}
 	sata, _ := parseMegaRAIDPDInfo(megaraidPDInfo(0, 0, "ATA", "SSDSC2KG960G8R", 0x18, 0, 0))
 	sas, _ := parseMegaRAIDPDInfo(megaraidPDInfo(1, 1, "SEAGATE", "ST300MP0026", 0x11, 3, 2))
+	if !sata.SATA || sata.sasReadable() {
+		t.Fatalf("SATA 디스크에 SCSI 명령을 보내려 한다: %+v", sata)
+	}
 	if sata.Model != "SSDSC2KG960G8R" || sas.Model != "SEAGATE ST300MP0026" || sas != (checkRAIDDisk{ID: 1, Slot: 1, Model: "SEAGATE ST300MP0026", State: 0x11, MediaErrors: 3, PredFail: 2}) {
 		t.Fatalf("sata = %+v, sas = %+v", sata, sas)
+	}
+	// 고장 난 디스크는 펌웨어가 명령을 붙잡을 수 있어 보내지 않고, target id가 1바이트를 넘는 디스크는 가리킬 수 없다.
+	for _, disk := range []checkRAIDDisk{sas, {ID: 300, State: 0x18}} {
+		if disk.sasReadable() {
+			t.Fatalf("readable = %+v", disk)
+		}
+	}
+	if !(checkRAIDDisk{ID: 0, State: 0x18}).sasReadable() || !(checkRAIDDisk{ID: 2, State: 0x02}).sasReadable() {
+		t.Fatal("online 디스크나 hot spare를 읽지 않으려 한다")
 	}
 	if _, err := parseMegaRAIDPDInfo(make([]byte, 100)); err == nil {
 		t.Fatal("잘린 PD 정보를 오류 없이 읽었다")

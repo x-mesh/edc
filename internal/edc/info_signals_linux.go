@@ -5,6 +5,8 @@ package edc
 import (
 	"bufio"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -102,7 +104,8 @@ func linuxUplinks(classNet, name string, depth int) []linuxUplink {
 
 // linuxStandaloneNIC는 위에 다른 장치가 없고 링크가 올라온 물리 NIC다. 주소가 없어도 -v에 보여 줄 장치다.
 // bond slave, bridge 포트, VLAN을 얹은 NIC는 위쪽 장치의 "via"로 이미 보이므로 뺀다. 그런 NIC에는 master나
-// upper_* 링크가 있다. 링크가 내려간 빈 포트도 뺀다.
+// bridge·VLAN을 가리키는 upper_* 링크가 있다. macvlan처럼 linuxUplinks가 따라 내려오지 않는 상위 장치만 있으면 남긴다.
+// 링크가 내려간 빈 포트도 뺀다.
 func linuxStandaloneNIC(classNet, name string) bool {
 	directory := filepath.Join(classNet, name)
 	if linuxDevType(directory) != "" || !linuxPhysicalInterface(classNet, name) {
@@ -111,8 +114,11 @@ func linuxStandaloneNIC(classNet, name string) bool {
 	if _, err := os.Lstat(filepath.Join(directory, "master")); err == nil {
 		return false
 	}
-	if uppers, _ := filepath.Glob(filepath.Join(directory, "upper_*")); len(uppers) > 0 {
-		return false
+	uppers, _ := filepath.Glob(filepath.Join(directory, "upper_*"))
+	for _, upper := range uppers {
+		if kind := linuxDevType(filepath.Join(classNet, strings.TrimPrefix(filepath.Base(upper), "upper_"))); kind == "bridge" || kind == "vlan" {
+			return false
+		}
 	}
 	speed, _ := readLinuxSpeedFiles(directory)
 	return speed != ""
@@ -349,18 +355,23 @@ func linuxPhysicalDisks(sysBlock string, disks []diskDetails, kernelName func(de
 		index[name] = len(physical)
 		physical = append(physical, disk)
 	}
-	var leaves func(name string, depth int) []string
-	leaves = func(name string, depth int) []string {
+	// slaves 링크는 순환하지 않지만, 깊이 대신 이미 방문한 장치로 멈춰 dm·md 계층이 몇 단계든 끝까지 따라간다.
+	var leaves func(name string, visited map[string]bool) []string
+	leaves = func(name string, visited map[string]bool) []string {
 		if disk, ok := parent[name]; ok {
 			name = disk
 		}
-		if _, ok := index[name]; ok || depth >= linuxLinkMaxDepth*2 {
+		if _, ok := index[name]; ok {
 			return []string{name}
 		}
+		if visited[name] {
+			return nil
+		}
+		visited[name] = true
 		slaves, _ := os.ReadDir(filepath.Join(sysBlock, name, "slaves"))
 		var found []string
 		for _, slave := range slaves {
-			found = append(found, leaves(slave.Name(), depth+1)...)
+			found = append(found, leaves(slave.Name(), visited)...)
 		}
 		return found
 	}
@@ -369,7 +380,7 @@ func linuxPhysicalDisks(sysBlock string, disks []diskDetails, kernelName func(de
 			continue
 		}
 		seen := map[string]bool{}
-		for _, leaf := range leaves(kernelName(disk.Device), 0) {
+		for _, leaf := range leaves(kernelName(disk.Device), map[string]bool{}) {
 			if position, ok := index[leaf]; ok && !seen[leaf] {
 				seen[leaf] = true
 				physical[position].Mounts = append(physical[position].Mounts, disk.Mount)
@@ -418,6 +429,13 @@ func readLinuxSystemDetails(root string) *infoSystemDetails {
 		details.Security = "SELinux permissive"
 	case text("sys/module/apparmor/parameters/enabled") == "Y":
 		details.Security = "AppArmor enabled"
+	default:
+		// 두 파일이 모두 없을 때만 보안 모듈이 없다고 적는다. 읽지 못했으면 빈 값으로 두어 줄을 생략한다.
+		_, selinuxErr := os.Stat(filepath.Join(root, "sys/fs/selinux/enforce"))
+		apparmor, apparmorErr := os.ReadFile(filepath.Join(root, "sys/module/apparmor/parameters/enabled"))
+		if errors.Is(selinuxErr, fs.ErrNotExist) && (errors.Is(apparmorErr, fs.ErrNotExist) || (apparmorErr == nil && strings.TrimSpace(string(apparmor)) == "N")) {
+			details.Security = "none"
+		}
 	}
 	if value, err := strconv.ParseUint(text("proc/sys/kernel/tainted"), 10, 64); err == nil {
 		details.Taint = &value
@@ -483,38 +501,55 @@ func readLinuxKernelLimits(proc string) *infoKernelLimits {
 // readLinuxTCPConnections는 /proc/net/tcp와 tcp6에서 대기 socket을 뺀 연결을 상태별로 세고, 대기 포트를 local port로
 // 쓰는 established 연결을 그 포트가 받은 연결로 센다. 두 파일을 모두 읽지 못하면 nil이다.
 func readLinuxTCPConnections(procNet string) *infoTCPConnections {
-	var rows []linuxTCPRow
+	// 연결이 수백만 개인 host도 있어 행 전체를 담지 않고 상태와 로컬 포트만 남긴다.
+	type socket struct {
+		state string
+		port  uint16
+	}
+	var sockets []socket
 	read := false
 	for _, name := range []string{"tcp", "tcp6"} {
 		file, err := os.Open(filepath.Join(procNet, name))
 		if err != nil {
 			continue
 		}
-		rows = append(rows, parseLinuxTCPTable(file)...)
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			fields := strings.Fields(scanner.Text())
+			if len(fields) < 4 || fields[0] == "sl" {
+				continue
+			}
+			_, portText, ok := strings.Cut(fields[1], ":")
+			port, err := strconv.ParseUint(portText, 16, 16)
+			if !ok || err != nil {
+				continue
+			}
+			state := linuxTCPStates[strings.ToUpper(fields[3])]
+			if state == "" {
+				state = fields[3]
+			}
+			sockets = append(sockets, socket{state: state, port: uint16(port)})
+		}
 		file.Close()
 		read = true
 	}
 	if !read {
 		return nil
 	}
-	port := func(endpoint string) int {
-		value, _ := strconv.Atoi(endpoint[strings.LastIndex(endpoint, ":")+1:])
-		return value
-	}
-	listening := map[int]bool{}
-	for _, row := range rows {
-		if row.state == "LISTEN" {
-			listening[port(row.local)] = true
+	listening := map[uint16]bool{}
+	for _, socket := range sockets {
+		if socket.state == "LISTEN" {
+			listening[socket.port] = true
 		}
 	}
 	connections := &infoTCPConnections{States: map[string]int{}, Inbound: map[int]int{}}
-	for _, row := range rows {
-		if row.state == "LISTEN" {
+	for _, socket := range sockets {
+		if socket.state == "LISTEN" {
 			continue
 		}
-		connections.States[strings.ToLower(strings.ReplaceAll(row.state, "_", "-"))]++
-		if local := port(row.local); row.state == "ESTABLISHED" && listening[local] {
-			connections.Inbound[local]++
+		connections.States[strings.ToLower(strings.ReplaceAll(socket.state, "_", "-"))]++
+		if socket.state == "ESTABLISHED" && listening[socket.port] {
+			connections.Inbound[int(socket.port)]++
 		}
 	}
 	return connections
@@ -529,10 +564,14 @@ func readLinuxThreadStates(proc string) *infoThreadStates {
 	if len(tasks) == 0 {
 		return nil
 	}
-	states := &infoThreadStates{Counts: map[string]int{}}
+	states := &infoThreadStates{Counts: map[string]int{}, Hidden: os.Geteuid() != 0 && linuxProcHidesPIDs(filepath.Join(proc, "self", "mounts"))}
 	for _, task := range tasks {
 		data, err := os.ReadFile(task)
+		// 끝난 thread의 파일은 ENOENT나 ESRCH를 낸다. 그 밖의 실패는 세지 못한 thread로 남긴다.
 		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, unix.ESRCH) {
+				states.Unread++
+			}
 			continue
 		}
 		text := string(data)
@@ -550,6 +589,26 @@ func readLinuxThreadStates(proc string) *infoThreadStates {
 		}
 	}
 	return states
+}
+
+// linuxProcHidesPIDs는 /proc가 hidepid로 마운트되어 다른 계정의 process가 보이지 않는지 본다.
+func linuxProcHidesPIDs(mounts string) bool {
+	data, err := os.ReadFile(mounts)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || fields[1] != "/proc" || fields[2] != "proc" {
+			continue
+		}
+		for _, option := range strings.Split(fields[3], ",") {
+			if value, ok := strings.CutPrefix(option, "hidepid="); ok && value != "0" && value != "off" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // linuxCloudAssetTags는 제조사 이름에 클라우드가 드러나지 않는 곳의 chassis asset tag다. OCI는 sys_vendor를 QEMU로 둔다.

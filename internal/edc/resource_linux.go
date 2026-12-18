@@ -24,6 +24,12 @@ import (
 // linuxClockTicks는 /proc이 CPU 시간을 세는 단위(USER_HZ)다. kernel HZ와 달리 userspace에는 100으로 고정돼 나온다.
 const linuxClockTicks = 100
 
+// linuxTicksDuration은 USER_HZ tick을 시간으로 바꾼다. tick에 time.Second를 먼저 곱하면 약 92억 tick(100 Hz에서 2.9 CPU-년)에서
+// 넘치므로 초와 나머지를 나눠 곱한다.
+func linuxTicksDuration(ticks uint64) time.Duration {
+	return time.Duration(ticks/linuxClockTicks)*time.Second + time.Duration(ticks%linuxClockTicks)*time.Second/linuxClockTicks
+}
+
 // newTopProcessReader는 /proc/<pid>/stat의 CPU tick을 직전 읽기와 비교한다. 첫 읽기는 기준점만 만든다.
 // procFileReader는 /proc의 작은 파일을 버퍼 하나로 읽는다. os.ReadFile은 파일마다 netpoller 등록을 시도하고(fcntl,
 // 실패하는 epoll_ctl) 크기를 알려고 fstat을 부르는데, /proc 파일은 등록되지 않고 크기도 0으로 나온다. top은 매 interval
@@ -559,7 +565,7 @@ func collectInfoProcesses() ([]topProcess, error) {
 		}
 		if stat, valid := parseLinuxProcessStat(pid, string(data)); valid {
 			processes = append(processes, topProcess{PID: pid, PPID: stat.PPID, Command: stat.Command, RSS: stat.RSSPages * uint64(os.Getpagesize()), Threads: stat.Threads,
-				State: stat.State, CPUTime: time.Duration(stat.Ticks) * time.Second / linuxClockTicks})
+				State: stat.State, CPUTime: linuxTicksDuration(stat.Ticks)})
 		}
 	}
 	if len(processes) == 0 {

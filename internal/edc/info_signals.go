@@ -474,6 +474,10 @@ type infoTCPConnections struct {
 // qemu도 main thread가 기다리면 S로 보이고 I/O thread만 D인 process도 놓친다. 그래서 task마다 센다.
 type infoThreadStates struct {
 	Counts map[string]int
+	// Unread는 권한 등으로 stat을 읽지 못한 thread 수이고, Hidden은 /proc의 hidepid로 다른 계정 process가 보이지 않는 것이다.
+	// 둘 중 하나라도 있으면 Counts는 일부만 센 값이다.
+	Unread int
+	Hidden bool
 	// Stuck은 D 상태 thread다. 앞의 몇 개만 담고, Counts["D"]가 전체 수다.
 	Stuck []infoStuckThread
 }

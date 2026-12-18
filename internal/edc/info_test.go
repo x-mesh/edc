@@ -511,14 +511,18 @@ func TestInfoVerboseSystemShowsTopologyFirmwareSecurityAndTaint(t *testing.T) {
 	if strings.Contains(compact.String(), "CPU topology") || strings.Contains(compact.String(), "Booted") {
 		t.Fatalf("기본 출력에 상세 줄이 있다:\n%s", compact.String())
 	}
-	// 읽지 못한 값은 줄을 빼고, 보안 모듈이 없으면 none이다. taint가 0이면 none이다.
+	// 읽지 못한 값은 줄을 빼고, 보안 모듈이 없다고 확인했으면 none이다. taint가 0이면 none이다.
 	zero := uint64(0)
 	lines := strings.Join(infoSystemDetailLines(textStyle{}, &infoSystemDetails{Taint: &zero}), "\n")
-	if lines != "Security module: none\nKernel taint: none" {
+	if lines != "Kernel taint: none" {
+		t.Fatalf("lines = %q", lines)
+	}
+	lines = strings.Join(infoSystemDetailLines(textStyle{}, &infoSystemDetails{Security: "none"}), "\n")
+	if lines != "Security module: none" {
 		t.Fatalf("lines = %q", lines)
 	}
 	lines = strings.Join(infoSystemDetailLines(textStyle{}, &infoSystemDetails{Sockets: 1, Cores: 4, Threads: 8, NUMANodes: 1}), "\n")
-	if !strings.HasPrefix(lines, "CPU topology: 1 socket · 4 cores · 8 threads · 1 NUMA node\n") {
+	if lines != "CPU topology: 1 socket · 4 cores · 8 threads · 1 NUMA node" {
 		t.Fatalf("lines = %q", lines)
 	}
 }

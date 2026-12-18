@@ -174,7 +174,13 @@ func TestReadLinuxLinkFollowsBridgeVLANAndBond(t *testing.T) {
 	if err := os.Symlink(filepath.Join("..", "em5.821"), filepath.Join(root, "em5", "upper_em5.821")); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]bool{"p2p2": true, "em5": false, "em1": false, "eno3": false, "bond0": false, "br0": false, "vnet0": false} {
+	// macvlan처럼 linuxUplinks가 따라 내려오지 않는 상위 장치만 있으면 NIC의 속도가 다른 곳에 나오지 않으므로 남긴다.
+	physical("em6", "1000", "full")
+	write("macvlan0", "uevent", "INTERFACE=macvlan0")
+	if err := os.Symlink(filepath.Join("..", "macvlan0"), filepath.Join(root, "em6", "upper_macvlan0")); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"p2p2": true, "em5": false, "em6": true, "em1": false, "eno3": false, "bond0": false, "br0": false, "vnet0": false} {
 		if got := linuxStandaloneNIC(root, name); got != want {
 			t.Fatalf("linuxStandaloneNIC(%s) = %v, want %v", name, got, want)
 		}
@@ -243,19 +249,25 @@ func TestLinuxPhysicalDisksFollowPartitionsLVMAndMultipath(t *testing.T) {
 	slaves("dm-3", "dm-2")
 	slaves("dm-5", "nvme0n1")
 	slaves("dm-6", "dm-5")
+	// 깊이 제한 없이 끝까지 따라간다: sdc 위에 dm 장치 12단.
+	slaves("dm-100", "sdc")
+	for level := 101; level < 112; level++ {
+		slaves(fmt.Sprintf("dm-%d", level), fmt.Sprintf("dm-%d", level-1))
+	}
 
 	disks := []diskDetails{
 		{Mount: "/", Device: "/dev/mapper/onn-root"},
 		{Mount: "/boot", Device: "/dev/sda2"},
 		{Mount: "/datastore", Device: "/dev/mapper/eui.0100p1"},
 		{Mount: "/mnt/nfs", Device: "10.50.249.10:/nfs_vol"},
+		{Mount: "/deep", Device: "/dev/mapper/deep"},
 	}
-	names := map[string]string{"/dev/mapper/onn-root": "dm-3", "/dev/sda2": "sda2", "/dev/mapper/eui.0100p1": "dm-6"}
+	names := map[string]string{"/dev/mapper/onn-root": "dm-3", "/dev/sda2": "sda2", "/dev/mapper/eui.0100p1": "dm-6", "/dev/mapper/deep": "dm-111"}
 	got := linuxPhysicalDisks(root, disks, func(device string) string { return names[device] })
 	want := []infoPhysicalDisk{
 		{Name: "nvme0n1", Kind: "SSD", Model: "INTEL SSDPEDKE040T7", Size: 7814037168 * 512, Mounts: []string{"/datastore"}},
 		{Name: "sda", Kind: "HDD", Model: "DELL PERC H730P Mini", Size: 584843264 * 512, Mounts: []string{"/", "/boot"}},
-		{Name: "sdc", Kind: "SSD", Model: "Samsung SSD 870", Size: 1000 * 512},
+		{Name: "sdc", Kind: "SSD", Model: "Samsung SSD 870", Size: 1000 * 512, Mounts: []string{"/deep"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("physical disks =\n%+v\nwant\n%+v", got, want)
@@ -295,6 +307,35 @@ func TestReadLinuxThreadStatesCountsEveryThread(t *testing.T) {
 	}
 	if readLinuxThreadStates(t.TempDir()) != nil {
 		t.Fatal("no tasks should give nil")
+	}
+	// 권한 등으로 읽지 못한 thread는 세지 못한 수로 남긴다. 디렉터리를 stat 파일 자리에 두어 읽기 실패를 만든다.
+	if err := os.MkdirAll(filepath.Join(root, "900/task/900/stat"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLinuxThreadStates(root); got.Unread != 1 || got.Counts["D"] != 2 {
+		t.Fatalf("unreadable thread = %+v", got)
+	}
+}
+
+func TestLinuxProcHidesPIDs(t *testing.T) {
+	root := t.TempDir()
+	for name, want := range map[string]bool{
+		"proc /proc proc rw,nosuid,nodev,noexec,relatime,hidepid=2 0 0\n":      true,
+		"proc /proc proc rw,relatime,hidepid=invisible 0 0\n":                  true,
+		"proc /proc proc rw,relatime,hidepid=0 0 0\n":                          false,
+		"proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n":                false,
+		"proc /var/lib/x/proc proc rw,hidepid=2 0 0\nproc /proc proc rw 0 0\n": false,
+	} {
+		path := filepath.Join(root, "mounts")
+		if err := os.WriteFile(path, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := linuxProcHidesPIDs(path); got != want {
+			t.Fatalf("%q = %v, want %v", name, got, want)
+		}
+	}
+	if linuxProcHidesPIDs(filepath.Join(root, "missing")) {
+		t.Fatal("unreadable mounts should not mean hidden")
 	}
 }
 
@@ -401,6 +442,26 @@ func TestReadLinuxSystemDetails(t *testing.T) {
 	write("sys/fs/selinux/enforce", "0\n")
 	if got := readLinuxSystemDetails(root).Security; got != "SELinux permissive" {
 		t.Fatalf("SELinux가 AppArmor보다 먼저여야 한다: %q", got)
+	}
+	// 두 파일이 모두 없거나 AppArmor가 꺼져 있으면 none이고, 읽지 못하면 비워 둔다.
+	bare := t.TempDir()
+	if got := readLinuxSystemDetails(bare).Security; got != "none" {
+		t.Fatalf("no security module = %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(bare, "sys/module/apparmor/parameters"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bare, "sys/module/apparmor/parameters/enabled"), []byte("N\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLinuxSystemDetails(bare).Security; got != "none" {
+		t.Fatalf("AppArmor disabled = %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(bare, "sys/fs/selinux/enforce"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLinuxSystemDetails(bare).Security; got != "" {
+		t.Fatalf("unreadable SELinux = %q", got)
 	}
 }
 

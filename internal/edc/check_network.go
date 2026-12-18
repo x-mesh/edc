@@ -71,15 +71,18 @@ type checkBondSlave struct {
 // 한 aggregator로 묶지 않는다. 그래서 평소 bond 속도에는 드러나지 않는 backup slave까지 본다.
 func checkBondIssues(bonds []checkBond) (down, slow []string) {
 	for _, bond := range bonds {
+		// 속도는 MII가 up인 slave끼리만 비교한다. 내려간 slave나 상태를 읽지 못한 slave의 속도는 쓸 수 있는 대역이 아니다.
 		fastest := 0
 		for _, slave := range bond.Slaves {
-			fastest = max(fastest, slave.Mbps)
+			if slave.MII == "up" {
+				fastest = max(fastest, slave.Mbps)
+			}
 		}
 		for _, slave := range bond.Slaves {
 			switch {
 			case slave.MII != "" && slave.MII != "up":
 				down = append(down, fmt.Sprintf("%s: %s %s", bond.Name, slave.Name, slave.MII))
-			case slave.Mbps > 0 && slave.Mbps < fastest:
+			case slave.MII == "up" && slave.Mbps > 0 && slave.Mbps < fastest:
 				slow = append(slow, fmt.Sprintf("%s: %s %s < %s", bond.Name, slave.Name, formatLinkSpeed(slave.Mbps), formatLinkSpeed(fastest)))
 			}
 		}
@@ -95,7 +98,9 @@ type checkNIC struct {
 	Advertised, Partner uint32
 	CarrierChanges      int
 	// RxErrors는 부팅 뒤 쌓인 rx_crc_errors와 rx_frame_errors의 합이다. 케이블이나 포트 불량이면 늘어난다.
-	RxErrors uint64
+	// RxErrorsOK는 두 카운터를 모두 읽은 것이다. 하나라도 못 읽은 표본은 증가 판정에 쓰지 않는다.
+	RxErrors   uint64
+	RxErrorsOK bool
 }
 
 // checkLinkModeMbps는 linux/ethtool.h의 legacy link mode 비트(0-31)와 그 속도다. 표에 없는 비트는 최고 속도를 낮게 볼 뿐이라
@@ -124,7 +129,9 @@ const checkNICMinDrops = 10
 func checkNICIssues(nics, before []checkNIC) (slow, flapping, errors, slowNames []string) {
 	previous := map[string]uint64{}
 	for _, nic := range before {
-		previous[nic.Name] = nic.RxErrors
+		if nic.RxErrorsOK {
+			previous[nic.Name] = nic.RxErrors
+		}
 	}
 	for _, nic := range nics {
 		if reason := checkNICSlowReason(nic); reason != "" {
@@ -138,7 +145,7 @@ func checkNICIssues(nics, before []checkNIC) (slow, flapping, errors, slowNames 
 		if drops := nic.CarrierChanges / 2; drops >= checkNICMinDrops {
 			flapping = append(flapping, T("check.network.nic_drops", nic.Name, drops))
 		}
-		if old, ok := previous[nic.Name]; ok && nic.RxErrors > old {
+		if old, ok := previous[nic.Name]; ok && nic.RxErrorsOK && nic.RxErrors > old {
 			errors = append(errors, fmt.Sprintf("%s +%d", nic.Name, nic.RxErrors-old))
 		}
 	}

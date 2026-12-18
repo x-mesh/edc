@@ -273,6 +273,17 @@ func TestInfoVerboseNetworkShowsBondSlaves(t *testing.T) {
 	if !strings.HasSuffix(out.String(), want) {
 		t.Fatalf("network =\n%s\nwant suffix\n%s", out.String(), want)
 	}
+	// speed를 읽지 못한 up slave는 링크가 없는 것이 아니고, balance-alb의 active_slave는 backup 관계가 아니다.
+	alb := checkBond{Name: "bond2", Mode: "balance-alb", Active: "p1", Slaves: []checkBondSlave{{Name: "p1", MII: "up"}, {Name: "p2", MII: "up", Mbps: 1000}}}
+	for _, test := range []struct{ slave, want string }{{"p1", "speed unknown"}, {"p2", "1 Gb/s"}} {
+		for _, slave := range alb.Slaves {
+			if slave.Name == test.slave {
+				if got := infoBondSlaveLine(newInfoStyle(false), alb, slave); got != test.want {
+					t.Fatalf("%s = %q, want %q", test.slave, got, test.want)
+				}
+			}
+		}
+	}
 	var compact bytes.Buffer
 	printInfoNetwork(&compact, []interfaceDetails{{Name: "NAS", Address: "10.0.0.2", Mask: "255.255.255.0"}}, nil, signals, false, false)
 	if strings.Contains(compact.String(), "Bonds") {

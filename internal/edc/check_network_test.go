@@ -206,8 +206,8 @@ func TestCheckNetworkWarnsAboutBondSlaves(t *testing.T) {
 	slow := checkBond{Name: "bond1", Slaves: []checkBondSlave{{Name: "em3", MII: "up", Mbps: 100}, {Name: "em4", MII: "up", Mbps: 1000}}}
 	down := checkBond{Name: "bond0", Slaves: []checkBondSlave{{Name: "em1", MII: "up", Mbps: 1000}, {Name: "em2", MII: "down"}}}
 	healthy := checkBond{Name: "bond2", Slaves: []checkBondSlave{{Name: "p1", MII: "up", Mbps: 10000}, {Name: "p2", MII: "up", Mbps: 10000}}}
-	// mii_status를 읽지 못한 slave는 내려갔다고 보지 않는다.
-	unread := checkBond{Name: "bond3", Slaves: []checkBondSlave{{Name: "x1"}, {Name: "x2", MII: "up", Mbps: 1000}}}
+	// mii_status를 읽지 못한 slave는 내려갔다고 보지도, 느리다고 보지도 않는다.
+	unread := checkBond{Name: "bond3", Slaves: []checkBondSlave{{Name: "x1", Mbps: 100}, {Name: "x2", MII: "up", Mbps: 1000}}}
 
 	result := checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{healthy, unread}}), checkTestPolicy)
 	if result.Status != StatusPass {
@@ -216,6 +216,12 @@ func TestCheckNetworkWarnsAboutBondSlaves(t *testing.T) {
 	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{slow}}), checkTestPolicy)
 	if result.Status != StatusWarn || !strings.Contains(result.Summary, "bond1: em3 100 Mb/s < 1 Gb/s") || result.Next != "cat /proc/net/bonding/bond1" {
 		t.Fatalf("slow slave = %+v", result)
+	}
+	// 내려간 10G slave의 속도로 정상인 1G slave를 느리다고 보지 않는다.
+	downFast := checkBond{Name: "bond4", Slaves: []checkBondSlave{{Name: "t1", MII: "down", Mbps: 10000}, {Name: "t2", MII: "up", Mbps: 1000}}}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{downFast}}), checkTestPolicy)
+	if result.Summary != "bond slave down: bond4: t1 down" {
+		t.Fatalf("down fast slave = %+v", result)
 	}
 	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{slow, down}}), checkTestPolicy)
 	if result.Status != StatusWarn || !strings.Contains(result.Summary, "bond0: em2 down") || !strings.Contains(result.Summary, "bond1: em3") || result.Next != "cat /proc/net/bonding/bond0" {
@@ -260,8 +266,8 @@ func TestCheckNetworkWarnsAboutPhysicalNICs(t *testing.T) {
 	}
 
 	// 수신 오류는 부팅 뒤 합계가 아니라 두 번 읽는 사이에 늘었을 때만 경고한다.
-	before := []checkNIC{{Name: "em1", RxErrors: 3}, {Name: "em2", RxErrors: 7}}
-	after := []checkNIC{{Name: "em1", RxErrors: 5}, {Name: "em2", RxErrors: 7}}
+	before := []checkNIC{{Name: "em1", RxErrors: 3, RxErrorsOK: true}, {Name: "em2", RxErrors: 7, RxErrorsOK: true}}
+	after := []checkNIC{{Name: "em1", RxErrors: 5, RxErrorsOK: true}, {Name: "em2", RxErrors: 7, RxErrorsOK: true}}
 	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: after, NICsBefore: before}), checkTestPolicy)
 	if result.Status != StatusWarn || result.Summary != "NIC receive errors grew in 1s: em1 +2" || result.Next != "ethtool -S em1" {
 		t.Fatalf("growing errors = %+v", result)
@@ -269,5 +275,11 @@ func TestCheckNetworkWarnsAboutPhysicalNICs(t *testing.T) {
 	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: after}), checkTestPolicy)
 	if result.Status != StatusPass {
 		t.Fatalf("errors without a first sample = %+v", result)
+	}
+	// 첫 표본에서 카운터 하나를 읽지 못해 합계가 작게 나왔으면 늘었다고 보지 않는다.
+	partial := []checkNIC{{Name: "em1", RxErrors: 0}, {Name: "em2", RxErrors: 7, RxErrorsOK: true}}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: after, NICsBefore: partial}), checkTestPolicy)
+	if result.Status != StatusPass {
+		t.Fatalf("partial first sample = %+v", result)
 	}
 }

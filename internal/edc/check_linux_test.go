@@ -75,8 +75,8 @@ func TestReadLinuxCheckNICs(t *testing.T) {
 	write("bond0/speed", "1000")
 
 	want := []checkNIC{
-		{Name: "em3", Mbps: 100, CarrierChanges: 9, RxErrors: 22},
-		{Name: "em4", CarrierChanges: -1},
+		{Name: "em3", Mbps: 100, CarrierChanges: 9, RxErrors: 22, RxErrorsOK: true},
+		{Name: "em4", CarrierChanges: -1, RxErrorsOK: true},
 	}
 	if got := readLinuxCheckNICs(root); !reflect.DeepEqual(got, want) {
 		t.Fatalf("NICs = %+v, want %+v", got, want)

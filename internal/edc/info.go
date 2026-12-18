@@ -453,6 +453,12 @@ func infoThreadStateLine(style infoStyle, threads *infoThreadStates) string {
 	if other > 0 {
 		parts = append(parts, fmt.Sprintf("%d other", other))
 	}
+	switch {
+	case threads.Hidden:
+		parts = append(parts, style.dim("other users' processes hidden (hidepid)"))
+	case threads.Unread > 0:
+		parts = append(parts, style.dim(infoCount(threads.Unread, "thread")+" unreadable"))
+	}
 	return strings.Join(parts, style.dim(" · "))
 }
 
@@ -939,7 +945,9 @@ func infoSystemDetailLines(style textStyle, details *infoSystemDetails) []string
 	if details.Firmware != "" {
 		lines = append(lines, style.kv("Firmware", details.Firmware))
 	}
-	lines = append(lines, style.kv("Security module", cmp.Or(details.Security, "none")))
+	if details.Security != "" {
+		lines = append(lines, style.kv("Security module", details.Security))
+	}
 	if details.Taint != nil {
 		lines = append(lines, style.kv("Kernel taint", infoTaintText(style, *details.Taint)))
 	}
@@ -1065,15 +1073,20 @@ func printInfoBonds(writer io.Writer, style infoStyle, bonds []checkBond) {
 
 // infoBondSlaveLine은 slave 하나의 속도와 상태다. mii_status가 up이 아니면 그 값을 그대로 보여 준다.
 func infoBondSlaveLine(style infoStyle, bond checkBond, slave checkBondSlave) string {
-	speed := "no link"
-	if slave.Mbps > 0 {
+	// speed를 읽지 못한 것과 링크가 없는 것은 다르다. MII가 down일 때만 링크가 없다고 적는다.
+	speed := "speed unknown"
+	switch {
+	case slave.Mbps > 0:
 		speed = formatLinkSpeed(slave.Mbps)
+	case slave.MII == "down":
+		speed = "no link"
 	}
 	var states []string
 	if slave.MII != "" && slave.MII != "up" {
 		states = append(states, slave.MII)
 	}
-	if bond.Active != "" {
+	// balance-tlb·alb도 active_slave를 알리지만 backup 관계가 아니다.
+	if bond.Mode == "active-backup" && bond.Active != "" {
 		if slave.Name == bond.Active {
 			states = append(states, "active")
 		} else {

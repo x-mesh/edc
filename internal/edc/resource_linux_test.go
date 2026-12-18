@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestLinuxPhysicalInterfaceNeedsADevice(t *testing.T) {
@@ -60,5 +61,15 @@ func TestLinuxIOFillerCountsFDs(t *testing.T) {
 	newTopProcessFDCounter()(processes)
 	if processes[0].FDs == 0 {
 		t.Fatalf("fd count = %d, want the open files of this test", processes[0].FDs)
+	}
+}
+
+func TestLinuxTicksDurationDoesNotOverflow(t *testing.T) {
+	// 100억 tick(100 Hz에서 약 3.2 CPU-년)은 time.Second를 먼저 곱하면 int64를 넘는다.
+	if got, want := linuxTicksDuration(10_000_000_000), 100_000_000*time.Second; got != want {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got := linuxTicksDuration(150); got != 1500*time.Millisecond {
+		t.Fatalf("150 ticks = %v", got)
 	}
 }

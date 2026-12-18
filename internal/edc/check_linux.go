@@ -216,10 +216,14 @@ func readLinuxCheckNICs(classNet string) []checkNIC {
 		if changes, err := strconv.Atoi(read(name, "carrier_changes")); err == nil {
 			nic.CarrierChanges = changes
 		}
+		nic.RxErrorsOK = true
 		for _, counter := range []string{"rx_crc_errors", "rx_frame_errors"} {
-			if value, err := strconv.ParseUint(read(name, filepath.Join("statistics", counter)), 10, 64); err == nil {
-				nic.RxErrors += value
+			value, err := strconv.ParseUint(read(name, filepath.Join("statistics", counter)), 10, 64)
+			if err != nil {
+				nic.RxErrorsOK = false
+				continue
 			}
+			nic.RxErrors += value
 		}
 		nic.Advertised, nic.Partner, _ = readLinuxEthtoolModes(name)
 		nics = append(nics, nic)

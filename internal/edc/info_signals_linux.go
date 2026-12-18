@@ -42,6 +42,7 @@ func collectInfoSignals(verbose bool) infoSignals {
 		}, func(name string) bool { return linuxStandaloneNIC("/sys/class/net", name) })
 		signals.Bonds = readLinuxCheckBonds("/sys/class/net")
 		signals.ThreadStates = readLinuxThreadStates("/proc")
+		signals.TCP = readLinuxTCPConnections("/proc/net")
 		if data, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 			signals.IPv6Default = parseLinuxIPv6Default(string(data))
 		}
@@ -364,6 +365,46 @@ func linuxPhysicalDisks(sysBlock string, disks []diskDetails, kernelName func(de
 		}
 	}
 	return physical
+}
+
+// readLinuxTCPConnections는 /proc/net/tcp와 tcp6에서 대기 socket을 뺀 연결을 상태별로 세고, 대기 포트를 local port로
+// 쓰는 established 연결을 그 포트가 받은 연결로 센다. 두 파일을 모두 읽지 못하면 nil이다.
+func readLinuxTCPConnections(procNet string) *infoTCPConnections {
+	var rows []linuxTCPRow
+	read := false
+	for _, name := range []string{"tcp", "tcp6"} {
+		file, err := os.Open(filepath.Join(procNet, name))
+		if err != nil {
+			continue
+		}
+		rows = append(rows, parseLinuxTCPTable(file)...)
+		file.Close()
+		read = true
+	}
+	if !read {
+		return nil
+	}
+	port := func(endpoint string) int {
+		value, _ := strconv.Atoi(endpoint[strings.LastIndex(endpoint, ":")+1:])
+		return value
+	}
+	listening := map[int]bool{}
+	for _, row := range rows {
+		if row.state == "LISTEN" {
+			listening[port(row.local)] = true
+		}
+	}
+	connections := &infoTCPConnections{States: map[string]int{}, Inbound: map[int]int{}}
+	for _, row := range rows {
+		if row.state == "LISTEN" {
+			continue
+		}
+		connections.States[strings.ToLower(strings.ReplaceAll(row.state, "_", "-"))]++
+		if local := port(row.local); row.state == "ESTABLISHED" && listening[local] {
+			connections.Inbound[local]++
+		}
+	}
+	return connections
 }
 
 // infoStuckThreadRows는 D 상태 thread를 몇 개까지 담을지다. 수는 Counts가 전부 센다.

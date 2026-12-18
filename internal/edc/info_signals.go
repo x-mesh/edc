@@ -34,6 +34,8 @@ type infoSignals struct {
 	PhysicalDisks []infoPhysicalDisk
 	// ThreadStates는 thread별 state 수와 D 상태 thread다. Linux에서만 -v일 때 채운다.
 	ThreadStates *infoThreadStates
+	// TCP는 TCP 연결의 상태별 수와 대기 포트별 수신 연결 수다. Linux에서만 -v일 때 채운다.
+	TCP *infoTCPConnections
 	// Bonds는 bond마다 slave별 속도와 상태다. Linux에서만 채운다.
 	Bonds       []checkBond
 	IPv6Default string
@@ -438,6 +440,12 @@ type infoPhysicalDisk struct {
 	Name, Kind, Model string
 	Size              uint64
 	Mounts            []string
+}
+
+// infoTCPConnections는 대기 소켓을 뺀 TCP 연결의 상태별 수와, 대기 포트마다 받은 established 연결 수다.
+type infoTCPConnections struct {
+	States  map[string]int
+	Inbound map[int]int
 }
 
 // infoThreadStates는 모든 thread의 state 수다. /proc/<pid>/stat의 state는 main thread 하나의 것이라, vCPU thread가 도는

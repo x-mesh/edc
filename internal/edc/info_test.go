@@ -121,7 +121,7 @@ func TestInfoListenShowsExposedPortsAndCountsLoopback(t *testing.T) {
 	result := Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": sockets}}
 
 	var compact strings.Builder
-	printInfoListen(&compact, result, true, false, false)
+	printInfoListen(&compact, result, nil, true, false, false)
 	text := compact.String()
 	for _, want := range []string{"TCP 8 · UDP 1 · Non-loopback bindings 8 (all 7 · specific 1) · Loopback 1", "1001   tcp  *  all interfaces  app (2)", "… 3 more · edc listen", "└── Sockets of other accounts are hidden without root"} {
 		if !strings.Contains(text, want) {
@@ -133,7 +133,7 @@ func TestInfoListenShowsExposedPortsAndCountsLoopback(t *testing.T) {
 	}
 
 	var verbose strings.Builder
-	printInfoListen(&verbose, result, false, false, true)
+	printInfoListen(&verbose, result, nil, false, false, true)
 	text = verbose.String()
 	// 프로세스를 모르는 소켓도 포트는 보여 준다. 이름 자리는 없음으로 적는다.
 	for _, want := range []string{"local (1)", "80     tcp  127.0.0.1   loopback", "53     udp  192.0.2.10  specific address  -"} {
@@ -143,6 +143,46 @@ func TestInfoListenShowsExposedPortsAndCountsLoopback(t *testing.T) {
 	}
 	if strings.Contains(text, "more") || strings.Contains(text, "without root") {
 		t.Fatalf("-v가 목록을 자르거나 쓰지 않을 안내를 붙였다:\n%s", text)
+	}
+}
+
+func TestInfoVerboseListenSummarizesConnectionsProcessesAndBacklog(t *testing.T) {
+	sockets := []listenSocket{
+		{Proto: "tcp", Address: "0.0.0.0", Port: 22, Process: "sshd", PID: "10", HasQueue: true, SendQ: 128},
+		{Proto: "tcp", Address: "0.0.0.0", Port: 8080, Process: "java", PID: "20", HasQueue: true, RecvQ: 7, SendQ: 100},
+		{Proto: "tcp", Address: "192.0.2.10", Port: 5900, Process: "qemu-kvm", PID: "30"},
+		{Proto: "tcp", Address: "192.0.2.10", Port: 5901, Process: "qemu-kvm", PID: "31"},
+		{Proto: "tcp", Address: "192.0.2.10", Port: 5902, Process: "qemu-kvm", PID: "31"},
+	}
+	result := Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": sockets}}
+	connections := &infoTCPConnections{
+		States:  map[string]int{"established": 9, "close-wait": 2},
+		Inbound: map[int]int{22: 1, 8080: 6},
+	}
+	var verbose strings.Builder
+	printInfoListen(&verbose, result, connections, false, false, true)
+	text := verbose.String()
+	for _, want := range []string{
+		"├── TCP connections: 9 established · 2 close-wait",
+		"├── Inbound connections by port (established)\n│   8080   java                 6\n│   22     sshd                 1\n",
+		"├── Listening sockets by process\n│   qemu-kvm             3 sockets · 2 processes\n│   sshd                 1 socket\n",
+		"├── Accept queue backlog (queued/limit)\n│   8080   java                 7/100\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%q가 없다:\n%s", want, text)
+		}
+	}
+	// 요약은 socket 목록 앞에 온다.
+	if strings.Index(text, "Accept queue") > strings.Index(text, "22     tcp") {
+		t.Fatalf("요약이 socket 목록 뒤에 있다:\n%s", text)
+	}
+
+	var compact strings.Builder
+	printInfoListen(&compact, result, connections, false, false, false)
+	for _, unwanted := range []string{"TCP connections", "Inbound connections", "by process", "Accept queue"} {
+		if strings.Contains(compact.String(), unwanted) {
+			t.Fatalf("기본 출력에 %q가 있다:\n%s", unwanted, compact.String())
+		}
 	}
 }
 
@@ -193,7 +233,7 @@ func TestInfoProcessSizeUsesTheUnitsOfTheOtherSections(t *testing.T) {
 func TestInfoListenBreaksExposedDownByScope(t *testing.T) {
 	render := func(sockets ...listenSocket) string {
 		var output strings.Builder
-		printInfoListen(&output, Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": sockets}}, false, false, false)
+		printInfoListen(&output, Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": sockets}}, nil, false, false, false)
 		return output.String()
 	}
 	mixed := render(
@@ -323,7 +363,7 @@ func TestInfoMemoryStatusShowsNoSwapWhenMemoryCannotBeRead(t *testing.T) {
 
 func TestInfoListenReportsUnavailableProbe(t *testing.T) {
 	var output strings.Builder
-	printInfoListen(&output, Result{Status: StatusSkip, Summary: "ss not found\nin PATH"}, false, false, false)
+	printInfoListen(&output, Result{Status: StatusSkip, Summary: "ss not found\nin PATH"}, nil, false, false, false)
 	if output.String() != "\nListening Ports\n└── Unavailable: ss not found in PATH\n" {
 		t.Fatalf("output = %q", output.String())
 	}

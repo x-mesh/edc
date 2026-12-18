@@ -154,7 +154,7 @@ func runInfo(args []string, version string) int {
 	if sections == nil {
 		printInfo(os.Stdout, version, details, interfaces, disks, public, signals, color, verbose)
 		printInfoResources(os.Stdout, memory, memoryErr, signals, processes, processErr, capabilities, color, verbose)
-		printInfoListen(os.Stdout, listen, hidesOtherAccounts, color, verbose)
+		printInfoListen(os.Stdout, listen, signals.TCP, hidesOtherAccounts, color, verbose)
 		printInfoNetworkHealth(os.Stdout, health, color, verbose)
 	} else {
 		// 섹션을 고르면 banner 없이 그 섹션만 정해진 순서로 출력한다. 섹션은 빈 줄로 시작하므로 맨 앞의 빈 줄만 뗀다.
@@ -179,7 +179,7 @@ func runInfo(args []string, version string) int {
 			case "process":
 				printInfoProcesses(&output, processes, processErr, signals.ThreadStates, color, verbose)
 			case "listen":
-				printInfoListen(&output, listen, hidesOtherAccounts, color, verbose)
+				printInfoListen(&output, listen, signals.TCP, hidesOtherAccounts, color, verbose)
 			case "limits":
 				// 기본 출력은 지원하지 않는 OS에서 이 섹션을 뺀다. 직접 고른 섹션은 Unsupported라도 보여 준다.
 				printInfoNetworkHealth(&output, health, color, verbose || health == nil || !health.Supported)
@@ -483,7 +483,7 @@ const infoListenRows = 5
 // printInfoListen은 TCP와 UDP의 대기 소켓을 요약한다. 밖에서 닿을 수 있는지가 요약에서 묻는 것이므로
 // loopback은 개수만 세고, 주소를 해석하지 못한 소켓은 노출된 쪽으로 센다. -v는 loopback까지 모두 보여 준다.
 // hidesOtherAccounts는 macOS에서 root가 아니라 다른 계정의 소켓이 목록에서 빠진다는 뜻이다.
-func printInfoListen(writer io.Writer, result Result, hidesOtherAccounts, color, verbose bool) {
+func printInfoListen(writer io.Writer, result Result, connections *infoTCPConnections, hidesOtherAccounts, color, verbose bool) {
 	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("Listening Ports"))
@@ -515,6 +515,14 @@ func printInfoListen(writer io.Writer, result Result, hidesOtherAccounts, color,
 	count := func(label string, value int) string { return style.dim(label) + " " + fmt.Sprint(value) }
 	lines := []string{style.join(" · ", count("TCP", tcp), count("UDP", udp), infoListenExposed(style.textStyle, len(sockets)-loopback, scopes), count("Loopback", loopback))}
 	lines = append(lines, style.dim("External reachability is not checked"))
+	var groups []infoListenGroup
+	if verbose {
+		if connections != nil {
+			lines = append(lines, style.kv("TCP connections", infoTCPStateLine(style.textStyle, connections.States)))
+		}
+		groups = infoListenGroups(style.textStyle, sockets, connections)
+	}
+	summaryEnd := len(lines)
 	// 개수는 소켓 단위로 세고, 목록은 주소만 다른 소켓을 한 줄로 모아 그린다.
 	rows := groupListenSockets(shown)
 	limit := len(rows)
@@ -560,13 +568,120 @@ func printInfoListen(writer io.Writer, result Result, hidesOtherAccounts, color,
 	if hidesOtherAccounts {
 		lines = append(lines, style.dim("Sockets of other accounts are hidden without root"))
 	}
-	for index, line := range lines {
-		branch := "├──"
-		if index == len(lines)-1 {
-			branch = "└──"
+	// 요약 그룹은 socket 목록 앞에 둔다. -v의 목록은 수백 줄일 수 있어서 무엇이 바쁜지를 먼저 보여 준다.
+	head, rest := lines[:summaryEnd], lines[summaryEnd:]
+	total := len(head) + len(groups) + len(rest)
+	index := 0
+	next := func() (string, string) {
+		index++
+		if index == total {
+			return "└──", "    "
 		}
+		return "├──", "│   "
+	}
+	for _, line := range head {
+		branch, _ := next()
 		style.tree(writer, branch, line)
 	}
+	for _, group := range groups {
+		branch, indent := next()
+		style.tree(writer, branch, style.dim(group.title))
+		for _, row := range group.rows {
+			style.write(writer, indent, indent, row)
+		}
+	}
+	for _, line := range rest {
+		branch, _ := next()
+		style.tree(writer, branch, line)
+	}
+}
+
+// infoListenGroupRows는 -v의 요약 목록 하나에 담는 줄 수다.
+const infoListenGroupRows = 5
+
+// infoListenGroup은 -v에서 socket 목록 앞에 두는 요약 하나다. 줄이 없으면 제목도 쓰지 않는다.
+type infoListenGroup struct {
+	title string
+	rows  []string
+}
+
+// infoTCPStateOrder는 연결 상태를 적는 순서다. established는 0이어도 적고 나머지는 0이 아닐 때만 적는다.
+var infoTCPStateOrder = []string{"established", "syn-sent", "syn-recv", "fin-wait1", "fin-wait2", "time-wait", "close", "close-wait", "last-ack", "closing"}
+
+func infoTCPStateLine(style textStyle, states map[string]int) string {
+	var parts []string
+	for _, state := range infoTCPStateOrder {
+		if count := states[state]; count > 0 || state == "established" {
+			parts = append(parts, fmt.Sprintf("%d %s", count, state))
+		}
+	}
+	return style.join(" · ", parts...)
+}
+
+// infoListenGroups는 받은 연결이 많은 포트, 대기 socket이 많은 process, accept 큐가 쌓인 TCP listener를 고른다.
+func infoListenGroups(style textStyle, sockets []listenSocket, tcp *infoTCPConnections) []infoListenGroup {
+	owner := map[int]string{}
+	type processCount struct {
+		name    string
+		sockets int
+		pids    map[string]bool
+	}
+	var processes []*processCount
+	byName := map[string]*processCount{}
+	var backlog []string
+	for _, socket := range sockets {
+		name := listenCell(socket.Process)
+		if socket.Proto == "tcp" && owner[socket.Port] == "" {
+			owner[socket.Port] = name
+		}
+		count := byName[name]
+		if count == nil {
+			count = &processCount{name: name, pids: map[string]bool{}}
+			byName[name] = count
+			processes = append(processes, count)
+		}
+		count.sockets++
+		if socket.PID != "" {
+			count.pids[socket.PID] = true
+		}
+		if socket.Proto == "tcp" && socket.HasQueue && socket.RecvQ > 0 {
+			backlog = append(backlog, style.warn(fmt.Sprintf("%-6d %-20s %d/%d", socket.Port, name, socket.RecvQ, socket.SendQ)))
+		}
+	}
+	var groups []infoListenGroup
+	if tcp != nil {
+		ports := slices.Collect(maps.Keys(tcp.Inbound))
+		slices.SortFunc(ports, func(a, b int) int { return cmp.Or(tcp.Inbound[b]-tcp.Inbound[a], a-b) })
+		var rows []string
+		for _, port := range ports[:min(len(ports), infoListenGroupRows)] {
+			rows = append(rows, fmt.Sprintf("%-6d %-20s %d", port, cmp.Or(owner[port], "-"), tcp.Inbound[port]))
+		}
+		groups = append(groups, infoListenGroup{"Inbound connections by port (established)", rows})
+	}
+	slices.SortStableFunc(processes, func(a, b *processCount) int { return b.sockets - a.sockets })
+	var rows []string
+	for _, process := range processes[:min(len(processes), infoListenGroupRows)] {
+		unit := "sockets"
+		if process.sockets == 1 {
+			unit = "socket"
+		}
+		row := fmt.Sprintf("%-20s %d %s", process.name, process.sockets, unit)
+		if len(process.pids) > 1 {
+			row += style.dim(fmt.Sprintf(" · %d processes", len(process.pids)))
+		}
+		rows = append(rows, row)
+	}
+	groups = append(groups, infoListenGroup{"Listening sockets by process", rows})
+	if len(backlog) > 0 {
+		groups = append(groups, infoListenGroup{"Accept queue backlog (queued/limit)", backlog[:min(len(backlog), infoListenGroupRows)]})
+	}
+	var shown []infoListenGroup
+	for _, group := range groups {
+		if len(group.rows) > 0 {
+			shown = append(shown, group)
+		}
+	}
+	return shown
 }
 
 // infoListenScopeLabels는 바인딩 범위를 info에 적는 말이다. info는 영어로 적으므로 edc listen의 번역 키를 쓰지 않는다.

@@ -3,6 +3,7 @@
 package edc
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -293,5 +294,40 @@ func TestReadLinuxThreadStatesCountsEveryThread(t *testing.T) {
 	}
 	if readLinuxThreadStates(t.TempDir()) != nil {
 		t.Fatal("no tasks should give nil")
+	}
+}
+
+func TestReadLinuxTCPConnectionsCountsStatesAndInboundByPort(t *testing.T) {
+	root := t.TempDir()
+	header := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+	row := func(sl int, local, remote, state string) string {
+		return fmt.Sprintf("%4d: %s %s %s 00000000:00000000 00:00000000 00000000     0        0 %d 1 0000000000000000 100 0 0 10 0\n", sl, local, remote, state, 1000+sl)
+	}
+	// 22를 대기하고 한 연결을 받았다. 40000에서 443으로 나간 연결은 대기 포트가 아니라서 받은 연결이 아니다.
+	tcp := header + row(0, "00000000:0016", "00000000:0000", "0A") +
+		row(1, "0A00000A:0016", "0B00000A:D431", "01") +
+		row(2, "0A00000A:9C40", "0C00000A:01BB", "01") +
+		row(3, "0A00000A:9C41", "0C00000A:01BB", "06") +
+		row(4, "0A00000A:9C42", "0C00000A:01BB", "08")
+	v6 := "00000000000000000000000000000000"
+	peer := "0000000000000000FFFF00000B00000A"
+	tcp6 := header + row(0, v6+":1F90", v6+":0000", "0A") +
+		row(1, v6+":1F90", peer+":D432", "01") +
+		row(2, v6+":1F90", peer+":D433", "01")
+	for name, value := range map[string]string{"tcp": tcp, "tcp6": tcp6} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := readLinuxTCPConnections(root)
+	want := &infoTCPConnections{
+		States:  map[string]int{"established": 4, "time-wait": 1, "close-wait": 1},
+		Inbound: map[int]int{22: 1, 8080: 2},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if readLinuxTCPConnections(filepath.Join(root, "missing")) != nil {
+		t.Fatal("두 파일을 모두 읽지 못하면 nil이어야 한다")
 	}
 }

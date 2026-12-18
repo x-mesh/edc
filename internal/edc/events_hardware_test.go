@@ -96,6 +96,14 @@ func TestCheckKernelReadsHardwareAndHungTaskBeyondTheHour(t *testing.T) {
 		t.Fatalf("1시간 창과 합친 결과 = %+v", result)
 	}
 
+	// 재부팅 직전의 hung task는 journal의 1시간 창에만 있다. 이력이 시작되기 전 시각이므로 1시간 창에서 센다.
+	history.Start = now.Add(-10 * time.Minute)
+	history.Signals = nil
+	facts.Kernel.Signals = []eventsSignal{{Kind: eventsHungTask, Time: now.Add(-30 * time.Minute), Brief: "before reboot"}}
+	if result := checkKernel(facts); result.Status != StatusWarn || !strings.Contains(result.Summary, "hung_task ×1") {
+		t.Fatalf("재부팅 전 hung task = %+v", result)
+	}
+
 	// ring buffer가 넘쳐 기록이 3일 전부터만 남았으면 hung task도 그 시각부터 본 것으로 적는다.
 	history.Start = now.Add(-3 * 24 * time.Hour)
 	history.Signals = []eventsSignal{recentHung}

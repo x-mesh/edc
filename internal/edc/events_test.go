@@ -86,6 +86,9 @@ var eventsKernelCases = []struct {
 	{"e1000e 0000:00:1f.6 eno1: NIC Link is Down", eventsLink, "eno1 down"},
 	{"igb 0000:01:00.0 eth1: igb: eth1 NIC Link is Up 1000 Mbps Full Duplex, Flow Control: RX/TX", eventsLink, "eth1 up"},
 	{"r8169 0000:02:00.0 enp2s0: Link is Down", eventsLink, "enp2s0 down"},
+	// tg3는 상태를 소문자로 쓴다. 20.20.0.11의 em3가 이 줄로 내려갔는데 events.link가 놓쳤다.
+	{"tg3 0000:19:00.0 em3: Link is down", eventsLink, "em3 down"},
+	{"tg3 0000:19:00.0 em3: Link is up at 100 Mbps, full duplex", eventsLink, "em3 up"},
 	{"IPv6: ADDRCONF(NETDEV_CHANGE): ens3: link becomes ready", eventsLink, "ens3 up"},
 	{"INFO: task kworker/u8:3:1234 blocked for more than 122 seconds.", eventsHungTask, "kworker/u8:3 pid=1234 122s"},
 	{"INFO: task java:4242 blocked for more than 120 seconds.", eventsHungTask, "java pid=4242 120s"},

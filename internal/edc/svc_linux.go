@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -36,9 +37,19 @@ func linuxSvcList(ctx context.Context) (string, error) {
 
 // linuxSvcShowUnits는 unit 이름을 systemctl이 낸 그대로 넘긴다. "--" 뒤에 두어 이름이 option으로 읽히지 않게 한다.
 func linuxSvcShowUnits(ctx context.Context, units []string) (string, error) {
-	args := append([]string{"show", "--no-pager", "-p", strings.Join(svcListProperties, ","), "--"}, units...)
+	properties := systemdProperties(svcListProperties, linuxSystemdVersion())
+	args := append([]string{"show", "--no-pager", "-p", strings.Join(properties, ","), "--"}, units...)
 	return commandOutput(ctx, "systemctl", args...)
 }
+
+// linuxSystemdVersion은 한 번만 읽는다. 읽지 못하면 0이고, 그때는 속성을 거르지 않는다.
+var linuxSystemdVersion = sync.OnceValue(func() int {
+	output, err := exec.Command("systemctl", "--version").Output()
+	if err != nil {
+		return 0
+	}
+	return parseSystemdVersion(string(output))
+})
 
 // linuxSystemdRunning은 sd_booted()와 같은 기준을 쓴다. container와 Alpine에는 systemctl만 있고 systemd가 없을 수 있다.
 func linuxSystemdRunning() bool {
@@ -51,7 +62,8 @@ func linuxSystemdRunning() bool {
 }
 
 func linuxSvcShow(ctx context.Context, unit string) (string, error) {
-	return commandOutput(ctx, "systemctl", "show", "--no-pager", "-p", strings.Join(svcShowProperties, ","), unit)
+	properties := systemdProperties(svcShowProperties, linuxSystemdVersion())
+	return commandOutput(ctx, "systemctl", "show", "--no-pager", "-p", strings.Join(properties, ","), unit)
 }
 
 // linuxSvcProcesses는 /proc/<pid>/cgroup이 unit의 cgroup을 가리키는 process를 고른다. cgroup 파일은 누구나 읽을 수 있어

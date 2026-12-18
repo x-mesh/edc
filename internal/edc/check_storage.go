@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -131,7 +132,7 @@ func checkStorageResult(facts checkFacts) Result {
 			devices += len(controller.Disks)
 		}
 		arrays += len(controller.Volumes)
-		checkRAIDIssues(controller, flag)
+		checkRAIDIssues(controller, storage.Devices, flag)
 	}
 	result := issues.result(id, T("check.storage.ok", devices, arrays), next)
 	// RAID만 읽고 SMART를 못 읽었으면 장치 쪽은 판정하지 않았다는 것을 남긴다. pass로 읽히면 안 된다.
@@ -158,9 +159,17 @@ func smartctlReadRAIDHost(devices []checkStorageDevice, host int) bool {
 	return false
 }
 
+// smartctlFailedRAIDDisk는 smartctl이 컨트롤러 host의 device id 디스크를 읽고 SMART 실패로 판정했는지다.
+func smartctlFailedRAIDDisk(devices []checkStorageDevice, host, id int) bool {
+	name := fmt.Sprintf("/dev/bus/%d [megaraid,%d]", host, id)
+	return slices.ContainsFunc(devices, func(device checkStorageDevice) bool { return device.Name == name && device.Failing })
+}
+
 // checkRAIDIssues는 RAID 컨트롤러의 디스크·VD·배터리를 판정한다. 컨트롤러가 디스크를 failed로 내렸거나 VD가 degraded면 fail이고,
-// 재구성 중인 디스크, 고장 예측, 미디어 오류, 불량 배터리, write-through로 내려간 캐시는 warn이다.
-func checkRAIDIssues(controller checkRAIDController, flag func(status Status, line, command string)) {
+// 재구성 중인 디스크, 고장 예측, 미디어 오류, 불량 배터리, write-through로 내려간 캐시는 warn이다. SAS 디스크는 log page의
+// 고장 예측(ASC 0x5D)이 fail이고, 그 밖의 IE 코드와 grown defect, 한계 온도 초과는 warn이다. smartctl이 같은 디스크를 이미
+// 실패로 판정했으면 log page의 IE는 같은 사건이라 다시 적지 않는다.
+func checkRAIDIssues(controller checkRAIDController, devices []checkStorageDevice, flag func(status Status, line, command string)) {
 	const command = "dmesg -T | grep -i megaraid"
 	for _, disk := range controller.Disks {
 		name := T("check.storage.raid_disk", controller.Name, disk.Slot, disk.Model)
@@ -170,11 +179,32 @@ func checkRAIDIssues(controller checkRAIDController, flag func(status Status, li
 		case 0x14, 0x20:
 			flag(StatusWarn, T("check.storage.raid_disk_state", name, megaraidPDState(disk.State)), command)
 		}
-		if disk.PredFail > 0 {
+		sas := disk.SAS
+		ieReported := false
+		if sas != nil && sas.IE != nil && sas.IE[0] != 0 && !smartctlFailedRAIDDisk(devices, controller.Host, disk.ID) {
+			ieReported = true
+			if sas.failing() {
+				flag(StatusFail, T("check.storage.raid_sas_failing", name, sasIECode(*sas.IE)), command)
+			} else {
+				flag(StatusWarn, T("check.storage.raid_sas_warning", name, sasIECode(*sas.IE)), command)
+			}
+		}
+		// 컨트롤러의 고장 예측 횟수와 log page의 ASC 0x5D는 같은 사건이다. 한 줄만 남긴다.
+		if disk.PredFail > 0 && !(ieReported && sas.failing()) {
 			flag(StatusWarn, T("check.storage.raid_pred_fail", name, disk.PredFail), command)
 		}
+		// log page의 정정 불가 오류는 컨트롤러가 센 미디어 오류와 같은 사건이라 따로 판정하지 않고, 판단을 돕는 값만 덧붙인다.
 		if disk.MediaErrors > 0 {
-			flag(StatusWarn, T("check.storage.media_errors", name, disk.MediaErrors), command)
+			flag(StatusWarn, T("check.storage.media_errors", name, disk.MediaErrors)+sasMediaDetail(sas), command)
+		}
+		if sas == nil {
+			continue
+		}
+		if sas.GrownDefects != nil && *sas.GrownDefects > 0 {
+			flag(StatusWarn, T("check.storage.raid_grown_defects", name, *sas.GrownDefects), command)
+		}
+		if sas.hot() {
+			flag(StatusWarn, T("check.storage.raid_sas_hot", name, *sas.Temperature, *sas.Trip), command)
 		}
 	}
 	for _, volume := range controller.Volumes {
@@ -338,4 +368,23 @@ func parseDiskutilSMART(info map[string]any) (checkStorageDevice, bool) {
 	threshold, thresholdOK := keys["AVAILABLE_SPARE_THRESHOLD"].(int64)
 	device.SpareLow = spareOK && thresholdOK && threshold > 0 && spare < threshold
 	return device, true
+}
+
+// sasMediaDetail은 미디어 오류 줄에 덧붙이는 grown defect 수와 가동 시간이다. 같은 미디어 오류라도 결함이 늘고 있는지, 오래 쓴
+// 디스크인지에 따라 교체를 서두를지가 달라진다.
+func sasMediaDetail(sas *checkSASHealth) string {
+	if sas == nil {
+		return ""
+	}
+	var parts []string
+	if sas.GrownDefects != nil {
+		parts = append(parts, T("check.storage.sas_defects", *sas.GrownDefects))
+	}
+	if powerOn, ok := sas.powerOn(); ok {
+		parts = append(parts, T("check.storage.sas_power_on", svcFormatUptime(powerOn)))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
 }

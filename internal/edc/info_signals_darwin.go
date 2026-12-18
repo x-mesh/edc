@@ -39,6 +39,9 @@ func collectInfoSignals(verbose bool) infoSignals {
 // collectPhysicalDisks는 macOS에서 채우지 않는다. 디스크와 APFS 볼륨의 관계를 읽으려면 IOKit이 필요하다.
 func collectPhysicalDisks([]diskDetails) []infoPhysicalDisk { return nil }
 
+// collectRAIDControllers는 macOS에서 채우지 않는다. edc가 읽는 MegaRAID 관리 장치는 Linux 드라이버에만 있다.
+func collectRAIDControllers() []checkRAIDController { return nil }
+
 func collectDiskSignals(disks []diskDetails, verbose bool) map[string]diskSignal {
 	signals := map[string]diskSignal{}
 	for _, disk := range visibleDisks(disks) {

@@ -287,6 +287,12 @@ func parseLinuxMountTypes(input string) map[string]string {
 	return types
 }
 
+// collectRAIDControllers는 MegaRAID 컨트롤러를 읽는다. root가 아니면 관리 장치를 열 수 없어 비워 두고, 이유는 edc check가 알린다.
+func collectRAIDControllers() []checkRAIDController {
+	controllers, _ := readLinuxMegaRAID("/proc/devices", "/sys/class/scsi_host")
+	return controllers
+}
+
 func collectPhysicalDisks(disks []diskDetails) []infoPhysicalDisk {
 	physical := linuxPhysicalDisks("/sys/block", visibleDisks(disks), func(device string) string {
 		// /dev/mapper/onn-var는 /dev/dm-10을 가리킨다. 커널 이름을 알아야 /sys/block에서 찾을 수 있다.

@@ -134,12 +134,21 @@ func readCheckNetwork(ctx context.Context) checkNetwork {
 			network.GatewayNeighbor = readLinuxGatewayNeighbor(iface, address)
 		}
 	}
-	health := first
+	health, nics := first, readLinuxCheckNICs("/sys/class/net")
+	network.NICs = nics
 	if waitCheckCounterSample(ctx, sampledAt, checkCounterInterval) {
 		health = collectNetworkHealth()
 		network.CountersGrown = checkCounterGrowth(first, health)
+		network.NICsBefore, network.NICs = nics, readLinuxCheckNICs("/sys/class/net")
 	} else {
 		network.CountersSkipped = true
+	}
+	if data, err := os.ReadFile("/proc/uptime"); err == nil {
+		if fields := strings.Fields(string(data)); len(fields) > 0 {
+			if seconds, err := strconv.ParseFloat(fields[0], 64); err == nil {
+				network.Uptime = time.Duration(seconds * float64(time.Second))
+			}
+		}
 	}
 	network.Conntrack, network.ConntrackOK = networkConntrackUsage(health)
 	network.TCPMemory, network.TCPMemoryOK = networkTCPMemoryUsage(health)
@@ -184,6 +193,38 @@ func readLinuxCheckBonds(classNet string) []checkBond {
 		bonds = append(bonds, bond)
 	}
 	return bonds
+}
+
+// readLinuxCheckNICs는 device 링크가 있고 operstate가 up인 NIC를 읽는다. 쓰지 않아 내려간 포트는 판정하지 않는다. root가 필요 없다.
+func readLinuxCheckNICs(classNet string) []checkNIC {
+	entries, _ := os.ReadDir(classNet)
+	read := func(name, file string) string {
+		data, _ := os.ReadFile(filepath.Join(classNet, name, file))
+		return strings.TrimSpace(string(data))
+	}
+	var nics []checkNIC
+	for _, entry := range entries {
+		name := entry.Name()
+		if _, err := os.Stat(filepath.Join(classNet, name, "device")); err != nil || read(name, "operstate") != "up" {
+			continue
+		}
+		nic := checkNIC{Name: name, CarrierChanges: -1}
+		// 링크 속도를 모르면 speed는 -1이나 EINVAL이다. 0으로 두어 판정하지 않는다.
+		if mbps, err := strconv.Atoi(read(name, "speed")); err == nil && mbps > 0 {
+			nic.Mbps = mbps
+		}
+		if changes, err := strconv.Atoi(read(name, "carrier_changes")); err == nil {
+			nic.CarrierChanges = changes
+		}
+		for _, counter := range []string{"rx_crc_errors", "rx_frame_errors"} {
+			if value, err := strconv.ParseUint(read(name, filepath.Join("statistics", counter)), 10, 64); err == nil {
+				nic.RxErrors += value
+			}
+		}
+		nic.Advertised, nic.Partner, _ = readLinuxEthtoolModes(name)
+		nics = append(nics, nic)
+	}
+	return nics
 }
 
 func readLinuxCheckLink(classNet, iface string) checkNetworkLink {

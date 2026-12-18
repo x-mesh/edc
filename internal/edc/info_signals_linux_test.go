@@ -481,3 +481,19 @@ func TestNVMeAdminCommandMatchesTheKernelLayout(t *testing.T) {
 		}
 	}
 }
+
+// 섹션을 고르면 다른 섹션의 상세 신호는 읽지 않는다. 스레드 순회와 소켓 열거가 disk만 보려는 호출에서 돌면 안 된다.
+func TestCollectInfoSignalsReadsOnlyTheChosenSections(t *testing.T) {
+	only := func(section string) func(string) bool { return func(name string) bool { return name == section } }
+	disk := collectInfoSignals(true, only("disk"))
+	if disk.Interfaces != nil || disk.Bonds != nil || disk.IPv6Default != "" || disk.ThreadStates != nil || disk.TCP != nil ||
+		disk.KernelLimits != nil || disk.System != nil || disk.FileHandles != nil {
+		t.Fatalf("disk only read other sections: %+v", disk)
+	}
+	if process := collectInfoSignals(true, only("process")); process.ThreadStates == nil || process.TCP != nil || process.System != nil {
+		t.Fatalf("process: threads %v, tcp %v, system %v", process.ThreadStates, process.TCP, process.System)
+	}
+	if system := collectInfoSignals(true, only("system")); system.System == nil || system.FileHandles == nil || system.ThreadStates != nil {
+		t.Fatalf("system: system %v, files %v, threads %v", system.System, system.FileHandles, system.ThreadStates)
+	}
+}

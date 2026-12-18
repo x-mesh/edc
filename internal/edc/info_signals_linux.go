@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func collectInfoSignals(verbose bool) infoSignals {
+func collectInfoSignals(verbose bool, want func(section string) bool) infoSignals {
 	signals := infoSignals{DNS: readInfoDNS("/")}
 	signals.Platform, signals.Virtual = linuxPlatform("/")
 	signals.Container = linuxContainer("/", os.Getenv("KUBERNETES_SERVICE_HOST") != "")
@@ -39,19 +39,31 @@ func collectInfoSignals(verbose bool) infoSignals {
 	}
 	signals.Pressure = pressure
 	signals.LinkSpeeds = linuxLinkSpeeds("/sys/class/net")
-	if verbose {
+	if !verbose {
+		return signals
+	}
+	// 상세 신호는 각각 한 섹션에서만 쓴다. 스레드 순회와 소켓 열거는 프로세스가 많은 호스트에서 무거우므로 고른 섹션 것만 읽는다.
+	if want("network") {
 		signals.Interfaces = collectInfoInterfaces(func(name string) string {
 			_, detail := readLinuxLink("/sys/class/net", name)
 			return detail
 		}, func(name string) bool { return linuxStandaloneNIC("/sys/class/net", name) })
 		signals.Bonds = readLinuxCheckBonds("/sys/class/net")
-		signals.ThreadStates = readLinuxThreadStates("/proc")
-		signals.TCP = readLinuxTCPConnections("/proc/net")
-		signals.KernelLimits = readLinuxKernelLimits("/proc")
-		signals.System = readLinuxSystemDetails("/")
 		if data, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 			signals.IPv6Default = parseLinuxIPv6Default(string(data))
 		}
+	}
+	if want("process") {
+		signals.ThreadStates = readLinuxThreadStates("/proc")
+	}
+	if want("listen") {
+		signals.TCP = readLinuxTCPConnections("/proc/net")
+	}
+	if want("limits") {
+		signals.KernelLimits = readLinuxKernelLimits("/proc")
+	}
+	if want("system") {
+		signals.System = readLinuxSystemDetails("/")
 		if data, err := os.ReadFile("/proc/sys/fs/file-nr"); err == nil {
 			signals.FileHandles = parseLinuxFileNr(string(data))
 		}

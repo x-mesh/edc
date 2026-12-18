@@ -60,3 +60,14 @@ func TestDarwinMediaLink(t *testing.T) {
 		}
 	}
 }
+
+// 섹션을 고르면 다른 섹션의 상세 신호는 읽지 않는다.
+func TestCollectInfoSignalsReadsOnlyTheChosenSections(t *testing.T) {
+	only := func(section string) func(string) bool { return func(name string) bool { return name == section } }
+	if disk := collectInfoSignals(true, only("disk")); disk.Interfaces != nil || disk.FileHandles != nil {
+		t.Fatalf("disk only read other sections: interfaces %v, files %v", disk.Interfaces, disk.FileHandles)
+	}
+	if system := collectInfoSignals(true, only("system")); system.FileHandles == nil || system.Interfaces != nil {
+		t.Fatalf("system: files %v, interfaces %v", system.FileHandles, system.Interfaces)
+	}
+}

@@ -256,7 +256,7 @@ func snapshotSections(since time.Duration, duPaths []string, timeout time.Durati
 			return []Result{snapshotMemoryResult(started, memory, err)}
 		}},
 		{name: "info.pressure", run: func(context.Context) []Result {
-			return []Result{snapshotPressureResult(time.Now(), collectInfoSignals(false))}
+			return []Result{snapshotPressureResult(time.Now(), collectInfoSignals(false, func(string) bool { return true }))}
 		}},
 		{name: "info.disk", run: func(context.Context) []Result {
 			started := time.Now()

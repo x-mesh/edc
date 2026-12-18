@@ -240,6 +240,7 @@ command:
   info:
     summary: "system、network、disk の情報"
     option:
+      section: "このセクションだけ表示、既定で -v の詳細付き(-v=false で短く): system, network, disk, memory, process, listen, limits"
       public: "外部 public IP の問い合わせを止める(DNS、-v では ipinfo.io)"
       timeout: "public 取得の制限時間"
       verbose: "public 取得に失敗した理由を表示"

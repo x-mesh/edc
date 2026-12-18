@@ -126,6 +126,12 @@ type checkNetwork struct {
 	CountersSkipped bool
 	// Tailscale은 tailscaled의 상태다. nil이면 이 호스트에 Tailscale이 없다.
 	Tailscale *checkTailscale
+	// Bonds는 bond마다 slave의 MII 상태와 속도다. Linux에서만 읽는다.
+	Bonds []checkBond
+	// NICs와 NICsBefore는 링크가 올라온 물리 NIC를 drop 카운터와 같은 간격으로 두 번 읽은 것이다. Linux에서만 읽는다.
+	NICs, NICsBefore []checkNIC
+	// Uptime은 carrier_changes와 수신 오류가 쌓인 기간이다. 모르면 0이다.
+	Uptime time.Duration
 }
 
 // checkBackup은 마지막 Time Machine 백업이다. Configured가 false면 백업 대상이 없다.
@@ -1043,6 +1049,38 @@ func checkNetworkResult(facts checkFacts, policy checkPolicy) Result {
 		issues.add(StatusWarn, T("check.network.counters", checkCounterInterval.String(), checkNames(network.CountersGrown)))
 		suggest(checkCounterNext(network.CountersGrown[0]))
 	}
+	nicSlow, nicFlapping, nicErrors, slowNICs := checkNICIssues(network.NICs, network.NICsBefore)
+	if len(nicSlow) > 0 {
+		issues.add(StatusWarn, T("check.network.nic_slow", checkNames(nicSlow)))
+		name, _, _ := strings.Cut(nicSlow[0], " ")
+		suggest("ethtool " + name)
+	}
+	if len(nicErrors) > 0 {
+		issues.add(StatusWarn, T("check.network.nic_errors", checkCounterInterval.String(), checkNames(nicErrors)))
+		name, _, _ := strings.Cut(nicErrors[0], " ")
+		suggest("ethtool -S " + name)
+	}
+	if len(nicFlapping) > 0 {
+		issues.add(StatusWarn, T("check.network.nic_flapping", checkUptimeSuffix(network.Uptime), checkNames(nicFlapping)))
+		suggest("edc events --since 7d")
+	}
+	down, slow := checkBondIssues(network.Bonds)
+	// NIC 경고가 같은 slave의 느린 속도를 이유와 함께 이미 적었다.
+	slow = slices.DeleteFunc(slow, func(item string) bool {
+		_, rest, _ := strings.Cut(item, ": ")
+		name, _, _ := strings.Cut(rest, " ")
+		return slices.Contains(slowNICs, name)
+	})
+	if len(down)+len(slow) > 0 {
+		if len(down) > 0 {
+			issues.add(StatusWarn, T("check.network.bond_slave_down", checkNames(down)))
+		}
+		if len(slow) > 0 {
+			issues.add(StatusWarn, T("check.network.bond_slave_slow", checkNames(slow)))
+		}
+		first, _, _ := strings.Cut(append(down, slow...)[0], ":")
+		suggest("cat /proc/net/bonding/" + first)
+	}
 	now := facts.Now
 	if now.IsZero() {
 		now = time.Now()
@@ -1064,6 +1102,14 @@ func checkNetworkResult(facts checkFacts, policy checkPolicy) Result {
 		result.Summary += checkTailscaleSummary(network.Tailscale)
 	}
 	return result
+}
+
+// checkUptimeSuffix는 부팅 뒤 누적 값 옆에 붙일 기간이다. 기간 없이는 횟수가 많은지 판단할 수 없다.
+func checkUptimeSuffix(uptime time.Duration) string {
+	if uptime <= 0 {
+		return ""
+	}
+	return " (" + svcFormatUptime(uptime) + ")"
 }
 
 func checkContainers(facts checkFacts, policy checkPolicy) Result {

@@ -138,12 +138,21 @@ func readCheckNetwork(ctx context.Context) checkNetwork {
 			network.GatewayNeighbor = readLinuxGatewayNeighbor(iface, address)
 		}
 	}
-	health := first
+	health, nics := first, readLinuxCheckNICs("/sys/class/net")
+	network.NICs = nics
 	if waitCheckCounterSample(ctx, sampledAt, checkCounterInterval) {
 		health = collectNetworkHealth()
 		network.CountersGrown = checkCounterGrowth(first, health)
+		network.NICsBefore, network.NICs = nics, readLinuxCheckNICs("/sys/class/net")
 	} else {
 		network.CountersSkipped = true
+	}
+	if data, err := os.ReadFile("/proc/uptime"); err == nil {
+		if fields := strings.Fields(string(data)); len(fields) > 0 {
+			if seconds, err := strconv.ParseFloat(fields[0], 64); err == nil {
+				network.Uptime = time.Duration(seconds * float64(time.Second))
+			}
+		}
 	}
 	network.Conntrack, network.ConntrackOK = networkConntrackUsage(health)
 	network.TCPMemory, network.TCPMemoryOK = networkTCPMemoryUsage(health)
@@ -153,8 +162,77 @@ func readCheckNetwork(ctx context.Context) checkNetwork {
 			network.Orphans, network.OrphansOK = float64(*orphans)/float64(limit)*100, true
 		}
 	}
+	network.Bonds = readLinuxCheckBonds("/sys/class/net")
 	network.Tailscale = <-tailscale
 	return network
+}
+
+// readLinuxCheckBonds는 bond마다 모드, 활성 slave, 속도와 bonding/slaves에 적힌 slave의 mii_status와 speed를 읽는다.
+// root가 필요 없다. edc info -v의 Bonds도 이 값을 쓴다.
+func readLinuxCheckBonds(classNet string) []checkBond {
+	lists, _ := filepath.Glob(filepath.Join(classNet, "*", "bonding", "slaves"))
+	read := func(path string) string {
+		data, _ := os.ReadFile(path)
+		return strings.TrimSpace(string(data))
+	}
+	var bonds []checkBond
+	for _, list := range lists {
+		directory := filepath.Dir(filepath.Dir(list))
+		bond := checkBond{Name: filepath.Base(directory), Active: read(filepath.Join(directory, "bonding", "active_slave"))}
+		// mode 파일은 "active-backup 1"처럼 이름 뒤에 번호가 붙는다.
+		if fields := strings.Fields(read(filepath.Join(directory, "bonding", "mode"))); len(fields) > 0 {
+			bond.Mode = fields[0]
+		}
+		if mbps, err := strconv.Atoi(read(filepath.Join(directory, "speed"))); err == nil && mbps > 0 {
+			bond.Mbps = mbps
+		}
+		for _, name := range strings.Fields(read(list)) {
+			directory := filepath.Join(classNet, name)
+			slave := checkBondSlave{Name: name, MII: read(filepath.Join(directory, "bonding_slave", "mii_status"))}
+			if mbps, err := strconv.Atoi(read(filepath.Join(directory, "speed"))); err == nil && mbps > 0 {
+				slave.Mbps = mbps
+			}
+			bond.Slaves = append(bond.Slaves, slave)
+		}
+		bonds = append(bonds, bond)
+	}
+	return bonds
+}
+
+// readLinuxCheckNICs는 device 링크가 있고 operstate가 up인 NIC를 읽는다. 쓰지 않아 내려간 포트는 판정하지 않는다. root가 필요 없다.
+func readLinuxCheckNICs(classNet string) []checkNIC {
+	entries, _ := os.ReadDir(classNet)
+	read := func(name, file string) string {
+		data, _ := os.ReadFile(filepath.Join(classNet, name, file))
+		return strings.TrimSpace(string(data))
+	}
+	var nics []checkNIC
+	for _, entry := range entries {
+		name := entry.Name()
+		if _, err := os.Stat(filepath.Join(classNet, name, "device")); err != nil || read(name, "operstate") != "up" {
+			continue
+		}
+		nic := checkNIC{Name: name, CarrierChanges: -1}
+		// 링크 속도를 모르면 speed는 -1이나 EINVAL이다. 0으로 두어 판정하지 않는다.
+		if mbps, err := strconv.Atoi(read(name, "speed")); err == nil && mbps > 0 {
+			nic.Mbps = mbps
+		}
+		if changes, err := strconv.Atoi(read(name, "carrier_changes")); err == nil {
+			nic.CarrierChanges = changes
+		}
+		nic.RxErrorsOK = true
+		for _, counter := range []string{"rx_crc_errors", "rx_frame_errors"} {
+			value, err := strconv.ParseUint(read(name, filepath.Join("statistics", counter)), 10, 64)
+			if err != nil {
+				nic.RxErrorsOK = false
+				continue
+			}
+			nic.RxErrors += value
+		}
+		nic.Advertised, nic.Partner, _ = readLinuxEthtoolModes(name)
+		nics = append(nics, nic)
+	}
+	return nics
 }
 
 func readLinuxCheckLink(classNet, iface string) checkNetworkLink {
@@ -266,7 +344,10 @@ func readLinuxStorage(ctx context.Context) checkStorage {
 	case !errors.Is(err, fs.ErrNotExist):
 		storage.ArraysErr = err
 	}
-	storage.Devices, storage.DevicesErr = readSmartctlDevices(ctx)
+	// NVMe는 edc가 SMART/Health 로그를 직접 읽고, 그 밖의 디스크는 smartctl로 읽는다. smartctl이 없어도 NVMe는 판정한다.
+	nvme, nvmeErr := readLinuxNVMeDevices("/sys/class/nvme", "/dev")
+	others, othersErr := readSmartctlDevices(ctx)
+	storage.Devices, storage.DevicesErr = joinStorageDevices(nvme, nvmeErr, others, othersErr, func() bool { return linuxHasNonNVMeDisks("/sys/block") })
 	return storage
 }
 
@@ -301,6 +382,10 @@ func readSmartctlDevices(ctx context.Context) ([]checkStorageDevice, error) {
 	var devices []checkStorageDevice
 	var failures []string
 	for _, entry := range scan.Devices {
+		// NVMe는 readLinuxNVMeDevices가 직접 읽는다.
+		if entry.Type == "nvme" {
+			continue
+		}
 		output, err := run("--json", "-H", "-A", "-d", entry.Type, entry.Name)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", entry.Name, err))

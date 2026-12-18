@@ -25,9 +25,23 @@ type infoSignals struct {
 	// Pressure는 PSI some avg10의 CPU, memory, I/O 순서다. 없으면 nil이다.
 	Pressure []float64
 	Disks    map[string]diskSignal
+	// LinkSpeeds는 인터페이스 이름별 링크 속도다. 기본 출력의 Local IP 줄에 붙는다. 속도를 알려 주지 않는 장치는 빠진다.
+	LinkSpeeds map[string]string
 
 	// 아래는 -v에서만 읽는다.
-	Interfaces  []infoInterface
+	Interfaces []infoInterface
+	// PhysicalDisks는 물리 디스크와 그 위에 있는 마운트다. Linux에서만 -v일 때 채운다.
+	PhysicalDisks []infoPhysicalDisk
+	// ThreadStates는 thread별 state 수와 D 상태 thread다. Linux에서만 -v일 때 채운다.
+	ThreadStates *infoThreadStates
+	// TCP는 TCP 연결의 상태별 수와 대기 포트별 수신 연결 수다. Linux에서만 -v일 때 채운다.
+	TCP *infoTCPConnections
+	// KernelLimits는 PID, thread, inotify, memory map의 커널 한도다. Linux에서만 -v일 때 채운다.
+	KernelLimits *infoKernelLimits
+	// System은 CPU 구성, firmware, 보안 모듈, 커널 taint다. Linux에서만 -v일 때 채운다.
+	System *infoSystemDetails
+	// Bonds는 bond마다 slave별 속도와 상태다. Linux에서만 채운다.
+	Bonds       []checkBond
 	IPv6Default string
 	FileHandles *infoFileHandles
 }
@@ -37,8 +51,10 @@ type infoInterface struct {
 	MTU  int
 	MAC  string
 	IPv6 []string
-	// Link는 Linux가 알려 주는 속도와 duplex다. 가상 장치와 macOS는 비어 있다.
+	// Link는 물리 NIC가 알려 주는 속도와 duplex다. 가상 장치와 Wi-Fi는 비어 있다.
 	Link string
+	// Unaddressed는 쓰는 주소가 없는 물리 NIC다. 링크가 올라와 있어도 Local IP 목록에는 나오지 않는다.
+	Unaddressed bool
 }
 
 type infoFileHandles struct{ Used, Max uint64 }
@@ -59,8 +75,8 @@ type infoDNS struct {
 type diskSignal struct {
 	ReadOnly                bool
 	InodesUsed, InodesTotal uint64
-	// Options는 -v에서 보여 주는 마운트 옵션이다.
-	Options string
+	// Options와 FSType은 -v에서 보여 주는 마운트 옵션과 파일시스템 종류다. FSType은 Linux에서만 채운다.
+	Options, FSType string
 	// DeletedOpen은 지워졌지만 process가 아직 열고 있는 파일이다. du에는 보이지 않는데 df에는 잡히는 공간이다.
 	DeletedOpen deletedOpenSummary
 }
@@ -256,7 +272,8 @@ func readInfoDNS(root string) infoDNS {
 }
 
 // collectInfoInterfaces는 주소를 가진 인터페이스의 MTU, MAC, IPv6 주소를 읽는다. 기본 출력의 Local IP는 IPv4만 보여 준다.
-func collectInfoInterfaces(link func(name string) string) []infoInterface {
+// unaddressed가 true를 돌려주는 장치는 주소가 없어도 넣는다. 꽂혀 있지만 설정하지 않은 NIC를 보여 주려는 것이다.
+func collectInfoInterfaces(link func(name string) string, unaddressed func(name string) bool) []infoInterface {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil
@@ -283,13 +300,24 @@ func collectInfoInterfaces(link func(name string) string) []infoInterface {
 		}
 		// 링크 로컬 IPv6만 가진 장치는 모든 인터페이스가 자동으로 받는 주소뿐이다. macOS에는 이런 가상 장치가 수십 개다.
 		if !routable {
-			continue
+			if !unaddressed(iface.Name) {
+				continue
+			}
+			item.Unaddressed = true
 		}
 		item.Link = link(iface.Name)
 		result = append(result, item)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result
+}
+
+// formatLinkSpeed는 NIC가 Mb/s로 알려 주는 속도를 1000 이상이면 Gb/s로 바꾼다. 2500은 2.5 Gb/s가 된다.
+func formatLinkSpeed(mbps int) string {
+	if mbps >= 1000 {
+		return strconv.FormatFloat(float64(mbps)/1000, 'f', -1, 64) + " Gb/s"
+	}
+	return fmt.Sprintf("%d Mb/s", mbps)
 }
 
 func infoInterfaceLine(iface infoInterface) string {
@@ -302,6 +330,9 @@ func infoInterfaceLine(iface infoInterface) string {
 	}
 	if len(iface.IPv6) > 0 {
 		parts = append(parts, "IPv6 "+strings.Join(iface.IPv6, ", "))
+	}
+	if iface.Unaddressed {
+		parts = append(parts, "no address")
 	}
 	return fmt.Sprintf("%-15s: %s", iface.Name, strings.Join(parts, " · "))
 }
@@ -405,4 +436,53 @@ func diskSignalSuffix(signal diskSignal) string {
 		return ""
 	}
 	return "  (" + strings.Join(parts, " · ") + ")"
+}
+
+// infoPhysicalDisk는 물리 디스크 하나다. Kind는 커널의 rotational 값으로 정한 SSD나 HDD다. RAID 컨트롤러가 만든 가상 디스크는
+// 컨트롤러가 알려 주는 값이라 실제 매체와 다를 수 있다. Mounts는 파티션, LVM, multipath를 거쳐 이 디스크 위에 놓인 마운트다.
+type infoPhysicalDisk struct {
+	Name, Kind, Model string
+	Size              uint64
+	Mounts            []string
+	// Health는 NVMe의 SMART/Health 로그다. NVMe가 아니거나 읽지 못했으면 nil이다.
+	Health *nvmeHealth
+}
+
+// infoSystemDetails는 system 섹션의 -v 줄이다. 읽지 못한 값은 0이나 빈 문자열이고, Taint는 nil이다.
+type infoSystemDetails struct {
+	Sockets, Cores, Threads, NUMANodes int
+	// Virtualization은 CPU flag의 하드웨어 가상화 지원이다. VT-x나 AMD-V다.
+	Virtualization       string
+	Governor, FreqDriver string
+	Firmware, Security   string
+	Taint                *uint64
+}
+
+// infoKernelLimits는 network 밖의 커널 한도다. 읽지 못한 값은 nil이다. Tasks는 /proc/loadavg의 전체 task 수로,
+// thread도 PID를 하나씩 쓰므로 pid_max와 비교한다.
+type infoKernelLimits struct {
+	Tasks, PIDMax, ThreadsMax, InotifyWatches, InotifyInstances, MaxMapCount *uint64
+}
+
+// infoTCPConnections는 대기 소켓을 뺀 TCP 연결의 상태별 수와, 대기 포트마다 받은 established 연결 수다.
+type infoTCPConnections struct {
+	States  map[string]int
+	Inbound map[int]int
+}
+
+// infoThreadStates는 모든 thread의 state 수다. /proc/<pid>/stat의 state는 main thread 하나의 것이라, vCPU thread가 도는
+// qemu도 main thread가 기다리면 S로 보이고 I/O thread만 D인 process도 놓친다. 그래서 task마다 센다.
+type infoThreadStates struct {
+	Counts map[string]int
+	// Unread는 권한 등으로 stat을 읽지 못한 thread 수이고, Hidden은 /proc의 hidepid로 다른 계정 process가 보이지 않는 것이다.
+	// 둘 중 하나라도 있으면 Counts는 일부만 센 값이다.
+	Unread int
+	Hidden bool
+	// Stuck은 D 상태 thread다. 앞의 몇 개만 담고, Counts["D"]가 전체 수다.
+	Stuck []infoStuckThread
+}
+
+type infoStuckThread struct {
+	PID, TID int
+	Command  string
 }

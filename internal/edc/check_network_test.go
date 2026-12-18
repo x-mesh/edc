@@ -200,3 +200,86 @@ func TestParseIfconfigLink(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckNetworkWarnsAboutBondSlaves(t *testing.T) {
+	// 20.20.0.11의 NAS bond: backup slave em3가 100M로 붙어 있어 failover하면 bond가 100M로 떨어진다.
+	slow := checkBond{Name: "bond1", Slaves: []checkBondSlave{{Name: "em3", MII: "up", Mbps: 100}, {Name: "em4", MII: "up", Mbps: 1000}}}
+	down := checkBond{Name: "bond0", Slaves: []checkBondSlave{{Name: "em1", MII: "up", Mbps: 1000}, {Name: "em2", MII: "down"}}}
+	healthy := checkBond{Name: "bond2", Slaves: []checkBondSlave{{Name: "p1", MII: "up", Mbps: 10000}, {Name: "p2", MII: "up", Mbps: 10000}}}
+	// mii_status를 읽지 못한 slave는 내려갔다고 보지도, 느리다고 보지도 않는다.
+	unread := checkBond{Name: "bond3", Slaves: []checkBondSlave{{Name: "x1", Mbps: 100}, {Name: "x2", MII: "up", Mbps: 1000}}}
+
+	result := checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{healthy, unread}}), checkTestPolicy)
+	if result.Status != StatusPass {
+		t.Fatalf("healthy bonds = %+v", result)
+	}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{slow}}), checkTestPolicy)
+	if result.Status != StatusWarn || !strings.Contains(result.Summary, "bond1: em3 100 Mb/s < 1 Gb/s") || result.Next != "cat /proc/net/bonding/bond1" {
+		t.Fatalf("slow slave = %+v", result)
+	}
+	// 내려간 10G slave의 속도로 정상인 1G slave를 느리다고 보지 않는다.
+	downFast := checkBond{Name: "bond4", Slaves: []checkBondSlave{{Name: "t1", MII: "down", Mbps: 10000}, {Name: "t2", MII: "up", Mbps: 1000}}}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{downFast}}), checkTestPolicy)
+	if result.Summary != "bond slave down: bond4: t1 down" {
+		t.Fatalf("down fast slave = %+v", result)
+	}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{Bonds: []checkBond{slow, down}}), checkTestPolicy)
+	if result.Status != StatusWarn || !strings.Contains(result.Summary, "bond0: em2 down") || !strings.Contains(result.Summary, "bond1: em3") || result.Next != "cat /proc/net/bonding/bond0" {
+		t.Fatalf("down and slow = %+v", result)
+	}
+}
+
+func TestCheckNetworkWarnsAboutPhysicalNICs(t *testing.T) {
+	const gigabit, tenGigabit = 0x3f, 1<<5 | 1<<12
+	// 20.20.0.11 em3: 1 Gb/s NIC인데 스위치 포트가 100 Mb/s까지만 광고한다. bond1의 backup slave이기도 하다.
+	partnerLimited := checkNIC{Name: "em3", Mbps: 100, Advertised: gigabit, Partner: 0x0f, CarrierChanges: 9, RxErrors: 20}
+	// 20.20.0.12 em4: 부팅 뒤 carrier_changes 60이다.
+	flapping := checkNIC{Name: "em4", Mbps: 1000, Advertised: gigabit, CarrierChanges: 60}
+	// 양쪽 모두 1 Gb/s를 광고했는데 100 Mb/s로 붙으면 케이블 불량으로 속도를 낮춘 것이다.
+	downshifted := checkNIC{Name: "eno1", Mbps: 100, Advertised: gigabit, Partner: gigabit, CarrierChanges: 2}
+	// 상대 광고를 알리지 않는 10 Gb/s NIC가 1 Gb/s로 붙은 것은 일부러 1 Gb/s 포트에 꽂은 것일 수 있어 판정하지 않는다.
+	tenOnGigabit := checkNIC{Name: "p2p2", Mbps: 1000, Advertised: tenGigabit, CarrierChanges: 2}
+	// 속도와 carrier_changes를 모르면 판정하지 않는다.
+	unknown := checkNIC{Name: "eth0", CarrierChanges: -1}
+
+	result := checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: []checkNIC{tenOnGigabit, unknown}}), checkTestPolicy)
+	if result.Status != StatusPass {
+		t.Fatalf("healthy NICs = %+v", result)
+	}
+
+	bond := checkBond{Name: "bond1", Slaves: []checkBondSlave{{Name: "em3", MII: "up", Mbps: 100}, {Name: "em4", MII: "up", Mbps: 1000}}}
+	facts := checkNetworkTestFacts(checkNetwork{NICs: []checkNIC{partnerLimited}, Bonds: []checkBond{bond}})
+	result = checkNetworkResult(facts, checkTestPolicy)
+	if result.Status != StatusWarn || result.Summary != "NIC linked below its speed: em3 100 Mb/s (partner advertises up to 100 Mb/s, 20 receive errors since boot)" || result.Next != "ethtool em3" {
+		t.Fatalf("partner limited = %+v", result)
+	}
+
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: []checkNIC{downshifted}}), checkTestPolicy)
+	if !strings.Contains(result.Summary, "eno1 100 Mb/s (both ends advertise 1 Gb/s)") {
+		t.Fatalf("downshifted = %+v", result)
+	}
+
+	uptime := 981*24*time.Hour + 5*time.Hour
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: []checkNIC{flapping}, Uptime: uptime}), checkTestPolicy)
+	if result.Status != StatusWarn || result.Summary != "NIC link dropped often since boot (981d 5h): em4 30 times" || result.Next != "edc events --since 7d" {
+		t.Fatalf("flapping = %+v", result)
+	}
+
+	// 수신 오류는 부팅 뒤 합계가 아니라 두 번 읽는 사이에 늘었을 때만 경고한다.
+	before := []checkNIC{{Name: "em1", RxErrors: 3, RxErrorsOK: true}, {Name: "em2", RxErrors: 7, RxErrorsOK: true}}
+	after := []checkNIC{{Name: "em1", RxErrors: 5, RxErrorsOK: true}, {Name: "em2", RxErrors: 7, RxErrorsOK: true}}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: after, NICsBefore: before}), checkTestPolicy)
+	if result.Status != StatusWarn || result.Summary != "NIC receive errors grew in 1s: em1 +2" || result.Next != "ethtool -S em1" {
+		t.Fatalf("growing errors = %+v", result)
+	}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: after}), checkTestPolicy)
+	if result.Status != StatusPass {
+		t.Fatalf("errors without a first sample = %+v", result)
+	}
+	// 첫 표본에서 카운터 하나를 읽지 못해 합계가 작게 나왔으면 늘었다고 보지 않는다.
+	partial := []checkNIC{{Name: "em1", RxErrors: 0}, {Name: "em2", RxErrors: 7, RxErrorsOK: true}}
+	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: after, NICsBefore: partial}), checkTestPolicy)
+	if result.Status != StatusPass {
+		t.Fatalf("partial first sample = %+v", result)
+	}
+}

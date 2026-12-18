@@ -94,8 +94,8 @@ func TestInfoListenColorKeepsTextAndHighlightsTheCommand(t *testing.T) {
 	}
 	result := Result{Metrics: map[string]interface{}{"sockets": sockets}, Warnings: []string{"partial"}}
 	var plain, colored strings.Builder
-	printInfoListen(&plain, result, true, false, false)
-	printInfoListen(&colored, result, true, true, false)
+	printInfoListen(&plain, result, nil, true, false, false)
+	printInfoListen(&colored, result, nil, true, true, false)
 	assertSameText(t, plain.String(), colored.String())
 	for _, want := range []string{richPaint("edc listen", richCyan, true), richPaint("Warning: partial", richYellow, false), richDim("tcp ")} {
 		if !strings.Contains(colored.String(), want) {

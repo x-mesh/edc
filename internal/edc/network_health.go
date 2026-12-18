@@ -195,12 +195,28 @@ func printInfoNetworkHealth(writer io.Writer, health *networkHealth, color, verb
 		entry("Neighbor max", "IPv4="+setting("net.ipv4.neigh.default.gc_thresh3"), "IPv6="+setting("net.ipv6.neigh.default.gc_thresh3")),
 		entry("Routing", "forward(v4/v6)="+setting("net.ipv4.ip_forward")+"/"+setting("net.ipv6.conf.all.forwarding"), "rp_filter(all/default)="+setting("net.ipv4.conf.all.rp_filter")+"/"+setting("net.ipv4.conf.default.rp_filter")),
 	}
+	var drops []string
+	if verbose {
+		gauge := func(name string) string { return networkReadingText(health.Gauges[name]) }
+		lines = append(lines, entry("TCP sockets", "in use="+gauge("tcp_inuse"), "established="+gauge("tcp_established"), "TIME_WAIT="+gauge("tcp_time_wait")))
+		drops = networkDropLines(style.textStyle, health)
+		if len(drops) == 0 {
+			lines = append(lines, style.kv("Drops since boot", style.good("none")))
+		} else {
+			lines = append(lines, style.dim("Drops since boot (edc check shows whether they still grow)"))
+		}
+	}
 	for index, line := range lines {
-		branch := "├──"
+		branch, indent := "├──", "│   "
 		if index == len(lines)-1 {
-			branch = "└──"
+			branch, indent = "└──", "    "
 		}
 		style.tree(writer, branch, line)
+		if index == len(lines)-1 {
+			for _, drop := range drops {
+				style.write(writer, indent, indent, drop)
+			}
+		}
 	}
 	if verbose {
 		style.line(writer, style.dim(fmt.Sprintf("    Scope: %s; softnet and TCP TIME_WAIT can be host-wide.", health.Scope)))
@@ -213,6 +229,27 @@ func printInfoNetworkHealth(writer io.Writer, health *networkHealth, color, verb
 			style.line(writer, line)
 		}
 	}
+}
+
+// networkDropLabels는 info에 적는 drop과 오류 카운터의 순서와 이름이다. 모두 부팅 뒤 늘어나기만 한다.
+var networkDropLabels = []struct{ name, label string }{
+	{"listen_overflows", "listen overflows"}, {"listen_drops", "listen drops"}, {"syn_cookies_sent", "SYN cookies sent"},
+	{"conntrack_drop", "conntrack drops"}, {"conntrack_early_drop", "conntrack early drops"}, {"conntrack_insert_failed", "conntrack insert failures"},
+	{"udp_rcvbuf_errors", "UDP receive buffer errors"}, {"udp_sndbuf_errors", "UDP send buffer errors"},
+	{"softnet_dropped", "softnet drops"}, {"softnet_time_squeeze", "softnet budget exhausted"},
+	{"tcp_memory_pressures", "TCP memory pressure"}, {"tcp_abort_on_memory", "TCP aborts on memory"}, {"tcp_rcv_pruned", "TCP receive queue pruned"},
+	{"nic_rx_missed", "NIC rx missed"}, {"nic_rx_fifo", "NIC rx FIFO errors"}, {"nic_tx_fifo", "NIC tx FIFO errors"},
+}
+
+// networkDropLines는 0이 아닌 drop 카운터다. 한 번 읽은 누적값이라 지금 늘고 있는지는 알 수 없어 경고색만 쓴다.
+func networkDropLines(style textStyle, health *networkHealth) []string {
+	var lines []string
+	for _, drop := range networkDropLabels {
+		if value := health.Counters[drop.name].Value; value != nil && *value > 0 {
+			lines = append(lines, style.warn(fmt.Sprintf("%-28s %d", drop.label, *value)))
+		}
+	}
+	return lines
 }
 
 var networkSettingNames = []string{

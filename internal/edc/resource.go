@@ -226,6 +226,8 @@ type topProcess struct {
 	startTicks uint64
 	// Threads는 thread 수이고 모르면 0이다.
 	Threads int
+	// CPUTime은 process가 시작한 뒤 쓴 user와 system CPU 시간의 합이다. edc info -v만 채우고, 모르면 0이다.
+	CPUTime time.Duration
 	// State는 /proc/<pid>/stat의 state 문자다. 모르면 빈 문자열이다. "D"는 I/O를 기다리며 멈춘 상태다.
 	State string
 	// FDs는 열린 file descriptor 수이고 모르면 0이다. 필터로 고른 process에만 읽는다.

@@ -127,7 +127,7 @@ func TestFormatListenTablePaintsScopeAndRedactsAfterPainting(t *testing.T) {
 
 func TestPrintInfoListenCountsSocketsAndListsRows(t *testing.T) {
 	var output bytes.Buffer
-	printInfoListen(&output, Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": listenRowFixture[:11]}}, false, false, false)
+	printInfoListen(&output, Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": listenRowFixture[:11]}}, nil, false, false, false)
 	text := output.String()
 	// 개수는 소켓 단위다. 노출된 소켓 7개 가운데 줄은 4개다.
 	if !strings.Contains(text, "TCP 11") || !strings.Contains(text, "Loopback 4") {

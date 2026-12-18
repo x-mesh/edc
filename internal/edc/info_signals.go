@@ -448,6 +448,9 @@ type infoPhysicalDisk struct {
 	Mounts            []string
 	// Health는 NVMe의 SMART/Health 로그다. NVMe가 아니거나 읽지 못했으면 nil이다.
 	Health *nvmeHealth
+	// ATA와 SAS는 RAID 없이 붙은 SATA·SAS 디스크에서 SG_IO로 읽은 SMART다. 그런 디스크가 아니거나 읽지 못했으면 nil이다.
+	ATA *checkATAHealth
+	SAS *checkSASHealth
 }
 
 // infoSystemDetails는 system 섹션의 -v 줄이다. 읽지 못한 값은 0이나 빈 문자열이고, Taint는 nil이다.

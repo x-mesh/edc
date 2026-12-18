@@ -314,11 +314,19 @@ func collectPhysicalDisks(disks []diskDetails) []infoPhysicalDisk {
 		return filepath.Base(device)
 	})
 	// root가 아니면 ioctl이 거절되므로 건강 값 없이 보여 준다. 이유는 edc check가 알린다.
+	direct := map[string]checkStorageDevice{}
+	devices, _ := readLinuxDirectDisks("/sys/block", "/sys/class/scsi_host", "/dev")
+	for _, device := range devices {
+		direct[filepath.Base(device.Name)] = device
+	}
 	for index := range physical {
 		if controller := linuxNVMeController(physical[index].Name); controller != "" {
 			if health, err := readLinuxNVMeHealth(filepath.Join("/dev", controller)); err == nil {
 				physical[index].Health = &health
 			}
+		}
+		if device, ok := direct[physical[index].Name]; ok {
+			physical[index].ATA, physical[index].SAS = device.ATA, device.SAS
 		}
 	}
 	return physical

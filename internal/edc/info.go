@@ -858,9 +858,21 @@ func infoRAIDDiskLine(style textStyle, disk checkRAIDDisk) string {
 	if ata := disk.ATA; ata != nil {
 		parts = append(parts, infoATAParts(style, ata)...)
 	}
-	sas := disk.SAS
-	if sas == nil {
-		return strings.Join(parts, style.dim(" · "))
+	if sas := disk.SAS; sas != nil {
+		parts = append(parts, infoSASParts(style, sas)...)
+	}
+	return strings.Join(parts, style.dim(" · "))
+}
+
+// infoSASParts는 SAS 디스크가 log page로 알려 준 값이다. check.storage와 같은 기준으로 색을 칠한다.
+func infoSASParts(style textStyle, sas *checkSASHealth) []string {
+	var parts []string
+	counter := func(label string, value uint64) {
+		text := fmt.Sprintf("%s %d", label, value)
+		if value > 0 {
+			text = style.warn(text)
+		}
+		parts = append(parts, text)
 	}
 	if sas.IE != nil {
 		health := style.good("SMART ok")
@@ -893,7 +905,7 @@ func infoRAIDDiskLine(style textStyle, disk checkRAIDDisk) string {
 	if sas.GrownDefects != nil {
 		counter("grown defects", *sas.GrownDefects)
 	}
-	return strings.Join(parts, style.dim(" · "))
+	return parts
 }
 
 // printInfoPhysicalDisks는 물리 디스크마다 크기, 종류, 모델을 쓰고 그 아래에 디스크 위의 마운트를 쓴다. 디스크가 없으면 아무것도
@@ -919,6 +931,16 @@ func printInfoPhysicalDisks(writer io.Writer, disks []infoPhysicalDisk, color bo
 		style.tree(writer, branch, style.kv(fmt.Sprintf("%-10s", disk.Name), strings.Join(parts, style.dim(" · "))))
 		if disk.Health != nil {
 			style.write(writer, indent, indent, style.kv("health", infoNVMeHealthLine(style.textStyle, *disk.Health)))
+		}
+		var health []string
+		if disk.ATA != nil {
+			health = infoATAParts(style.textStyle, disk.ATA)
+		}
+		if disk.SAS != nil {
+			health = infoSASParts(style.textStyle, disk.SAS)
+		}
+		if len(health) > 0 {
+			style.write(writer, indent, indent, style.kv("health", strings.Join(health, style.dim(" · "))))
 		}
 		if len(disk.Mounts) > 0 {
 			style.write(writer, indent, indent, style.kv("mounts", strings.Join(disk.Mounts, ", ")))

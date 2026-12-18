@@ -140,3 +140,19 @@ func TestMegaRAIDPassthroughPacket(t *testing.T) {
 		t.Fatalf("허용한 LOG SENSE = %v", err)
 	}
 }
+
+func TestMegaRAIDATASMARTRejectsWrites(t *testing.T) {
+	// SMART 끄기, 자가 진단, 조각난 버퍼는 ioctl 전에 거절한다. 읽기 명령은 거절하지 않고 ioctl까지 가서 잘못된 fd로 실패한다.
+	for _, bad := range []struct {
+		feature, log byte
+		size         int
+	}{{0xd9, 0, 512}, {0xd4, 0, 512}, {0xd0, 0, 100}} {
+		err := megaraidATASMART(-1, 0, 0, bad.feature, bad.log, make([]byte, bad.size))
+		if err == nil || errors.Is(err, unix.EBADF) {
+			t.Fatalf("%+v: %v", bad, err)
+		}
+	}
+	if err := megaraidATASMART(-1, 0, 0, ataSMARTReadData, 0, make([]byte, 512)); !errors.Is(err, unix.EBADF) {
+		t.Fatalf("SMART READ DATA = %v", err)
+	}
+}

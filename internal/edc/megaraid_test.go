@@ -138,6 +138,19 @@ func TestCheckStorageJudgesRAIDController(t *testing.T) {
 		}
 	}
 
+	// smartctl이 있는 호스트에서는 같은 디스크를 smartctl도 보고한다. 디스크 수는 한 번만 세고, 다른 host의 디스크는 따로 센다.
+	smart := []checkStorageDevice{{Name: "/dev/bus/0 [megaraid,0]", Wear: -1}, {Name: "/dev/bus/0 [megaraid,1]", Wear: -1}}
+	result = checkStorageResult(checkFacts{Storage: checkStorage{Devices: smart, RAID: []checkRAIDController{healthy}}})
+	if result.Status != StatusPass || result.Summary != T("check.storage.ok", 2, 2) {
+		t.Fatalf("smartctl and RAID = %+v", result)
+	}
+	other := healthy
+	other.Host = 1
+	result = checkStorageResult(checkFacts{Storage: checkStorage{Devices: smart, RAID: []checkRAIDController{other}}})
+	if result.Summary != T("check.storage.ok", 4, 2) {
+		t.Fatalf("other host = %+v", result)
+	}
+
 	unread := checkStorageResult(checkFacts{Storage: checkStorage{Arrays: []checkArray{{Name: "md0"}}, RAIDErr: errors.New("MFI status 0x3")}})
 	if unread.Status != StatusPass || len(unread.Warnings) != 1 || !strings.Contains(unread.Warnings[0], "MFI status 0x3") {
 		t.Fatalf("unread = %+v", unread)

@@ -126,7 +126,11 @@ func checkStorageResult(facts checkFacts) Result {
 	}
 	devices, arrays := len(storage.Devices), len(storage.Arrays)
 	for _, controller := range storage.RAID {
-		devices, arrays = devices+len(controller.Disks), arrays+len(controller.Volumes)
+		// smartctl이 있으면 같은 디스크를 /dev/bus/N [megaraid,M]으로 이미 셌다. 판정은 둘 다 하되 디스크 수는 한 번만 센다.
+		if !smartctlReadRAIDHost(storage.Devices, controller.Host) {
+			devices += len(controller.Disks)
+		}
+		arrays += len(controller.Volumes)
 		checkRAIDIssues(controller, flag)
 	}
 	result := issues.result(id, T("check.storage.ok", devices, arrays), next)
@@ -141,6 +145,17 @@ func checkStorageResult(facts checkFacts) Result {
 		result.Warnings = append(result.Warnings, T("check.storage.raid_unread", infoSingleLine(storage.RAIDErr.Error())))
 	}
 	return result
+}
+
+// smartctlReadRAIDHost는 smartctl이 이 컨트롤러 뒤의 디스크를 읽었는지다. smartctl은 /dev/bus/N의 N을 SCSI host 번호로 쓴다.
+func smartctlReadRAIDHost(devices []checkStorageDevice, host int) bool {
+	prefix := fmt.Sprintf("/dev/bus/%d [megaraid,", host)
+	for _, device := range devices {
+		if strings.HasPrefix(device.Name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkRAIDIssues는 RAID 컨트롤러의 디스크·VD·배터리를 판정한다. 컨트롤러가 디스크를 failed로 내렸거나 VD가 degraded면 fail이고,

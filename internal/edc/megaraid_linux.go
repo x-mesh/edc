@@ -84,7 +84,7 @@ func openMegaRAIDNode(major int) (int, error) {
 }
 
 func readMegaRAIDController(fd int, host int) (checkRAIDController, error) {
-	controller := checkRAIDController{Name: fmt.Sprintf("MegaRAID host%d", host)}
+	controller := checkRAIDController{Name: fmt.Sprintf("MegaRAID host%d", host), Host: host}
 	list := make([]byte, 4096)
 	if err := megaraidDCMD(fd, host, megaraidDCMDPDGetList, nil, list); err != nil {
 		return controller, fmt.Errorf("PD list: %w", err)

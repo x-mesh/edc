@@ -26,9 +26,11 @@ const (
 	megaraidCacheWriteBack = 0x01
 )
 
-// checkRAIDController는 하드웨어 RAID 컨트롤러 하나다. Battery가 nil이면 컨트롤러가 배터리 상태를 주지 않은 것이다.
+// checkRAIDController는 하드웨어 RAID 컨트롤러 하나다. Host는 SCSI host 번호로, smartctl의 /dev/bus/N과 같은 번호다.
+// Battery가 nil이면 컨트롤러가 배터리 상태를 주지 않은 것이다.
 type checkRAIDController struct {
 	Name    string
+	Host    int
 	Disks   []checkRAIDDisk
 	Volumes []checkRAIDVolume
 	Battery *checkRAIDBattery

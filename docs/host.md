@@ -69,6 +69,7 @@ edc check --group daily             # run edc check on each host of an edc remot
 | `filehandles` | 90% or more of `fs.file-max` is in use | 80% or more of `fs.file-max` is in use |
 | `reboot` | | a package asks for a reboot, or `/boot` has a newer kernel than the running kernel |
 | `updates` | | an Ubuntu host has 1 or more security updates that are not installed |
+| `bmc` | a BMC threshold sensor (temperature, fan, voltage) is at a critical (`cr`) or non-recoverable (`nr`) level | a BMC threshold sensor is at a non-critical (`nc`) level |
 
 A `fail` makes the exit code 1. Some counters, such as NIC drops, only grow after boot. One reading cannot show when they changed. Thus on Linux, `network` reads the drop counters two times, 1 second apart. If a counter grew, the check warns. The counters are listen overflows and drops, softnet drops, NIC missed and FIFO errors, conntrack drops and insert failures, UDP receive buffer errors, and TCP memory pressure and aborts. If `--timeout` ends before the second reading, edc does not judge the counters, and the summary tells you. A virtual interface, such as tun, WireGuard, or Tailscale, reports the link state `unknown`. edc does not judge that state. For the gateway, edc reads only the neighbor table and sends no packets. If the table has no entry for the gateway, the host did not send to it yet, and edc does not warn. If `tailscaled` runs, edc asks its local socket for the status. It sends no packets to the tailnet. `Stopped` is not judged, because `tailscale down` can be intended. If the socket does not answer in 1 second, the summary tells you and edc does not judge it. edc does not read the Mac App Store app of Tailscale.
 
@@ -91,7 +92,7 @@ On macOS, the checks read other sources:
 
 On Linux, `storage` reads `/proc/mdstat` and `smartctl --json`. If `smartctl` is not installed, the SMART part shows `skip`. Install `smartmontools` to check it. `smartctl` needs root. Without root, edc judges only the md arrays and adds a warning line. A disk behind a MegaRAID controller shows its `-d` type, for example `/dev/bus/0 [megaraid,1]`.
 
-`time`, `reboot`, and `updates` show `skip` on macOS. Linux results do not include `thermal` and `backup`.
+`time`, `reboot`, and `updates` show `skip` on macOS. Linux results do not include `thermal` and `backup`. `bmc` runs `ipmitool sdr list full` once and needs root. It appears only on a Linux host with an IPMI device (`/dev/ipmi0`, `/dev/ipmi/0`, or `/dev/ipmidev/0`). The check reads only the state of threshold sensors. A discrete sensor, such as a battery or a power supply, has only `ok` or `ns`, and `ns` also means an empty slot. Thus the check does not judge discrete sensors.
 
 `reboot` reads `/var/run/reboot-required`, `/var/run/reboot-required.pkgs`, and the kernels in `/boot`. The summary names the reason. A newer kernel in `/boot` means that the update takes effect only after a reboot. A package other than the kernel can also ask for the reboot, and its update can need the reboot too. The evidence shows the time of the request with the number of days, the installed kernels with the running kernel and its boot time, and the packages of the request. Without `-v`, each part of the evidence shows its first 5 lines and the number of the other lines. `-v` and `--json` show all lines.
 

@@ -49,6 +49,7 @@ func hostCheckSources() (checkSources, bool) {
 		runCommand:  runCheckCommand,
 
 		kernelHistory: readLinuxKernelHistory,
+		bmc:           linuxBMCSource(),
 	}, true
 }
 
@@ -347,4 +348,37 @@ func readLinuxKernelHistory(ctx context.Context) eventsFacts {
 		facts.Start = earliest
 	}
 	return facts
+}
+
+// linuxIPMIDevices는 ipmi_devintf가 만드는 장치 경로다. 배포판과 udev 규칙에 따라 이름이 다르다.
+var linuxIPMIDevices = []string{"/dev/ipmi0", "/dev/ipmi/0", "/dev/ipmidev/0"}
+
+// linuxBMCSource는 IPMI 장치가 있을 때만 원천을 준다. VM이나 BMC가 없는 장비에서 매번 skip 줄이 남지 않게 한다.
+func linuxBMCSource() func(ctx context.Context) checkBMC {
+	for _, device := range linuxIPMIDevices {
+		if _, err := os.Stat(device); err == nil {
+			return func(ctx context.Context) checkBMC { return readLinuxBMC(ctx, device) }
+		}
+	}
+	return nil
+}
+
+// readLinuxBMC는 ipmitool을 한 번만 부른다. sdr list full은 임계값 센서가 담긴 full record만 읽어 sdr elist보다 빠르지만,
+// BMC를 거치므로 몇 초 걸린다. --timeout이 지나면 ctx가 process를 끝낸다.
+func readLinuxBMC(ctx context.Context, device string) checkBMC {
+	// 장치는 root만 열 수 있다. ipmitool의 오류 문장 대신 권한 오류를 받아 needs root로 알린다.
+	file, err := os.Open(device)
+	if err != nil {
+		return checkBMC{Device: device, Err: err}
+	}
+	file.Close()
+	path, err := exec.LookPath("ipmitool")
+	if err != nil {
+		return checkBMC{Device: device, Err: errCheckNoIpmitool}
+	}
+	output, err := exec.CommandContext(ctx, path, "sdr", "list", "full").Output()
+	if err != nil {
+		return checkBMC{Device: device, Err: err}
+	}
+	return checkBMC{Device: device, Sensors: parseIpmitoolSDR(string(output))}
 }

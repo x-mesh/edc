@@ -191,6 +191,8 @@ type checkSources struct {
 
 	// kernelHistory는 /dev/kmsg에 남은 커널 기록 전체다. 하드웨어 고장과 hung task를 1시간 창 밖까지 본다. nil이면 보지 않는다.
 	kernelHistory func(ctx context.Context) eventsFacts
+	// bmc는 BMC의 임계값 센서를 읽는다. IPMI 장치가 없는 호스트에서는 nil이고, 그 결과는 줄을 남기지 않는다.
+	bmc func(ctx context.Context) checkBMC
 }
 
 type checkFacts struct {
@@ -232,6 +234,7 @@ type checkFacts struct {
 
 	// KernelHistory는 kernelHistory가 읽은 기록이다. nil이면 원천이 없다.
 	KernelHistory *eventsFacts
+	BMC           checkBMC
 }
 
 func runCheck(args []string, version string) int {
@@ -369,6 +372,10 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 			level, err := sources.thermal()
 			return func(facts *checkFacts) { facts.Thermal, facts.ThermalErr = level, err }
 		},
+		"bmc": func() func(*checkFacts) {
+			bmc := sources.bmc(ctx)
+			return func(facts *checkFacts) { facts.BMC = bmc }
+		},
 		"backup": func() func(*checkFacts) {
 			backup := sources.backup()
 			return func(facts *checkFacts) { facts.Backup = backup }
@@ -380,6 +387,7 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 		"disk": sources.disks != nil, "kernel": sources.kernel != nil, "time": sources.clock != nil, "network": sources.network != nil,
 		"container": sources.containers != nil, "filehandles": sources.fileHandles != nil, "reboot": sources.reboot != nil,
 		"updates": sources.updates != nil, "storage": sources.storage != nil, "cert": sources.certs != nil, "thermal": sources.thermal != nil, "backup": sources.backup != nil,
+		"bmc": sources.bmc != nil,
 	} {
 		if !available {
 			delete(jobs, id)
@@ -456,6 +464,7 @@ func evaluateCheck(facts checkFacts, policy checkPolicy) []Result {
 		checkUpdatesResult(facts),
 		checkThermal(facts),
 		checkBackupResult(facts),
+		checkBMCResult(facts),
 	}
 	if len(policy.requireEndpoints) > 0 {
 		results = append(results, checkEndpointResult(facts, policy))

@@ -19,7 +19,7 @@ check:
   process:
     unreadable: "%d processes could not be read (hidepid or permissions), so their state is not checked"
     zombie: "%d defunct processes, by parent: %s"
-    blocked: "%d processes in uninterruptible I/O wait (D): %s"
+    blocked: "%d processes stayed in uninterruptible I/O wait (D) for 1s: %s"
     ok: "%d processes, no defunct or D state"
   memory:
     pressure: "memory pressure %s, %s"

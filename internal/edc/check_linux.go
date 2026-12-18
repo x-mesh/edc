@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -77,16 +78,56 @@ func readCheckProcesses() ([]checkProcess, error) {
 		stat, valid := parseLinuxProcessStat(pid, string(data))
 		ppid, _, parents := parseLinuxProcessParents(string(data))
 		if valid && parents {
-			processes = append(processes, checkProcess{PID: pid, PPID: ppid, Command: stat.Command, State: stat.State, RSS: stat.RSSPages * uint64(os.Getpagesize())})
+			processes = append(processes, checkProcess{PID: pid, PPID: ppid, Command: stat.Command, State: stat.State, RSS: stat.RSSPages * uint64(os.Getpagesize()), startTicks: stat.StartTicks})
 		}
 	}
 	if len(processes) == 0 {
 		return nil, errors.New("no readable process statistics")
 	}
+	settleLinuxBlocked(processes, readLinuxProcessState, checkBlockedSamples, func() { time.Sleep(checkBlockedInterval) })
 	if unreadable > 0 {
 		return processes, checkPartialError{Unreadable: unreadable}
 	}
 	return processes, nil
+}
+
+// NFS나 디스크 I/O를 기다리는 thread와 kworker는 잠깐씩 D 상태에 들어간다. 한 번 본 D로 경고하면 VM이나 NFS가 바쁜
+// host에서 늘 경고가 나므로, D였던 process만 간격을 두고 다시 읽어 1초 동안 계속 D인 것만 남긴다.
+const (
+	checkBlockedSamples  = 4
+	checkBlockedInterval = 250 * time.Millisecond
+)
+
+// settleLinuxBlocked는 D 상태인 process를 samples번 다시 읽는다. 한 번이라도 D가 아니면 그때 읽은 상태로 바꾸고,
+// 끝난 process는 빈 상태로 둔다. 시작 시각이 다르면 같은 PID를 받은 다른 process이므로 끝난 것으로 본다.
+// D인 process가 없으면 기다리지 않는다.
+func settleLinuxBlocked(processes []checkProcess, state func(pid int) (linuxProcessStat, bool), samples int, wait func()) {
+	for range samples {
+		if !slices.ContainsFunc(processes, func(process checkProcess) bool { return process.State == "D" }) {
+			return
+		}
+		wait()
+		for i := range processes {
+			if processes[i].State != "D" {
+				continue
+			}
+			current, ok := state(processes[i].PID)
+			switch {
+			case !ok || current.StartTicks != processes[i].startTicks:
+				processes[i].State = ""
+			case current.State != "D":
+				processes[i].State = current.State
+			}
+		}
+	}
+}
+
+func readLinuxProcessState(pid int) (linuxProcessStat, bool) {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return linuxProcessStat{}, false
+	}
+	return parseLinuxProcessStat(pid, string(data))
 }
 
 func readCheckDisks() ([]checkDisk, error) {

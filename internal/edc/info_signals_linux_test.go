@@ -443,25 +443,30 @@ func TestReadLinuxSystemDetails(t *testing.T) {
 	if got := readLinuxSystemDetails(root).Security; got != "SELinux permissive" {
 		t.Fatalf("SELinux가 AppArmor보다 먼저여야 한다: %q", got)
 	}
-	// 두 파일이 모두 없거나 AppArmor가 꺼져 있으면 none이고, 읽지 못하면 비워 둔다.
+	// SELinux·AppArmor 파일로 정하지 못하면 커널의 LSM 목록을 본다. 목록이 없으면(3.10 커널) 모르므로 비워 둔다.
 	bare := t.TempDir()
-	if got := readLinuxSystemDetails(bare).Security; got != "none" {
-		t.Fatalf("no security module = %q", got)
-	}
-	if err := os.MkdirAll(filepath.Join(bare, "sys/module/apparmor/parameters"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bare, "sys/module/apparmor/parameters/enabled"), []byte("N\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := readLinuxSystemDetails(bare).Security; got != "none" {
-		t.Fatalf("AppArmor disabled = %q", got)
-	}
-	if err := os.MkdirAll(filepath.Join(bare, "sys/fs/selinux/enforce"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	if got := readLinuxSystemDetails(bare).Security; got != "" {
-		t.Fatalf("unreadable SELinux = %q", got)
+		t.Fatalf("no LSM list = %q", got)
+	}
+	for list, want := range map[string]string{
+		"lockdown,capability,landlock,yama,bpf": "none",
+		"capability,smack":                      "Smack",
+		"capability,tomoyo":                     "TOMOYO",
+		// 목록에는 있는데 상태 파일을 읽지 못한 경우다.
+		"lockdown,capability,landlock,yama,apparmor": "AppArmor",
+	} {
+		if got := linuxSecurityFromLSMList(list); got != want {
+			t.Fatalf("%s = %q, want %q", list, got, want)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(bare, "sys/kernel/security"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bare, "sys/kernel/security/lsm"), []byte("capability,yama"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLinuxSystemDetails(bare).Security; got != "none" {
+		t.Fatalf("LSM list without a major module = %q", got)
 	}
 }
 

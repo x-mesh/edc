@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -430,12 +431,7 @@ func readLinuxSystemDetails(root string) *infoSystemDetails {
 	case text("sys/module/apparmor/parameters/enabled") == "Y":
 		details.Security = "AppArmor enabled"
 	default:
-		// 두 파일이 모두 없을 때만 보안 모듈이 없다고 적는다. 읽지 못했으면 빈 값으로 두어 줄을 생략한다.
-		_, selinuxErr := os.Stat(filepath.Join(root, "sys/fs/selinux/enforce"))
-		apparmor, apparmorErr := os.ReadFile(filepath.Join(root, "sys/module/apparmor/parameters/enabled"))
-		if errors.Is(selinuxErr, fs.ErrNotExist) && (errors.Is(apparmorErr, fs.ErrNotExist) || (apparmorErr == nil && strings.TrimSpace(string(apparmor)) == "N")) {
-			details.Security = "none"
-		}
+		details.Security = linuxSecurityFromLSMList(text("sys/kernel/security/lsm"))
 	}
 	if value, err := strconv.ParseUint(text("proc/sys/kernel/tainted"), 10, 64); err == nil {
 		details.Taint = &value
@@ -589,6 +585,26 @@ func readLinuxThreadStates(proc string) *infoThreadStates {
 		}
 	}
 	return states
+}
+
+// linuxMajorLSMs는 접근 통제를 맡는 보안 모듈이다. capability, yama, lockdown, landlock, bpf 같은 모듈은 늘 켜져 있거나
+// 프로그램이 스스로 거는 것이라 보안 모듈이 있다고 보지 않는다.
+var linuxMajorLSMs = []struct{ name, label string }{{"selinux", "SELinux"}, {"apparmor", "AppArmor"}, {"smack", "Smack"}, {"tomoyo", "TOMOYO"}}
+
+// linuxSecurityFromLSMList는 /sys/kernel/security/lsm의 켜진 모듈 목록으로 보안 모듈을 정한다. SELinux와 AppArmor 파일로
+// 판정하지 못했을 때만 쓴다. 목록이 없으면(4.15 이전 커널이나 securityfs 미마운트) 모른다는 뜻의 빈 값이고, 목록에 주요 모듈이
+// 없을 때만 none이다. 목록에 SELinux나 AppArmor가 있는데 상태 파일을 읽지 못했으면 상태를 모르므로 이름만 적는다.
+func linuxSecurityFromLSMList(list string) string {
+	if list == "" {
+		return ""
+	}
+	enabled := strings.Split(list, ",")
+	for _, module := range linuxMajorLSMs {
+		if slices.Contains(enabled, module.name) {
+			return module.label
+		}
+	}
+	return "none"
 }
 
 // linuxProcHidesPIDs는 /proc가 hidepid로 마운트되어 다른 계정의 process가 보이지 않는지 본다.

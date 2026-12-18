@@ -61,7 +61,7 @@ edc check --group daily             # run edc check on each host of an edc remot
 | `disk` | a mount has 95% or more use, or 95% or more inode use | the same at 90%, or a mount is read-only |
 | `cert` | a certificate file has expired | a certificate file expires in less than 30 days |
 | `storage` | SMART reports a failing disk, the NVMe available spare is below its threshold, 100% or more of the rated write endurance is used, or an md RAID array is degraded or inactive | 90% or more of the rated write endurance is used, an NVMe disk has media errors, an ATA disk has reallocated, pending, or uncorrectable sectors, or an md array is in recovery, resync, or reshape |
-| `kernel` | an OOM kill, a disk I/O error, a read-only remount, a lockup, or an oops in the last hour | a segfault, a hung task, or a kernel warning in the last hour |
+| `kernel` | an OOM kill, a disk I/O error, a read-only remount, a lockup, or an oops in the last hour | a segfault or a kernel warning in the last hour, a hung task in the last 7 days, or a hardware error in the kernel ring buffer (`/dev/kmsg`) |
 | `time` | | the clock is not synchronized |
 | `network` | no default route, the route interface is down or has no carrier, 90% or more use of conntrack, TCP memory, or `tcp_max_orphans` | no `/etc/resolv.conf`, no nameserver, the same use at 80%, the neighbor entry of the gateway is `FAILED` or `INCOMPLETE`, a drop counter grew in 1 second, or Tailscale needs a login, reports a health problem other than an update or `--accept-routes`, has an offline exit node, or has a node key that expires in less than 7 days |
 | `endpoint` | an address in `require_endpoints` refused the TCP connection, did not answer in 5 seconds, or did not resolve | the TCP connection took more than 1 second |
@@ -71,6 +71,8 @@ edc check --group daily             # run edc check on each host of an edc remot
 | `updates` | | an Ubuntu host has 1 or more security updates that are not installed |
 
 A `fail` makes the exit code 1. Some counters, such as NIC drops, only grow after boot. One reading cannot show when they changed. Thus on Linux, `network` reads the drop counters two times, 1 second apart. If a counter grew, the check warns. The counters are listen overflows and drops, softnet drops, NIC missed and FIFO errors, conntrack drops and insert failures, UDP receive buffer errors, and TCP memory pressure and aborts. If `--timeout` ends before the second reading, edc does not judge the counters, and the summary tells you. A virtual interface, such as tun, WireGuard, or Tailscale, reports the link state `unknown`. edc does not judge that state. For the gateway, edc reads only the neighbor table and sends no packets. If the table has no entry for the gateway, the host did not send to it yet, and edc does not warn. If `tailscaled` runs, edc asks its local socket for the status. It sends no packets to the tailnet. `Stopped` is not judged, because `tailscale down` can be intended. If the socket does not answer in 1 second, the summary tells you and edc does not judge it. edc does not read the Mac App Store app of Tailscale.
+
+On Linux, `kernel` reads `/dev/kmsg` a second time for hung tasks and hardware errors. The ring buffer keeps the lines of the current boot. When the buffer is full, the kernel drops the oldest lines, and the summary gives the date of the oldest line that remains. A hardware error line stays until a reboot, also after a repair. Thus a hardware error warns and does not fail. If edc cannot read `/dev/kmsg`, `kernel` checks these signals only for the last hour and shows a warning. The kernel stamps `/dev/kmsg` lines with the time since boot, and that clock can drift from the wall clock on a host that runs for a long time. On a host up for 513 days, the lines were about one day earlier than in the journal. Thus on such a host, the 7-day limit and the dates in the evidence are approximate.
 
 On macOS, the checks read other sources:
 
@@ -543,6 +545,7 @@ sudo edc events --json -        # one result for each category
 | `events.journal_errors` | | the journal has error lines (priority `err` or higher) in the window. The evidence counts them by unit and shows the latest line of the 10 busiest units |
 | `events.segfault` | | a process stopped on a segfault or a general protection fault |
 | `events.hung_task` | | a task stayed blocked for longer than the hung task limit, 120 seconds by default |
+| `events.hardware` | | a device or the firmware reported an error: a `CRIT`, `FATAL`, or `DEAD` event of a MegaRAID (PERC) controller, an uncorrected PCIe AER error, a fatal or recoverable APEI error, or an uncorrected EDAC memory error |
 | `events.clock` | | the wall clock jumped 1 second or more |
 
 `events.window` names the window and the sources. With `-v`, it also shows the 50 most recent signals of all categories in time order. Each other result shows its count, its latest event, and up to 20 recent events.

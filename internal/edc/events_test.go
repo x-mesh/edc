@@ -323,7 +323,7 @@ func TestEventsPrefersJournalKernelEntries(t *testing.T) {
 
 func TestEventsNeedsRootSkipsInsteadOfPassing(t *testing.T) {
 	results := evaluateEventsFixture(eventsTestSources("", errEventsNeedsRoot, nil, errEventsNeedsRoot))
-	if len(results) != 13 || results[0].Probe != "events.window" {
+	if len(results) != 14 || results[0].Probe != "events.window" {
 		t.Fatalf("results = %+v", results)
 	}
 	for _, result := range results {

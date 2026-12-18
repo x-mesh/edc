@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/netip"
 	"os"
@@ -46,6 +47,8 @@ func hostCheckSources() (checkSources, bool) {
 		endpoints:   probeCheckEndpoints,
 		configSafe:  func() error { return activeConfig.commandSafety },
 		runCommand:  runCheckCommand,
+
+		kernelHistory: readLinuxKernelHistory,
 	}, true
 }
 
@@ -319,4 +322,29 @@ func readSmartctlDevices(ctx context.Context) ([]checkStorageDevice, error) {
 		return devices, errors.New(strings.Join(failures, "; "))
 	}
 	return devices, nil
+}
+
+// readLinuxKernelHistory는 /dev/kmsg만 읽는다. journal을 부팅 이후 전체로 읽으면 오래 켜진 호스트에서 수백 MB가 되고, kmsg
+// ring buffer는 크기가 정해져 있다. ring buffer가 넘쳤으면 남은 가장 오래된 기록의 시각을 Start로 둔다.
+func readLinuxKernelHistory(ctx context.Context) eventsFacts {
+	sources, _ := hostEventsSources()
+	sources.journal = func(context.Context, time.Time) (io.Reader, []string, error) { return nil, nil, errEventsNoJournal }
+	sources.tainted, sources.failedUnits, sources.journalErrors = nil, nil, nil
+	var earliest time.Time
+	kmsg := sources.kmsg
+	sources.kmsg = func(ctx context.Context) ([]string, error) {
+		records, err := kmsg(ctx)
+		for _, text := range records {
+			if record, ok := parseKmsgRecord(text); ok {
+				earliest = sources.boot.Add(time.Duration(record.Micros) * time.Microsecond)
+				break
+			}
+		}
+		return records, err
+	}
+	facts := collectEventsFacts(ctx, sources, sources.now.Sub(sources.boot))
+	if earliest.After(facts.Start) {
+		facts.Start = earliest
+	}
+	return facts
 }

@@ -47,6 +47,9 @@ events:
   hung_task:
     none: "%s 以降 hung task の上限を超えて止まった task なし"
     found: "hung task の報告 %d 回、最新 %s"
+  hardware:
+    none: "%s 以降 デバイスやファームウェアが報告したハードウェアエラーなし"
+    found: "ハードウェアエラーの報告 %d 回、最新 %s"
   failed_units:
     none: "いま failed 状態の unit なし"
     found: "いま failed の unit %d 個: %s"

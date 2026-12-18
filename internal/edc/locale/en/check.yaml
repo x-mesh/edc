@@ -34,6 +34,10 @@ check:
   kernel:
     none: "no kernel failure signals in the last %s"
     found: "kernel failure signals in the last %s: %s"
+    none_history: "no kernel failure signals in the last %s, no hung task since %s, no hardware error since %s"
+    found_history: "kernel failure signals (last %s unless a date is given): %s"
+    item_since: "%s since %s"
+    history_skip: "hung tasks and hardware errors were checked only for the last hour: %s"
   time:
     unknown: "could not read the kernel clock state"
     unsynced: "the clock is not synchronized"

@@ -100,6 +100,8 @@ type checkProcess struct {
 	Command, State string
 	// RSS는 process가 쓰는 memory의 byte 수다. kernel thread와 zombie는 0이다.
 	RSS uint64
+	// startTicks는 Linux에서 process가 시작한 시각(부팅 뒤 clock tick)이다. 다시 읽을 때 PID가 재사용됐는지 가린다.
+	startTicks uint64
 }
 
 type checkDisk struct {

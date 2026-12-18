@@ -97,20 +97,34 @@ func TestEthtoolCommandMatchesTheKernelLayout(t *testing.T) {
 
 func TestSettleLinuxBlockedKeepsOnlyProcessesThatStayInD(t *testing.T) {
 	processes := []checkProcess{
-		{PID: 1, Command: "systemd", State: "S"},
-		{PID: 10, Command: "dd", State: "D"},
-		{PID: 11, Command: "kworker/u576:2", State: "D"},
-		{PID: 12, Command: "worker", State: "D"},
+		{PID: 1, Command: "systemd", State: "S", startTicks: 1},
+		{PID: 10, Command: "dd", State: "D", startTicks: 500},
+		{PID: 11, Command: "kworker/u576:2", State: "D", startTicks: 600},
+		{PID: 12, Command: "worker", State: "D", startTicks: 700},
+		{PID: 13, Command: "nfsd", State: "D", startTicks: 800},
+		{PID: 14, Command: "tar", State: "D", startTicks: 900},
+		{PID: 15, Command: "cp", State: "D", startTicks: 950},
 	}
-	// dd는 계속 D, kworker는 두 번째로 읽을 때 S, worker는 첫 재확인 때 끝났다.
-	reads := map[int][]string{10: {"D", "D", "D", "D"}, 11: {"D", "S"}}
-	state := func(pid int) (string, bool) {
+	type read struct {
+		state string
+		start uint64
+	}
+	// dd는 계속 D다. kworker는 두 번째, nfsd는 마지막 재확인에서 S가 된다. worker는 첫 재확인 때, tar는 세 번째
+	// 재확인 때 끝났다. cp가 끝난 뒤 같은 PID를 받은 process는 D지만 시작 시각이 다르다.
+	reads := map[int][]read{
+		10: {{"D", 500}, {"D", 500}, {"D", 500}, {"D", 500}},
+		11: {{"D", 600}, {"S", 600}},
+		13: {{"D", 800}, {"D", 800}, {"D", 800}, {"S", 800}},
+		14: {{"D", 900}, {"D", 900}},
+		15: {{"D", 950}, {"D", 1200}},
+	}
+	state := func(pid int) (linuxProcessStat, bool) {
 		if len(reads[pid]) == 0 {
-			return "", false
+			return linuxProcessStat{}, false
 		}
 		current := reads[pid][0]
 		reads[pid] = reads[pid][1:]
-		return current, true
+		return linuxProcessStat{PID: pid, State: current.state, StartTicks: current.start}, true
 	}
 	waits := 0
 	settleLinuxBlocked(processes, state, checkBlockedSamples, func() { waits++ })
@@ -118,24 +132,27 @@ func TestSettleLinuxBlockedKeepsOnlyProcessesThatStayInD(t *testing.T) {
 	for _, process := range processes {
 		got[process.PID] = process.State
 	}
-	if want := map[int]string{1: "S", 10: "D", 11: "S", 12: ""}; !reflect.DeepEqual(got, want) {
+	if want := map[int]string{1: "S", 10: "D", 11: "S", 12: "", 13: "S", 14: "", 15: ""}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("states = %v, want %v", got, want)
 	}
 	if waits != checkBlockedSamples {
 		t.Fatalf("waits = %d, want %d", waits, checkBlockedSamples)
 	}
-	if result := checkProcesses(checkFacts{Processes: processes}); !strings.Contains(result.Summary, "dd(10)") || strings.Contains(result.Summary, "kworker") || strings.Contains(result.Summary, "worker(12)") {
+	if result := checkProcesses(checkFacts{Processes: processes}); !strings.Contains(result.Summary, "1 processes") || !strings.Contains(result.Summary, "dd(10)") {
 		t.Fatalf("summary = %q", result.Summary)
 	}
 
 	// D가 모두 풀리면 남은 재확인을 하지 않고, 처음부터 D가 없으면 기다리지 않는다.
 	waits = 0
-	settleLinuxBlocked([]checkProcess{{PID: 20, State: "D"}}, func(int) (string, bool) { return "R", true }, checkBlockedSamples, func() { waits++ })
+	running := func(pid int) (linuxProcessStat, bool) {
+		return linuxProcessStat{PID: pid, State: "R", StartTicks: 5}, true
+	}
+	settleLinuxBlocked([]checkProcess{{PID: 20, State: "D", startTicks: 5}}, running, checkBlockedSamples, func() { waits++ })
 	if waits != 1 {
 		t.Fatalf("waits after D cleared = %d, want 1", waits)
 	}
 	waits = 0
-	settleLinuxBlocked([]checkProcess{{PID: 1, State: "S"}}, state, checkBlockedSamples, func() { waits++ })
+	settleLinuxBlocked([]checkProcess{{PID: 1, State: "S"}}, running, checkBlockedSamples, func() { waits++ })
 	if waits != 0 {
 		t.Fatalf("waits without D = %d, want 0", waits)
 	}

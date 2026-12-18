@@ -78,7 +78,7 @@ func readCheckProcesses() ([]checkProcess, error) {
 		stat, valid := parseLinuxProcessStat(pid, string(data))
 		ppid, _, parents := parseLinuxProcessParents(string(data))
 		if valid && parents {
-			processes = append(processes, checkProcess{PID: pid, PPID: ppid, Command: stat.Command, State: stat.State, RSS: stat.RSSPages * uint64(os.Getpagesize())})
+			processes = append(processes, checkProcess{PID: pid, PPID: ppid, Command: stat.Command, State: stat.State, RSS: stat.RSSPages * uint64(os.Getpagesize()), startTicks: stat.StartTicks})
 		}
 	}
 	if len(processes) == 0 {
@@ -99,8 +99,9 @@ const (
 )
 
 // settleLinuxBlocked는 D 상태인 process를 samples번 다시 읽는다. 한 번이라도 D가 아니면 그때 읽은 상태로 바꾸고,
-// 끝난 process는 빈 상태로 둔다. D인 process가 없으면 기다리지 않는다.
-func settleLinuxBlocked(processes []checkProcess, state func(pid int) (string, bool), samples int, wait func()) {
+// 끝난 process는 빈 상태로 둔다. 시작 시각이 다르면 같은 PID를 받은 다른 process이므로 끝난 것으로 본다.
+// D인 process가 없으면 기다리지 않는다.
+func settleLinuxBlocked(processes []checkProcess, state func(pid int) (linuxProcessStat, bool), samples int, wait func()) {
 	for range samples {
 		if !slices.ContainsFunc(processes, func(process checkProcess) bool { return process.State == "D" }) {
 			return
@@ -110,20 +111,23 @@ func settleLinuxBlocked(processes []checkProcess, state func(pid int) (string, b
 			if processes[i].State != "D" {
 				continue
 			}
-			if current, ok := state(processes[i].PID); !ok || current != "D" {
-				processes[i].State = current
+			current, ok := state(processes[i].PID)
+			switch {
+			case !ok || current.StartTicks != processes[i].startTicks:
+				processes[i].State = ""
+			case current.State != "D":
+				processes[i].State = current.State
 			}
 		}
 	}
 }
 
-func readLinuxProcessState(pid int) (string, bool) {
+func readLinuxProcessState(pid int) (linuxProcessStat, bool) {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return "", false
+		return linuxProcessStat{}, false
 	}
-	stat, valid := parseLinuxProcessStat(pid, string(data))
-	return stat.State, valid
+	return parseLinuxProcessStat(pid, string(data))
 }
 
 func readCheckDisks() ([]checkDisk, error) {

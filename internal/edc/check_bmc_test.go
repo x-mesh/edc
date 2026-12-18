@@ -57,6 +57,21 @@ func TestCheckBMCJudgesOnlyThresholdStates(t *testing.T) {
 	}
 }
 
+func TestCheckBMCStatusCoversEveryThresholdState(t *testing.T) {
+	want := map[string]Status{
+		"nc": StatusWarn, "lnc": StatusWarn, "unc": StatusWarn,
+		"cr": StatusFail, "lcr": StatusFail, "ucr": StatusFail,
+		"nr": StatusFail, "lnr": StatusFail, "unr": StatusFail,
+		"ok": StatusPass, "ns": StatusPass,
+	}
+	for state, status := range want {
+		sensors := []checkBMCSensor{{Name: "Temp", Reading: "50 degrees C", Status: state}}
+		if result := checkBMCResult(checkFacts{BMC: checkBMC{Sensors: sensors}}); result.Status != status {
+			t.Errorf("%s = %s, want %s", state, result.Status, status)
+		}
+	}
+}
+
 func TestCheckBMCSkipsWhenItCannotRead(t *testing.T) {
 	cases := map[string]checkBMC{
 		T("check.bmc.no_ipmitool"):                  {Err: errCheckNoIpmitool},

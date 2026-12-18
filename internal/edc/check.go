@@ -876,8 +876,10 @@ func checkKernelSignals(facts checkFacts) (signals []eventsSignal, since map[str
 		hungStart = history.Start
 	}
 	since = map[string]time.Time{eventsHardware: history.Start, eventsHungTask: hungStart}
+	// 이력은 현재 부팅의 ring buffer만 담는다. 1시간 원천이 journal이면 직전 부팅의 줄도 들어 있으므로, 이력이 시작되기 전의
+	// 신호는 1시간 원천에서 센다. 그 뒤의 신호는 이력에도 있어 두 번 세지 않도록 뺀다.
 	for _, signal := range facts.Kernel.Signals {
-		if _, longer := since[signal.Kind]; !longer {
+		if _, longer := since[signal.Kind]; !longer || signal.Time.Before(history.Start) {
 			signals = append(signals, signal)
 		}
 	}

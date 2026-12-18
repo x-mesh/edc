@@ -116,6 +116,13 @@ func TestReadATAHealthPartialAnswers(t *testing.T) {
 	if slices.Contains(device.sent, [2]byte{ataSMARTReadLog, ataLogDeviceStat}) {
 		t.Fatal("없는 Device Statistics page를 요청했다")
 	}
+	// 임계값 명령은 성공했지만 sector의 checksum이 틀리면 판정하지 않는다.
+	thresholds := megaraidBytes(t, ataIntelThresholds)
+	thresholds[10]++
+	health = readATAHealth((&ataDevice{data: ataIntelData, thresholds: hex.EncodeToString(thresholds)}).command(t))
+	if health == nil || health.Judged || health.Failing != nil {
+		t.Fatalf("broken thresholds = %+v", health)
+	}
 	// supported나 valid bit가 꺼진 통계는 읽지 않는다.
 	statistics := ataIntelStatistics()
 	statistics[7*ataSectorSize+8+7] = 0x80
@@ -198,6 +205,14 @@ func TestCheckStorageJudgesATAHealth(t *testing.T) {
 		!strings.Contains(result.Summary, "slot 1 (B): 95%") {
 		t.Fatalf("smartctl = %+v", result)
 	}
+	// smartctl이 재할당만 보고하고 edc는 대기 섹터도 읽었으면, smartctl 줄에 없는 값이 있어 edc가 경고한다.
+	one := uint64(1)
+	controller.Disks[1].ATA.Pending = &one
+	result = checkStorageResult(checkFacts{Storage: checkStorage{Devices: smart, RAID: []checkRAIDController{controller}}})
+	if !strings.Contains(result.Summary, "slot 1 (B): reallocated 2, pending 1") {
+		t.Fatalf("smartctl with fewer sectors = %+v", result)
+	}
+	controller.Disks[1].ATA.Pending = &zero
 	// smartctl이 디스크를 읽었지만 속성 표를 주지 않아 섹터가 0이면, edc가 읽은 섹터로 경고한다.
 	smart[1].Reallocated = 0
 	result = checkStorageResult(checkFacts{Storage: checkStorage{Devices: smart, RAID: []checkRAIDController{controller}}})

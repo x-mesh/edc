@@ -112,6 +112,8 @@ func readATAHealth(command func(feature, log byte, data []byte) error) *checkATA
 	if command(ataSMARTReadLog, ataLogDirectory, directory) != nil || ataLE.Uint16(directory[2*ataLogDeviceStat:]) < ataDeviceStatPages {
 		return health
 	}
+	// Device Statistics page에는 SMART READ DATA와 달리 checksum이 없다. 실제 디스크도 마지막 바이트가 0이고 합이 0이 아니다.
+	// page 머리의 page 번호와 통계마다 붙은 supported·valid bit로 응답을 확인한다.
 	statistics := make([]byte, ataSectorSize*ataDeviceStatPages)
 	if command(ataSMARTReadLog, ataLogDeviceStat, statistics) == nil {
 		if value, ok := ataDeviceStat(statistics, 5, 8); ok {

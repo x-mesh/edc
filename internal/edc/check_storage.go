@@ -214,10 +214,13 @@ func checkRAIDIssues(controller checkRAIDController, devices []checkStorageDevic
 			flag(StatusWarn, T("check.storage.media_errors", name, disk.MediaErrors)+sasMediaDetail(sas), command)
 		}
 		if ata != nil {
-			// smartctl이 같은 디스크에서 섹터를 이미 보고했으면 같은 값이라 다시 적지 않는다. smartctl이 디스크를 읽었어도 속성 표를
-			// 주지 않았으면 edc가 읽은 값으로 판정한다. smartctl은 ATA 디스크의 수명을 읽지 않으므로 수명은 여기서 판정한다.
-			smartctlSectors := smartctl != nil && smartctl.Reallocated+smartctl.Pending+smartctl.Uncorrectable > 0
-			if reallocated, pending, uncorrectable := ataCount(ata.Reallocated), ataCount(ata.Pending), ataCount(ata.Uncorrectable); !smartctlSectors && reallocated+pending+uncorrectable > 0 {
+			// smartctl이 같은 디스크에서 이 섹터 값을 모두 이미 보고했으면 다시 적지 않는다. smartctl이 속성 표를 주지 않았거나 edc가
+			// 읽은 값 가운데 하나라도 smartctl보다 크면 edc가 읽은 값으로 판정한다. smartctl은 ATA 디스크의 수명을 읽지 않으므로 수명은
+			// 여기서 판정한다.
+			reallocated, pending, uncorrectable := ataCount(ata.Reallocated), ataCount(ata.Pending), ataCount(ata.Uncorrectable)
+			smartctlSectors := smartctl != nil && smartctl.Reallocated+smartctl.Pending+smartctl.Uncorrectable > 0 &&
+				reallocated <= smartctl.Reallocated && pending <= smartctl.Pending && uncorrectable <= smartctl.Uncorrectable
+			if !smartctlSectors && reallocated+pending+uncorrectable > 0 {
 				flag(StatusWarn, T("check.storage.sectors", name, reallocated, pending, uncorrectable), command)
 			}
 			if ata.Wear != nil {

@@ -62,6 +62,54 @@ func TestSGIOSendsOnlyReadCommands(t *testing.T) {
 	}
 }
 
+// ioctl이 성공해도 SMART 응답이 덜 오면 오류다. 덜 온 속성 표나 임계값을 0으로 읽으면 판정하지 않은 디스크가 정상으로 보인다.
+func TestATASMARTTransferRejectsShortReplies(t *testing.T) {
+	data := make([]byte, ataSectorSize)
+	var sent []byte
+	reply := func(resid int, err error) func([]byte) (int, error) {
+		return func(cdb []byte) (int, error) {
+			sent = cdb
+			return resid, err
+		}
+	}
+	if err := ataSMARTTransfer(ataSMARTReadData, 0, data, reply(0, nil)); err != nil || sent[4] != ataSMARTReadData || sent[6] != 1 {
+		t.Fatalf("full reply: err %v, cdb %x", err, sent)
+	}
+	if err := ataSMARTTransfer(ataSMARTReadData, 0, data, reply(256, nil)); err == nil || err.Error() != "ATA SMART returned 256 of 512 bytes" {
+		t.Fatalf("short reply err = %v", err)
+	}
+	if err := ataSMARTTransfer(ataSMARTReadData, 0, data, reply(512, unix.EIO)); !errors.Is(err, unix.EIO) {
+		t.Fatalf("failed reply err = %v", err)
+	}
+	called := false
+	if err := ataSMARTTransfer(ataSMARTReadData, 0, make([]byte, 100), func([]byte) (int, error) { called = true; return 0, nil }); err == nil || called {
+		t.Fatalf("100-byte buffer err = %v, sent %v", err, called)
+	}
+
+	// 임계값 sector만 덜 오면 속성 값은 읽고 판정은 하지 않는다. 속성 표가 덜 오면 디스크를 읽지 못한 것이다.
+	device := &ataDevice{data: ataIntelData, thresholds: ataIntelThresholds, logPages: 8, statistics: ataIntelStatistics()}
+	short := func(feature byte) func(feature, log byte, data []byte) error {
+		answer := device.command(t)
+		return func(f, log byte, data []byte) error {
+			return ataSMARTTransfer(f, log, data, func([]byte) (int, error) {
+				if err := answer(f, log, data); err != nil {
+					return 0, err
+				}
+				if f == feature {
+					return ataSectorSize / 2, nil
+				}
+				return 0, nil
+			})
+		}
+	}
+	if health := readATAHealth(short(ataSMARTReadThresholds)); health == nil || health.Judged || health.Reallocated == nil {
+		t.Fatalf("short thresholds = %+v", health)
+	}
+	if health := readATAHealth(short(ataSMARTReadData)); health != nil {
+		t.Fatalf("short data = %+v", health)
+	}
+}
+
 // SG_IO는 명령이 CHECK CONDITION으로 끝나도 ioctl이 성공한다. status 필드를 보지 않으면 실패한 응답을 0으로 읽는다.
 func TestSGIOStatus(t *testing.T) {
 	fixed := make([]byte, 18)

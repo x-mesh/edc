@@ -161,12 +161,18 @@ func readLinuxDirectDisk(path string, disk linuxDirectDisk) (checkStorageDevice,
 	return device, nil
 }
 
-// sgIOATASMART는 SMART 명령 하나를 ATA PASS-THROUGH(16)로 보낸다. SMART 응답은 sector 단위라 덜 온 응답은 오류다.
+// sgIOATASMART는 SMART 명령 하나를 ATA PASS-THROUGH(16)로 보낸다.
 func sgIOATASMART(fd int, feature, log byte, data []byte) error {
+	return ataSMARTTransfer(feature, log, data, func(cdb []byte) (int, error) { return sgIOSend(fd, cdb, data) })
+}
+
+// ataSMARTTransfer는 send로 SMART 명령을 보내고, 다 채우지 못한 바이트 수를 확인한다. SMART 응답은 sector 단위라 덜 온 응답은 오류다.
+// 덜 온 버퍼의 나머지는 0이라 정상 값처럼 읽히기 때문이다.
+func ataSMARTTransfer(feature, log byte, data []byte, send func(cdb []byte) (int, error)) error {
 	if len(data) == 0 || len(data)%ataSectorSize != 0 {
 		return fmt.Errorf("ATA SMART buffer of %d bytes is not whole sectors", len(data))
 	}
-	resid, err := sgIOSend(fd, ataSMARTCDB(feature, log, len(data)/ataSectorSize), data)
+	resid, err := send(ataSMARTCDB(feature, log, len(data)/ataSectorSize))
 	if err == nil && resid != 0 {
 		return fmt.Errorf("ATA SMART returned %d of %d bytes", len(data)-resid, len(data))
 	}

@@ -9,9 +9,25 @@ import (
 )
 
 func TestMegaRAIDIoctlNumber(t *testing.T) {
-	// smartmontools와 커널 헤더로 계산한 _IOWR('M', 1, struct megasas_iocpacket)이고, 실제 PERC에서 받아들여진 값이다.
-	if megaraidIocPacketSize != 404 || megaraidIocFirmware != 0xc1944d01 {
-		t.Fatalf("size = %d, ioctl = %#x", megaraidIocPacketSize, megaraidIocFirmware)
+	// 64비트 값은 smartmontools와 커널 헤더로 계산한 _IOWR('M', 1, struct megasas_iocpacket)이고, 실제 PERC에서 받아들여진 값이다.
+	// 32비트는 iovec이 8바이트라 패킷이 276바이트이고, 커널 compat_megasas_iocpacket의 크기와 같다.
+	if megaraidIocPacketSize(8) != 404 || megaraidIocFirmware(8) != 0xc1944d01 {
+		t.Fatalf("64-bit size = %d, ioctl = %#x", megaraidIocPacketSize(8), megaraidIocFirmware(8))
+	}
+	if megaraidIocPacketSize(4) != 276 || megaraidIocFirmware(4) != 0xc1144d01 {
+		t.Fatalf("32-bit size = %d, ioctl = %#x", megaraidIocPacketSize(4), megaraidIocFirmware(4))
+	}
+	for _, wordSize := range []int{4, 8} {
+		packet := megaraidPacket(wordSize, 3, megaraidDCMDBBUGetStat, nil, 0x11223344, 64)
+		iovec := packet[megaraidIovecOffset:]
+		address, length := uint64(megaraidLE.Uint32(iovec[0:])), uint64(megaraidLE.Uint32(iovec[4:]))
+		if wordSize == 8 {
+			address, length = megaraidLE.Uint64(iovec[0:]), megaraidLE.Uint64(iovec[8:])
+		}
+		if len(packet) != megaraidIocPacketSize(wordSize) || address != 0x11223344 || length != 64 || megaraidLE.Uint16(packet[0:]) != 3 ||
+			megaraidLE.Uint32(packet[megaraidFrameOffset+0x18:]) != megaraidDCMDBBUGetStat {
+			t.Fatalf("word %d: packet = %x", wordSize, packet)
+		}
 	}
 	if err := megaraidDCMD(-1, 0, 0x01010000, nil, make([]byte, 8)); err == nil {
 		t.Fatal("조회 명령이 아닌 opcode를 보내려 했다")
@@ -58,5 +74,41 @@ func TestMegaRAIDDiscovery(t *testing.T) {
 	write("proc/plain", "Character devices:\n  1 mem\n")
 	if controllers, err := readLinuxMegaRAID(filepath.Join(root, "proc/plain"), hosts); controllers != nil || err != nil {
 		t.Fatalf("controllers = %v, err %v", controllers, err)
+	}
+}
+
+// 물리 디스크가 170개를 넘으면 첫 응답이 4096바이트에 다 들어가지 않는다. 컨트롤러가 알려 준 크기로 다시 읽어 모든 디스크를 센다.
+func TestMegaRAIDPDListGrowsToTheReportedSize(t *testing.T) {
+	const disks = 200
+	full := make([]byte, 8+24*disks)
+	megaraidLE.PutUint32(full[0:], uint32(len(full)))
+	megaraidLE.PutUint32(full[4:], disks)
+	for index := 0; index < disks; index++ {
+		megaraidLE.PutUint16(full[8+index*24:], uint16(index))
+	}
+	var sizes []int
+	controller := func(data []byte) error {
+		sizes = append(sizes, len(data))
+		copy(data, full)
+		return nil
+	}
+	list, err := readMegaRAIDPDList(controller)
+	if err != nil || len(sizes) != 2 || sizes[1] != len(full) {
+		t.Fatalf("sizes = %v, err %v", sizes, err)
+	}
+	if ids, err := parseMegaRAIDPDList(list); err != nil || len(ids) != disks {
+		t.Fatalf("ids = %d, err %v", len(ids), err)
+	}
+
+	// 작은 목록은 한 번만 읽는다.
+	sizes = nil
+	small := full[:8+24*2]
+	megaraidLE.PutUint32(small[0:], uint32(len(small)))
+	if _, err := readMegaRAIDPDList(func(data []byte) error { sizes = append(sizes, len(data)); copy(data, small); return nil }); err != nil || len(sizes) != 1 {
+		t.Fatalf("small: sizes = %v, err %v", sizes, err)
+	}
+	// 터무니없는 크기는 따르지 않는다.
+	if _, err := readMegaRAIDPDList(func(data []byte) error { megaraidLE.PutUint32(data, megaraidPDListMax+1); return nil }); err == nil {
+		t.Fatal("1MiB를 넘는 크기 요청을 따랐다")
 	}
 }

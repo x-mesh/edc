@@ -34,6 +34,10 @@ check:
   kernel:
     none: "최근 %s 동안 커널 장애 신호 없음"
     found: "최근 %s 동안 커널 장애 신호: %s"
+    none_history: "최근 %s 동안 커널 장애 신호 없음, %s 이후 hung task 없음, %s 이후 하드웨어 오류 없음"
+    found_history: "커널 장애 신호(날짜가 없으면 최근 %s): %s"
+    item_since: "%s (%s 이후)"
+    history_skip: "hung task와 하드웨어 오류는 최근 1시간만 확인했습니다: %s"
   time:
     unknown: "커널 시계 상태를 읽지 못했습니다"
     unsynced: "시계가 동기화되어 있지 않습니다"

@@ -47,6 +47,9 @@ events:
   hung_task:
     none: "no task blocked beyond the hung task limit since %s"
     found: "%d hung task reports, latest %s"
+  hardware:
+    none: "no hardware error reported by a device or firmware since %s"
+    found: "%d hardware error reports, latest %s"
   failed_units:
     none: "no unit is in the failed state now"
     found: "%d units are failed now: %s"

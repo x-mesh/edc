@@ -472,6 +472,11 @@ func eventsKernelCandidate(message string) bool {
 			return true
 		}
 	}
+	for _, keyword := range eventsHardwareKeywords {
+		if strings.Contains(message, keyword) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -634,6 +639,7 @@ func evaluateEvents(facts eventsFacts) []Result {
 		eventsErrorsResult(facts),
 		eventsKernelCategory(facts, eventsSegfault, byKind[eventsSegfault], StatusWarn),
 		eventsKernelCategory(facts, eventsHungTask, byKind[eventsHungTask], StatusWarn),
+		eventsKernelCategory(facts, eventsHardware, byKind[eventsHardware], StatusWarn),
 		eventsClockResult(facts, byKind[eventsClock]),
 	}
 }
@@ -858,8 +864,11 @@ func eventsDurationText(value time.Duration) string {
 	return text
 }
 
-// matchKernelFault는 커널 자신의 멈춤과 오류다. soft lockup도 BUG:로 시작하므로 oops보다 먼저 본다.
+// matchKernelFault는 커널 자신의 멈춤과 오류, 그리고 장치가 알린 하드웨어 고장이다. soft lockup도 BUG:로 시작하므로 oops보다 먼저 본다.
 func matchKernelFault(signal eventsSignal, message string) (eventsSignal, bool) {
+	if hardware, ok := matchKernelHardware(signal, message); ok {
+		return hardware, true
+	}
 	if match := eventsHungTaskLine.FindStringSubmatch(message); match != nil {
 		signal.Kind, signal.Subject = eventsHungTask, match[1]
 		signal.Brief = fmt.Sprintf("%s pid=%s %ss", match[1], match[2], match[3])

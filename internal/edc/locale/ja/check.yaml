@@ -34,6 +34,10 @@ check:
   kernel:
     none: "直近 %s にカーネル障害シグナルなし"
     found: "直近 %s のカーネル障害シグナル: %s"
+    none_history: "直近 %s にカーネル障害シグナルなし、%s 以降 hung task なし、%s 以降 ハードウェアエラーなし"
+    found_history: "カーネル障害シグナル（日付がなければ直近 %s）: %s"
+    item_since: "%s（%s 以降）"
+    history_skip: "hung task とハードウェアエラーは直近 1 時間だけ確認しました: %s"
   time:
     unknown: "カーネルの時計状態を読めませんでした"
     unsynced: "時計が同期していません"

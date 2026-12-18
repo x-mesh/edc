@@ -188,6 +188,9 @@ type checkSources struct {
 	// configSafe는 사용자 명령을 실행해도 되는 설정 파일인지 본다. runCommand는 명령 하나를 실행한다.
 	configSafe func() error
 	runCommand func(ctx context.Context, command checkCommandConfig) checkCommandOutcome
+
+	// kernelHistory는 /dev/kmsg에 남은 커널 기록 전체다. 하드웨어 고장과 hung task를 1시간 창 밖까지 본다. nil이면 보지 않는다.
+	kernelHistory func(ctx context.Context) eventsFacts
 }
 
 type checkFacts struct {
@@ -226,6 +229,9 @@ type checkFacts struct {
 	Thermal    int
 	ThermalErr error
 	Backup     checkBackup
+
+	// KernelHistory는 kernelHistory가 읽은 기록이다. nil이면 원천이 없다.
+	KernelHistory *eventsFacts
 }
 
 func runCheck(args []string, version string) int {
@@ -320,7 +326,12 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 		},
 		"kernel": func() func(*checkFacts) {
 			kernel := sources.kernel(ctx, checkKernelWindow)
-			return func(facts *checkFacts) { facts.Kernel = kernel }
+			var history *eventsFacts
+			if sources.kernelHistory != nil {
+				read := sources.kernelHistory(ctx)
+				history = &read
+			}
+			return func(facts *checkFacts) { facts.Kernel, facts.KernelHistory = kernel, history }
 		},
 		"time": func() func(*checkFacts) {
 			clock := sources.clock()
@@ -842,6 +853,41 @@ func checkDisks(facts checkFacts, policy checkPolicy) Result {
 var checkKernelStatus = map[string]Status{
 	eventsOOM: StatusFail, eventsDiskIO: StatusFail, eventsFSReadonly: StatusFail, eventsLockup: StatusFail,
 	eventsSegfault: StatusWarn, eventsHungTask: StatusWarn,
+	// 하드웨어 고장은 로그로만 본다. 고친 뒤에도 재부팅 전까지 기록이 남으므로 fail로 두지 않는다.
+	eventsHardware: StatusWarn,
+}
+
+// checkHungTaskWindow는 hung task를 찾는 범위다. 1시간 창으로는 지난 밤의 멈춤을 놓친다.
+const checkHungTaskWindow = 7 * 24 * time.Hour
+
+// checkKernelSignals는 1시간 창의 신호에 kmsg 기록의 하드웨어 고장과 7일 안의 hung task를 더한다. since는 오래 보는 종류마다
+// 실제로 본 시작 시각이다. ring buffer가 넘쳐 앞부분이 사라졌으면 남은 가장 오래된 기록이 시작이다. 기록을 읽지 못하면 1시간 창만
+// 쓰고, 오래 보는 종류를 확인하지 못했다는 경고를 돌려준다.
+func checkKernelSignals(facts checkFacts) (signals []eventsSignal, since map[string]time.Time, warning string) {
+	history := facts.KernelHistory
+	if history == nil {
+		return facts.Kernel.Signals, nil, ""
+	}
+	if history.KernelErr != nil {
+		return facts.Kernel.Signals, nil, T("check.kernel.history_skip", eventsSkip("kernel", "/dev/kmsg", history.KernelErr).Summary)
+	}
+	hungStart := history.Now.Add(-checkHungTaskWindow)
+	if history.Start.After(hungStart) {
+		hungStart = history.Start
+	}
+	since = map[string]time.Time{eventsHardware: history.Start, eventsHungTask: hungStart}
+	for _, signal := range facts.Kernel.Signals {
+		if _, longer := since[signal.Kind]; !longer {
+			signals = append(signals, signal)
+		}
+	}
+	for _, signal := range history.Signals {
+		if start, longer := since[signal.Kind]; longer && !signal.Time.Before(start) {
+			signals = append(signals, signal)
+		}
+	}
+	sort.SliceStable(signals, func(i, j int) bool { return signals[i].Time.Before(signals[j].Time) })
+	return signals, since, warning
 }
 
 func checkKernel(facts checkFacts) Result {
@@ -850,10 +896,11 @@ func checkKernel(facts checkFacts) Result {
 	if facts.Kernel.KernelErr != nil {
 		return checkResult(id, StatusSkip, eventsSkip(id, "/dev/kmsg", facts.Kernel.KernelErr).Summary)
 	}
+	signals, since, warning := checkKernelSignals(facts)
 	counts := map[string]int{}
 	status := map[string]Status{}
 	var kinds, lines []string
-	for _, signal := range facts.Kernel.Signals {
+	for _, signal := range signals {
 		level, ok := checkKernelStatus[signal.Kind]
 		if signal.Kind == eventsOops {
 			level, ok = StatusWarn, true
@@ -873,19 +920,44 @@ func checkKernel(facts checkFacts) Result {
 		}
 		lines = append(lines, signal.Time.Format(eventsTimeLayout)+"  "+signal.Kind+"  "+signal.Brief)
 	}
+	sinceText := func(kind string) string { return since[kind].Format(time.DateOnly) }
 	if len(kinds) == 0 {
-		return checkResult(id, StatusPass, T("check.kernel.none", window))
+		result := checkResult(id, StatusPass, T("check.kernel.none", window))
+		if since != nil {
+			result.Summary = T("check.kernel.none_history", window, sinceText(eventsHungTask), sinceText(eventsHardware))
+		}
+		if warning != "" {
+			result.Warnings = []string{warning}
+		}
+		return result
 	}
 	var issues checkIssues
 	for _, kind := range kinds {
-		issues.add(status[kind], fmt.Sprintf("%s ×%d", kind, counts[kind]))
+		item := fmt.Sprintf("%s ×%d", kind, counts[kind])
+		if _, longer := since[kind]; longer {
+			item = T("check.kernel.item_since", item, sinceText(kind))
+		}
+		issues.add(status[kind], item)
 	}
 	result := checkResult(id, issues.status, T("check.kernel.found", window, strings.Join(issues.lines, ", ")))
+	if since != nil {
+		result.Summary = T("check.kernel.found_history", window, strings.Join(issues.lines, ", "))
+	}
+	if warning != "" {
+		result.Warnings = []string{warning}
+	}
 	if len(lines) > checkEvidenceLines {
 		lines = lines[len(lines)-checkEvidenceLines:]
 	}
 	result.Evidence = []Evidence{{Label: T("check.evidence.events"), Value: strings.Join(lines, "\n")}}
 	result.Next = "edc events --since " + window
+	for _, kind := range kinds {
+		if _, longer := since[kind]; longer {
+			// 1시간 창 밖의 기록은 events의 기본 창에 들어오지 않으므로, 그 기록이 있는 kmsg를 그대로 보게 한다.
+			result.Next = "dmesg -T"
+			break
+		}
+	}
 	if facts.KernelNext != "" {
 		result.Next = facts.KernelNext
 	}

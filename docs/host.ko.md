@@ -51,7 +51,7 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 | `disk` | mount의 사용률이나 inode 사용률이 95% 이상 | 같은 값이 90% 이상이거나 mount가 읽기 전용 |
 | `cert` | 인증서 파일이 만료됨 | 인증서 파일이 30일 안에 만료됨 |
 | `storage` | SMART가 디스크 실패를 알리거나, NVMe의 남은 예비 블록이 기준보다 적거나, 보증 쓰기 수명을 100% 이상 썼거나, md RAID가 degraded 또는 inactive | 보증 쓰기 수명을 90% 이상 썼거나, NVMe에 미디어 오류가 있거나, ATA 디스크에 재할당·대기·복구 불가 섹터가 있거나, md 배열이 recovery, resync, reshape 중 |
-| `kernel` | 최근 1시간에 OOM kill, 디스크 I/O 오류, 읽기 전용 전환, lockup, oops가 있음 | 최근 1시간에 segfault, hung task, 커널 WARNING이 있음 |
+| `kernel` | 최근 1시간에 OOM kill, 디스크 I/O 오류, 읽기 전용 전환, lockup, oops가 있음 | 최근 1시간에 segfault나 커널 WARNING이 있음, 최근 7일에 hung task가 있음, 커널 ring buffer(`/dev/kmsg`)에 하드웨어 오류가 있음 |
 | `time` | | 시계가 동기화되지 않음 |
 | `network` | default route가 없거나, route interface가 내려갔거나 carrier가 없거나, conntrack·TCP 메모리·`tcp_max_orphans` 사용률이 90% 이상 | `/etc/resolv.conf`나 nameserver가 없거나, 같은 사용률이 80% 이상이거나, gateway의 neighbor 항목이 `FAILED`나 `INCOMPLETE`이거나, drop 카운터가 1초 사이에 늘어났거나, Tailscale이 로그인을 요구하거나, 업데이트·`--accept-routes` 알림 밖의 문제(health)를 알리거나, exit node가 offline이거나, node key가 7일 안에 만료됨 |
 | `endpoint` | `require_endpoints`의 주소가 TCP 연결을 거부했거나, 5초 안에 응답하지 않았거나, 이름을 찾지 못함 | TCP 연결에 1초 넘게 걸림 |
@@ -61,6 +61,8 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 | `updates` | | Ubuntu에 설치하지 않은 보안 업데이트가 1개 이상 있음 |
 
 fail이 하나라도 있으면 종료 코드가 1입니다. NIC drop처럼 부팅 뒤 늘어나기만 하는 카운터는 한 번 읽어서는 언제 늘었는지 알 수 없습니다. 그래서 Linux의 `network`는 drop 카운터를 1초 간격으로 두 번 읽고, 늘어난 카운터가 있으면 warn입니다. 보는 카운터는 listen 대기열의 overflow와 drop, softnet drop, NIC의 missed·FIFO 오류, conntrack drop과 insert 실패, UDP 수신 buffer 오류, TCP 메모리 pressure와 abort입니다. 두 번째로 읽기 전에 `--timeout`이 끝나면 카운터는 판정하지 않고 요약에 그렇게 적습니다. tun, WireGuard, Tailscale 같은 가상 interface는 link 상태를 `unknown`으로 알리므로 판정하지 않습니다. gateway는 neighbor table만 읽고 패킷을 보내지 않습니다. table에 gateway 항목이 없으면 아직 gateway로 보낸 적이 없는 것이라 경고하지 않습니다. `tailscaled`가 실행 중이면 로컬 socket에 상태를 묻고, tailnet으로는 패킷을 보내지 않습니다. `tailscale down`은 의도한 상태일 수 있어 `Stopped`는 판정하지 않습니다. socket이 1초 안에 답하지 않으면 요약에 적고 판정하지 않습니다. Mac App Store판 Tailscale은 읽지 않습니다.
+
+Linux의 `kernel`은 hung task와 하드웨어 오류를 찾으려고 `/dev/kmsg`를 한 번 더 읽습니다. ring buffer는 현재 부팅의 기록을 담습니다. 버퍼가 가득 차면 커널이 가장 오래된 기록부터 지우므로, 요약에 남은 가장 오래된 기록의 날짜를 적습니다. 하드웨어 오류 기록은 고친 뒤에도 재부팅 전까지 남으므로 fail이 아니라 warn입니다. `/dev/kmsg`를 읽지 못하면 이 신호들은 최근 1시간만 확인하고 경고를 남깁니다.
 
 macOS에서는 다음 원천을 읽습니다.
 
@@ -542,6 +544,7 @@ sudo edc events --json -        # 범주마다 결과 하나
 | `events.journal_errors` | | 기간 안 journal에 오류 줄(priority `err` 이상)이 있음. 근거는 unit별 개수와 가장 많은 unit 10개의 마지막 줄 |
 | `events.segfault` | | 프로세스가 segfault나 general protection fault로 멈춤 |
 | `events.hung_task` | | task가 hung task 한도(기본 120초)보다 오래 막힘 |
+| `events.hardware` | | 장치나 펌웨어가 오류를 알림: MegaRAID(PERC) 컨트롤러의 `CRIT`, `FATAL`, `DEAD` 이벤트, 정정되지 않은 PCIe AER 오류, fatal이나 recoverable인 APEI 오류, 정정되지 않은 EDAC 메모리 오류 |
 | `events.clock` | | 벽시계가 1초 이상 점프함 |
 
 `events.window`는 기간과 원천을 밝히고, `-v`를 주면 모든 범주의 최근 신호 50개를 시간 순서로 보여 줍니다. 다른 결과는 횟수와 마지막 기록, 최근 기록 20개까지를 보여 줍니다.

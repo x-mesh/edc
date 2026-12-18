@@ -102,9 +102,10 @@ func linuxNVMeController(block string) string {
 }
 
 // linuxHasNonNVMeDisks는 /sys/block에 NVMe가 아닌 물리 디스크가 있는지다. smartctl 없이 판정하지 못한 디스크가 있는지 알린다.
-func linuxHasNonNVMeDisks(sysBlock string) bool {
+// covered는 다른 경로(RAID 컨트롤러)로 이미 판정한 디스크다.
+func linuxHasNonNVMeDisks(sysBlock string, covered func(name string) bool) bool {
 	for _, disk := range linuxPhysicalDisks(sysBlock, nil, func(string) string { return "" }) {
-		if linuxNVMeController(disk.Name) == "" {
+		if linuxNVMeController(disk.Name) == "" && !covered(disk.Name) {
 			return true
 		}
 	}

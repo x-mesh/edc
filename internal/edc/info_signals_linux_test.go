@@ -358,3 +358,47 @@ func TestReadLinuxKernelLimits(t *testing.T) {
 		t.Fatal("하나도 읽지 못하면 nil이어야 한다")
 	}
 }
+
+func TestReadLinuxSystemDetails(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, value string) {
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 소켓 둘에 코어 둘씩, 코어마다 thread 둘이다. cpu8은 offline이라 topology가 없다.
+	for cpu := 0; cpu < 8; cpu++ {
+		write(fmt.Sprintf("sys/devices/system/cpu/cpu%d/topology/physical_package_id", cpu), fmt.Sprint(cpu/4))
+		write(fmt.Sprintf("sys/devices/system/cpu/cpu%d/topology/core_id", cpu), fmt.Sprint(cpu%2))
+	}
+	if err := os.MkdirAll(filepath.Join(root, "sys/devices/system/cpu/cpu8"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range []string{"node0", "node1"} {
+		if err := os.MkdirAll(filepath.Join(root, "sys/devices/system/node", node), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "performance\n")
+	write("sys/class/dmi/id/bios_vendor", "Dell Inc.\n")
+	write("sys/class/dmi/id/bios_version", "2.22.2\n")
+	write("sys/class/dmi/id/bios_date", "09/12/2024\n")
+	write("sys/module/apparmor/parameters/enabled", "Y\n")
+	write("proc/sys/kernel/tainted", "536870912\n")
+	write("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu sse2 svm lm\n\nprocessor\t: 1\nflags\t\t: fpu sse2 vmx\n")
+	got := readLinuxSystemDetails(root)
+	taint := uint64(536870912)
+	want := &infoSystemDetails{Sockets: 2, Cores: 4, Threads: 8, NUMANodes: 2, Virtualization: "AMD-V", Governor: "performance",
+		Firmware: "Dell Inc. 2.22.2 (09/12/2024)", Security: "AppArmor enabled", Taint: &taint}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	write("sys/fs/selinux/enforce", "0\n")
+	if got := readLinuxSystemDetails(root).Security; got != "SELinux permissive" {
+		t.Fatalf("SELinux가 AppArmor보다 먼저여야 한다: %q", got)
+	}
+}

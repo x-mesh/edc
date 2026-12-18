@@ -3,6 +3,7 @@
 package edc
 
 import (
+	"bufio"
 	"encoding/hex"
 	"net"
 	"net/netip"
@@ -44,6 +45,7 @@ func collectInfoSignals(verbose bool) infoSignals {
 		signals.ThreadStates = readLinuxThreadStates("/proc")
 		signals.TCP = readLinuxTCPConnections("/proc/net")
 		signals.KernelLimits = readLinuxKernelLimits("/proc")
+		signals.System = readLinuxSystemDetails("/")
 		if data, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 			signals.IPv6Default = parseLinuxIPv6Default(string(data))
 		}
@@ -366,6 +368,72 @@ func linuxPhysicalDisks(sysBlock string, disks []diskDetails, kernelName func(de
 		}
 	}
 	return physical
+}
+
+// readLinuxSystemDetails는 /sys의 CPU topology와 cpufreq, DMI의 BIOS, LSM 상태, /proc의 taint와 CPU flag를 읽는다.
+func readLinuxSystemDetails(root string) *infoSystemDetails {
+	text := func(path string) string {
+		data, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(data))
+	}
+	details := &infoSystemDetails{}
+	cpus, _ := filepath.Glob(filepath.Join(root, "sys/devices/system/cpu/cpu[0-9]*"))
+	packages, cores := map[string]bool{}, map[string]bool{}
+	for _, cpu := range cpus {
+		relative, _ := filepath.Rel(root, cpu)
+		pkg, core := text(filepath.Join(relative, "topology/physical_package_id")), text(filepath.Join(relative, "topology/core_id"))
+		// offline CPU에는 topology가 없다. 켜진 CPU만 센다.
+		if pkg == "" || core == "" {
+			continue
+		}
+		details.Threads++
+		packages[pkg] = true
+		cores[pkg+"/"+core] = true
+	}
+	details.Sockets, details.Cores = len(packages), len(cores)
+	nodes, _ := filepath.Glob(filepath.Join(root, "sys/devices/system/node/node[0-9]*"))
+	details.NUMANodes = len(nodes)
+	details.Governor = text("sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+	details.FreqDriver = text("sys/devices/system/cpu/cpu0/cpufreq/scaling_driver")
+	details.Firmware = strings.Join(strings.Fields(text("sys/class/dmi/id/bios_vendor")+" "+text("sys/class/dmi/id/bios_version")), " ")
+	if date := text("sys/class/dmi/id/bios_date"); date != "" && details.Firmware != "" {
+		details.Firmware += " (" + date + ")"
+	}
+	switch enforce := text("sys/fs/selinux/enforce"); {
+	case enforce == "1":
+		details.Security = "SELinux enforcing"
+	case enforce == "0":
+		details.Security = "SELinux permissive"
+	case text("sys/module/apparmor/parameters/enabled") == "Y":
+		details.Security = "AppArmor enabled"
+	}
+	if value, err := strconv.ParseUint(text("proc/sys/kernel/tainted"), 10, 64); err == nil {
+		details.Taint = &value
+	}
+	if file, err := os.Open(filepath.Join(root, "proc/cpuinfo")); err == nil {
+		scanner := bufio.NewScanner(file)
+		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			name, flags, found := strings.Cut(scanner.Text(), ":")
+			if !found || strings.TrimSpace(name) != "flags" {
+				continue
+			}
+			for _, flag := range strings.Fields(flags) {
+				switch flag {
+				case "vmx":
+					details.Virtualization = "VT-x"
+				case "svm":
+					details.Virtualization = "AMD-V"
+				}
+			}
+			break
+		}
+		file.Close()
+	}
+	return details
 }
 
 // readLinuxKernelLimits는 /proc/sys의 커널 한도와 /proc/loadavg의 task 수를 읽는다. 하나도 읽지 못하면 nil이다.

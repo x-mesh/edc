@@ -700,11 +700,7 @@ func infoListenGroups(style textStyle, sockets []listenSocket, tcp *infoTCPConne
 	slices.SortStableFunc(processes, func(a, b *processCount) int { return b.sockets - a.sockets })
 	var rows []string
 	for _, process := range processes[:min(len(processes), infoListenGroupRows)] {
-		unit := "sockets"
-		if process.sockets == 1 {
-			unit = "socket"
-		}
-		row := fmt.Sprintf("%-20s %d %s", process.name, process.sockets, unit)
+		row := fmt.Sprintf("%-20s %s", process.name, infoCount(process.sockets, "socket"))
 		if len(process.pids) > 1 {
 			row += style.dim(fmt.Sprintf(" · %d processes", len(process.pids)))
 		}
@@ -841,8 +837,101 @@ func printInfoSystem(writer io.Writer, details hostDetails, signals infoSignals,
 		if line := infoFileHandlesLine(signals.FileHandles); line != "" {
 			style.tree(writer, "├──", style.kv("Open files (system)", line))
 		}
+		for _, line := range infoSystemDetailLines(style.textStyle, signals.System) {
+			style.tree(writer, "├──", line)
+		}
+		booted := time.Now().Add(-details.Uptime)
+		style.tree(writer, "├──", style.join(" · ", style.kv("Booted", booted.Format("2006-01-02 15:04")), style.kv("Timezone", infoTimezone(booted))))
 	}
 	style.tree(writer, "└──", style.kv("Files (edc soft/hard)", formatLimit(details.RLimitSoft)+"/"+formatLimit(details.RLimitHard)))
+}
+
+// infoTaintFlags는 /proc/sys/kernel/tainted의 bit와 그 뜻이다. serious는 커널이 실제로 문제를 겪었다는 bit다.
+var infoTaintFlags = []struct {
+	bit     uint
+	label   string
+	serious bool
+}{
+	{0, "P proprietary module", false}, {1, "F module force-loaded", false}, {2, "S unsafe SMP", false},
+	{3, "R module force-unloaded", false}, {4, "M machine check", true}, {5, "B bad page", true},
+	{6, "U taint requested by user", false}, {7, "D kernel oops", true}, {8, "A ACPI table overridden", false},
+	{9, "W kernel warning", true}, {10, "C staging driver", false}, {11, "I firmware workaround", false},
+	{12, "O out-of-tree module", false}, {13, "E unsigned module", false}, {14, "L soft lockup", true},
+	{15, "K live patched", false}, {16, "X auxiliary", false}, {17, "T randstruct build", false}, {18, "N in-kernel test", false},
+}
+
+// infoTaintText는 taint 값을 뜻으로 바꾼다. 배포판이 쓰는 그 밖의 bit는 번호로 적는다.
+func infoTaintText(style textStyle, taint uint64) string {
+	if taint == 0 {
+		return style.good("none")
+	}
+	var parts []string
+	for _, flag := range infoTaintFlags {
+		if taint&(1<<flag.bit) == 0 {
+			continue
+		}
+		taint &^= 1 << flag.bit
+		if flag.serious {
+			parts = append(parts, style.warn(flag.label))
+		} else {
+			parts = append(parts, flag.label)
+		}
+	}
+	for bit := uint(0); bit < 64; bit++ {
+		if taint&(1<<bit) != 0 {
+			parts = append(parts, fmt.Sprintf("bit %d", bit))
+		}
+	}
+	return style.join(" · ", parts...)
+}
+
+// infoSystemDetailLines는 Linux에서 읽은 CPU 구성과 firmware, 보안 모듈, taint 줄이다. 읽지 못한 줄은 뺀다.
+func infoSystemDetailLines(style textStyle, details *infoSystemDetails) []string {
+	if details == nil {
+		return nil
+	}
+	var lines []string
+	if details.Threads > 0 {
+		parts := []string{infoCount(details.Sockets, "socket"), infoCount(details.Cores, "core"), infoCount(details.Threads, "thread")}
+		if details.NUMANodes > 0 {
+			parts = append(parts, infoCount(details.NUMANodes, "NUMA node"))
+		}
+		if details.Virtualization != "" {
+			parts = append(parts, details.Virtualization)
+		}
+		lines = append(lines, style.kv("CPU topology", style.join(" · ", parts...)))
+	}
+	if details.Governor != "" || details.FreqDriver != "" {
+		lines = append(lines, style.kv("CPU frequency", style.join(" · ", "governor="+cmp.Or(details.Governor, "unknown"), "driver="+cmp.Or(details.FreqDriver, "unknown"))))
+	}
+	if details.Firmware != "" {
+		lines = append(lines, style.kv("Firmware", details.Firmware))
+	}
+	lines = append(lines, style.kv("Security module", cmp.Or(details.Security, "none")))
+	if details.Taint != nil {
+		lines = append(lines, style.kv("Kernel taint", infoTaintText(style, *details.Taint)))
+	}
+	return lines
+}
+
+// infoCount는 수와 단위다. 1이면 단수로 적는다.
+func infoCount(count int, unit string) string {
+	if count == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", count, unit)
+}
+
+// infoTimezone은 /etc/localtime이 가리키는 zoneinfo 이름과 그 시각의 약어와 UTC 차이다. 링크가 아니면 약어만 쓴다.
+func infoTimezone(at time.Time) string {
+	abbreviation, _ := at.Zone()
+	zone := abbreviation + " " + at.Format("-07:00")
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, name, found := strings.Cut(target, "zoneinfo/"); found {
+			return name + " (" + zone + ")"
+		}
+	}
+	return zone
 }
 
 func printInfoNetwork(writer io.Writer, interfaces []interfaceDetails, public *publicNetworkInfo, signals infoSignals, color, verbose bool) {

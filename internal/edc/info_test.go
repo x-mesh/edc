@@ -487,3 +487,38 @@ func TestInfoVerboseProcessesShowStatesStuckProcessesAndCPUTime(t *testing.T) {
 		}
 	}
 }
+
+func TestInfoVerboseSystemShowsTopologyFirmwareSecurityAndTaint(t *testing.T) {
+	taint := uint64(1<<9 | 1<<12 | 1<<29)
+	signals := infoSignals{System: &infoSystemDetails{Sockets: 2, Cores: 32, Threads: 64, NUMANodes: 2, Virtualization: "VT-x",
+		Governor: "performance", FreqDriver: "intel_pstate", Firmware: "Dell Inc. 2.22.2 (09/12/2024)", Security: "SELinux enforcing", Taint: &taint}}
+	details := hostDetails{Hostname: "host", Uptime: time.Hour}
+	var verbose, compact strings.Builder
+	printInfoSystem(&verbose, details, signals, false, true)
+	printInfoSystem(&compact, details, signals, false, false)
+	for _, want := range []string{
+		"├── CPU topology: 2 sockets · 32 cores · 64 threads · 2 NUMA nodes · VT-x\n",
+		"├── CPU frequency: governor=performance · driver=intel_pstate\n",
+		"├── Firmware: Dell Inc. 2.22.2 (09/12/2024)\n",
+		"├── Security module: SELinux enforcing\n",
+		"├── Kernel taint: W kernel warning · O out-of-tree module · bit 29\n",
+		"├── Booted: ",
+	} {
+		if !strings.Contains(verbose.String(), want) {
+			t.Fatalf("%q가 없다:\n%s", want, verbose.String())
+		}
+	}
+	if strings.Contains(compact.String(), "CPU topology") || strings.Contains(compact.String(), "Booted") {
+		t.Fatalf("기본 출력에 상세 줄이 있다:\n%s", compact.String())
+	}
+	// 읽지 못한 값은 줄을 빼고, 보안 모듈이 없으면 none이다. taint가 0이면 none이다.
+	zero := uint64(0)
+	lines := strings.Join(infoSystemDetailLines(textStyle{}, &infoSystemDetails{Taint: &zero}), "\n")
+	if lines != "Security module: none\nKernel taint: none" {
+		t.Fatalf("lines = %q", lines)
+	}
+	lines = strings.Join(infoSystemDetailLines(textStyle{}, &infoSystemDetails{Sockets: 1, Cores: 4, Threads: 8, NUMANodes: 1}), "\n")
+	if !strings.HasPrefix(lines, "CPU topology: 1 socket · 4 cores · 8 threads · 1 NUMA node\n") {
+		t.Fatalf("lines = %q", lines)
+	}
+}

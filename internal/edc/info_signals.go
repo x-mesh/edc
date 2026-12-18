@@ -38,6 +38,8 @@ type infoSignals struct {
 	TCP *infoTCPConnections
 	// KernelLimits는 PID, thread, inotify, memory map의 커널 한도다. Linux에서만 -v일 때 채운다.
 	KernelLimits *infoKernelLimits
+	// System은 CPU 구성, firmware, 보안 모듈, 커널 taint다. Linux에서만 -v일 때 채운다.
+	System *infoSystemDetails
 	// Bonds는 bond마다 slave별 속도와 상태다. Linux에서만 채운다.
 	Bonds       []checkBond
 	IPv6Default string
@@ -442,6 +444,16 @@ type infoPhysicalDisk struct {
 	Name, Kind, Model string
 	Size              uint64
 	Mounts            []string
+}
+
+// infoSystemDetails는 system 섹션의 -v 줄이다. 읽지 못한 값은 0이나 빈 문자열이고, Taint는 nil이다.
+type infoSystemDetails struct {
+	Sockets, Cores, Threads, NUMANodes int
+	// Virtualization은 CPU flag의 하드웨어 가상화 지원이다. VT-x나 AMD-V다.
+	Virtualization       string
+	Governor, FreqDriver string
+	Firmware, Security   string
+	Taint                *uint64
 }
 
 // infoKernelLimits는 network 밖의 커널 한도다. 읽지 못한 값은 nil이다. Tasks는 /proc/loadavg의 전체 task 수로,

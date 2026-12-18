@@ -83,6 +83,7 @@ check:
     ok: "no failure signs on devices: %d, RAID arrays: %d"
     none: "no SMART device or md RAID array found"
     no_smartctl: "smartctl is not installed. Install smartmontools to check disk health"
+    no_smartctl_others: "no smartctl for disks other than NVMe. Install smartmontools to check them"
     devices_unread: "disk SMART was not checked: %s"
     arrays_unread: "md RAID was not checked: %s"
     failing: "%s: SMART health check failed"

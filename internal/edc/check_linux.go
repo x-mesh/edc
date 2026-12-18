@@ -295,7 +295,10 @@ func readLinuxStorage(ctx context.Context) checkStorage {
 	case !errors.Is(err, fs.ErrNotExist):
 		storage.ArraysErr = err
 	}
-	storage.Devices, storage.DevicesErr = readSmartctlDevices(ctx)
+	// NVMe는 edc가 SMART/Health 로그를 직접 읽고, 그 밖의 디스크는 smartctl로 읽는다. smartctl이 없어도 NVMe는 판정한다.
+	nvme, nvmeErr := readLinuxNVMeDevices("/sys/class/nvme", "/dev")
+	others, othersErr := readSmartctlDevices(ctx)
+	storage.Devices, storage.DevicesErr = joinStorageDevices(nvme, nvmeErr, others, othersErr, func() bool { return linuxHasNonNVMeDisks("/sys/block") })
 	return storage
 }
 
@@ -330,6 +333,10 @@ func readSmartctlDevices(ctx context.Context) ([]checkStorageDevice, error) {
 	var devices []checkStorageDevice
 	var failures []string
 	for _, entry := range scan.Devices {
+		// NVMe는 readLinuxNVMeDevices가 직접 읽는다.
+		if entry.Type == "nvme" {
+			continue
+		}
 		output, err := run("--json", "-H", "-A", "-d", entry.Type, entry.Name)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", entry.Name, err))

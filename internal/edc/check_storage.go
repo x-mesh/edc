@@ -46,6 +46,21 @@ type checkStorage struct {
 // errCheckNoSmartctl은 smartctl이 없는 Linux다. 장치 건강은 skip이고 설치 방법을 알린다.
 var errCheckNoSmartctl = &messageError{key: "check.storage.no_smartctl"}
 
+// errCheckNoSmartctlOthers는 NVMe는 읽었지만 smartctl이 없어 그 밖의 디스크를 판정하지 못한 Linux다.
+var errCheckNoSmartctlOthers = &messageError{key: "check.storage.no_smartctl_others"}
+
+// joinStorageDevices는 직접 읽은 NVMe와 smartctl로 읽은 디스크를 합친다. smartctl이 없어도 NVMe를 읽었으면 판정하고,
+// NVMe가 아닌 물리 디스크가 있을 때만 그 디스크를 보지 못했다고 남긴다.
+func joinStorageDevices(nvme []checkStorageDevice, nvmeErr error, others []checkStorageDevice, othersErr error, hasOtherDisks func() bool) ([]checkStorageDevice, error) {
+	if errors.Is(othersErr, errCheckNoSmartctl) && len(nvme) > 0 {
+		othersErr = nil
+		if hasOtherDisks() {
+			othersErr = errCheckNoSmartctlOthers
+		}
+	}
+	return append(nvme, others...), errors.Join(nvmeErr, othersErr)
+}
+
 func checkStorageResult(facts checkFacts) Result {
 	const id = "storage"
 	storage := facts.Storage

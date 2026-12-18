@@ -444,6 +444,8 @@ type infoPhysicalDisk struct {
 	Name, Kind, Model string
 	Size              uint64
 	Mounts            []string
+	// Health는 NVMe의 SMART/Health 로그다. NVMe가 아니거나 읽지 못했으면 nil이다.
+	Health *nvmeHealth
 }
 
 // infoSystemDetails는 system 섹션의 -v 줄이다. 읽지 못한 값은 0이나 빈 문자열이고, Taint는 nil이다.

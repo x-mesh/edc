@@ -27,7 +27,7 @@ Local IP 줄마다 인터페이스의 링크 속도를 `10 Gb/s`처럼 붙입니
 
 `-v`는 시스템 전체의 열린 파일 수, IPv6 기본 경로(Linux), 인터페이스별 MTU·MAC·링크 속도와 duplex·IPv6 주소, 마운트 옵션을 더합니다. 인터페이스는 IPv4 주소나 링크 로컬이 아닌 IPv6 주소를 가진 것만 보여 줍니다. Linux에서는 링크가 올라와 있고 bond, bridge, VLAN에 속하지 않은 NIC도 주소가 없으면 줄 끝에 `no address`를 붙여 보여 줍니다. Linux의 `-v`는 bond마다 모드와 속도를 쓰고, 그 아래에 slave별 속도를 씁니다. active-backup 모드에서는 slave마다 `active`나 `backup`을 붙이고, MII 상태가 `up`이 아닌 slave에는 그 상태를 붙입니다.
 
-`-v`는 마운트마다 Device 줄에 파일시스템 종류(macOS·Linux)와 inode 사용률을 붙입니다. Linux에서는 마운트 목록 뒤에 Physical Disks 블록이 나옵니다. 디스크마다 크기, `SSD`나 `HDD`, 모델을 쓰고, 파티션·LVM·multipath를 거쳐 그 디스크 위에 놓인 마운트를 씁니다. `SSD`와 `HDD`는 커널의 rotational 값으로 정합니다. RAID 컨트롤러가 만든 가상 디스크는 컨트롤러가 이 값을 정하므로 실제 매체와 다를 수 있습니다. 광학 드라이브는 나오지 않습니다.
+`-v`는 마운트마다 Device 줄에 파일시스템 종류(macOS·Linux)와 inode 사용률을 붙입니다. Linux에서는 마운트 목록 뒤에 Physical Disks 블록이 나옵니다. 디스크마다 크기, `SSD`나 `HDD`, 모델을 쓰고, 파티션·LVM·multipath를 거쳐 그 디스크 위에 놓인 마운트를 씁니다. `SSD`와 `HDD`는 커널의 rotational 값으로 정합니다. RAID 컨트롤러가 만든 가상 디스크는 컨트롤러가 이 값을 정하므로 실제 매체와 다를 수 있습니다. 광학 드라이브는 나오지 않습니다. root로 실행하면 NVMe 디스크에는 SMART/Health 로그에서 읽은 건강 줄이 붙습니다. 수명 사용률, 남은 예비 블록, 온도, 누적 쓰기, 전원이 켜진 시간, 미디어 오류이며 `nvme smart-log`와 같은 값입니다.
 
 Linux의 `-v`는 `/proc/meminfo`와 커널 설정에서 읽은 메모리 줄을 더합니다. 익명 메모리와 공유 메모리, 회수할 수 없는 slab, 페이지 테이블, 커널 스택, dirty와 writeback 페이지, commit 한도 대비 commit된 메모리와 overcommit 모드, transparent huge page와 고정 huge page, swappiness, NUMA 노드가 둘 이상일 때 노드별 사용량, 0이 아닐 때 하드웨어 오류로 격리된 메모리입니다. commit 한도는 overcommit 모드가 `strict`일 때만 할당을 막습니다.
 
@@ -87,7 +87,7 @@ macOS에서는 다음 원천을 읽습니다.
 | `thermal` | `notifyutil -g com.apple.system.thermalpressurelevel` | macOS에만 있습니다. `heavy`는 warn, `trapping`과 `sleeping`은 fail입니다. `moderate`는 부하가 걸리면 흔히 나오는 단계라 경고하지 않습니다. |
 | `backup` | `tmutil destinationinfo`, `tmutil latestbackup` | macOS에만 있습니다. 마지막 Time Machine 백업이 7일보다 오래되면 warn입니다. 백업 대상이 없으면 `skip`입니다. |
 
-Linux의 `storage`는 `/proc/mdstat`과 `smartctl --json`을 읽습니다. `smartctl`이 없으면 SMART 쪽은 `skip`이고, `smartmontools`를 설치하면 확인할 수 있습니다. `smartctl`은 root가 필요합니다. root가 아니면 md 배열만 판정하고 경고 줄을 남깁니다. MegaRAID 컨트롤러 뒤의 디스크는 `/dev/bus/0 [megaraid,1]`처럼 `-d` 종류를 함께 보여 줍니다.
+Linux의 `storage`는 `/proc/mdstat`, NVMe SMART/Health 로그, `smartctl --json`을 읽습니다. NVMe 로그는 edc가 NVMe 관리 명령 ioctl로 직접 읽으므로 NVMe 디스크에는 `smartctl`이 필요 없고, `smartctl`은 그 밖의 디스크에만 씁니다. `smartctl`이 없고 NVMe 디스크도 없으면 SMART 쪽은 `skip`입니다. 다른 디스크도 있으면 NVMe 디스크는 판정하고 나머지 디스크에 대한 경고 줄을 남깁니다. `smartmontools`를 설치하면 나머지 디스크도 확인할 수 있습니다. NVMe ioctl과 `smartctl`은 root가 필요합니다. root가 아니면 md 배열만 판정하고 경고 줄을 남깁니다. MegaRAID 컨트롤러 뒤의 디스크는 `/dev/bus/0 [megaraid,1]`처럼 `-d` 종류를 함께 보여 줍니다.
 
 macOS에서 `time`, `reboot`, `updates`는 `skip`입니다. Linux 결과에는 `thermal`과 `backup`이 없습니다.
 

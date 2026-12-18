@@ -83,6 +83,7 @@ check:
     ok: "장치 %d개와 RAID %d개, 고장 신호 없음"
     none: "SMART 장치와 md RAID가 없습니다"
     no_smartctl: "smartctl이 없습니다. 디스크 건강을 보려면 smartmontools를 설치하세요"
+    no_smartctl_others: "NVMe가 아닌 디스크를 읽을 smartctl이 없습니다. 확인하려면 smartmontools를 설치하세요"
     devices_unread: "디스크 SMART를 확인하지 못했습니다: %s"
     arrays_unread: "md RAID를 확인하지 못했습니다: %s"
     failing: "%s: SMART 건강 판정 실패"

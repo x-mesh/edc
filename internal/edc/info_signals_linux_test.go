@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"unsafe"
 )
 
 func TestLinuxPlatformJoinsDMIAndHypervisor(t *testing.T) {
@@ -400,5 +401,17 @@ func TestReadLinuxSystemDetails(t *testing.T) {
 	write("sys/fs/selinux/enforce", "0\n")
 	if got := readLinuxSystemDetails(root).Security; got != "SELinux permissive" {
 		t.Fatalf("SELinux가 AppArmor보다 먼저여야 한다: %q", got)
+	}
+}
+
+func TestNVMeAdminCommandMatchesTheKernelLayout(t *testing.T) {
+	// ioctl 번호 0xC0484E41의 0x48이 struct nvme_admin_cmd의 크기다.
+	if size := unsafe.Sizeof(nvmeAdminCommand{}); size != 0x48 {
+		t.Fatalf("size = %d", size)
+	}
+	for block, want := range map[string]string{"nvme0n1": "nvme0", "nvme12n3": "nvme12", "nvme0n1p1": "", "sda": "", "nvme0": ""} {
+		if got := linuxNVMeController(block); got != want {
+			t.Fatalf("%s: got %q, want %q", block, got, want)
+		}
 	}
 }

@@ -281,13 +281,22 @@ func parseLinuxMountTypes(input string) map[string]string {
 }
 
 func collectPhysicalDisks(disks []diskDetails) []infoPhysicalDisk {
-	return linuxPhysicalDisks("/sys/block", visibleDisks(disks), func(device string) string {
+	physical := linuxPhysicalDisks("/sys/block", visibleDisks(disks), func(device string) string {
 		// /dev/mapper/onn-var는 /dev/dm-10을 가리킨다. 커널 이름을 알아야 /sys/block에서 찾을 수 있다.
 		if resolved, err := filepath.EvalSymlinks(device); err == nil {
 			device = resolved
 		}
 		return filepath.Base(device)
 	})
+	// root가 아니면 ioctl이 거절되므로 건강 값 없이 보여 준다. 이유는 edc check가 알린다.
+	for index := range physical {
+		if controller := linuxNVMeController(physical[index].Name); controller != "" {
+			if health, err := readLinuxNVMeHealth(filepath.Join("/dev", controller)); err == nil {
+				physical[index].Health = &health
+			}
+		}
+	}
+	return physical
 }
 
 // linuxPhysicalDisks는 /sys/block에서 device 링크가 있고 크기가 0이 아닌 디스크를 고르고, 광학 드라이브는 뺀다. dm, md, loop, zram은 device 링크가

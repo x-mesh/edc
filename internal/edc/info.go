@@ -800,10 +800,42 @@ func printInfoPhysicalDisks(writer io.Writer, disks []infoPhysicalDisk, color bo
 			}
 		}
 		style.tree(writer, branch, style.kv(fmt.Sprintf("%-10s", disk.Name), strings.Join(parts, style.dim(" · "))))
+		if disk.Health != nil {
+			style.write(writer, indent, indent, style.kv("health", infoNVMeHealthLine(style.textStyle, *disk.Health)))
+		}
 		if len(disk.Mounts) > 0 {
 			style.write(writer, indent, indent, style.kv("mounts", strings.Join(disk.Mounts, ", ")))
 		}
 	}
+}
+
+// infoNVMeHealthLine은 NVMe 건강 줄이다. check.storage와 같은 기준으로 색을 칠한다. 누적 쓰기는 TB로, 1000 TB부터는 PB로 적는다.
+func infoNVMeHealthLine(style textStyle, health nvmeHealth) string {
+	wear := float64(health.PercentageUsed)
+	written := float64(health.DataUnitsWritten) * 512000 / 1e12
+	writtenText := fmt.Sprintf("%.1f TB written", written)
+	if written >= 1000 {
+		writtenText = fmt.Sprintf("%.2f PB written", written/1000)
+	}
+	parts := []string{
+		style.level(fmt.Sprintf("wear %d%%", health.PercentageUsed), checkWearLimits.level(wear)),
+		fmt.Sprintf("spare %d%%", health.AvailableSpare),
+		fmt.Sprintf("%d °C", health.TemperatureC),
+		writtenText,
+		fmt.Sprintf("%d power-on hours", health.PowerOnHours),
+	}
+	if health.spareLow() {
+		parts[1] = style.bad(parts[1] + " (below threshold)")
+	}
+	if health.MediaErrors > 0 {
+		parts = append(parts, style.warn(fmt.Sprintf("media errors %d", health.MediaErrors)))
+	} else {
+		parts = append(parts, style.good("media errors 0"))
+	}
+	if health.CriticalWarning != 0 {
+		parts = append(parts, style.bad(fmt.Sprintf("critical warning 0x%02x", health.CriticalWarning)))
+	}
+	return style.join(" · ", parts...)
 }
 
 // 아래 섹션 출력은 모두 빈 줄로 시작한다. 이어서 출력하면 섹션 사이가 한 줄씩 띄워진다.

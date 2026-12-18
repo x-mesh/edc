@@ -96,7 +96,7 @@ func runInfo(args []string, version string) int {
 			}
 		})
 	}
-	collectors.Go(func() { signals = collectInfoSignals(verbose) })
+	collectors.Go(func() { signals = collectInfoSignals(verbose, want) })
 	if want("memory") {
 		collectors.Go(func() { memory, memoryErr = collectInfoMemory() })
 	}

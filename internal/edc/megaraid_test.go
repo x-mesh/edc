@@ -36,9 +36,21 @@ func TestParseMegaRAIDBattery(t *testing.T) {
 	if problems := failed.problems(); failed.Status != 0x802 || !failed.SOHGood || strings.Join(problems, ",") != "capacity low" {
 		t.Fatalf("failed = %+v, problems %v", failed, problems)
 	}
-	iBBU := checkRAIDBattery{Type: 1, Status: 1 << 1, SOHGood: true}
-	if problems := iBBU.problems(); strings.Join(problems, ",") != "voltage low" {
+	// iBBU는 문서에 적은 대로 전압 저하, 방전, learn cycle 요청·진행도 경고한다. 충전 중(bit 3)과 learn cycle 실패(bit 7)는 보지 않는다.
+	iBBU := checkRAIDBattery{Type: 1, Status: 1<<1 | 1<<3 | 1<<4 | 1<<5 | 1<<6 | 1<<7, SOHGood: true}
+	if problems := iBBU.problems(); strings.Join(problems, ",") != "voltage low,discharging,learn cycle requested,learn cycle active" {
 		t.Fatalf("iBBU problems = %v", problems)
+	}
+	// BBU는 같은 비트가 켜져 있어도 경고하지 않는다.
+	if problems := (checkRAIDBattery{Type: 2, Status: iBBU.Status, SOHGood: true}).problems(); len(problems) != 0 {
+		t.Fatalf("BBU problems = %v", problems)
+	}
+	for bit, name := range map[uint32]string{0: "pack missing", 10: "replace pack", 11: "capacity low"} {
+		for _, kind := range []uint8{1, 2} {
+			if problems := (checkRAIDBattery{Type: kind, Status: 1 << bit, SOHGood: true}).problems(); strings.Join(problems, ",") != name {
+				t.Fatalf("type %d bit %d: problems = %v", kind, bit, problems)
+			}
+		}
 	}
 	if soh := (checkRAIDBattery{Type: 2, SOHGood: false}).problems(); len(soh) != 1 {
 		t.Fatalf("SOH problems = %v", soh)

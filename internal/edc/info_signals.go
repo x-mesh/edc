@@ -32,6 +32,8 @@ type infoSignals struct {
 	Interfaces []infoInterface
 	// PhysicalDisks는 물리 디스크와 그 위에 있는 마운트다. Linux에서만 -v일 때 채운다.
 	PhysicalDisks []infoPhysicalDisk
+	// RAID는 하드웨어 RAID 컨트롤러와 그 뒤의 디스크다. Linux에서 root로 -v일 때만 채운다.
+	RAID []checkRAIDController
 	// ThreadStates는 thread별 state 수와 D 상태 thread다. Linux에서만 -v일 때 채운다.
 	ThreadStates *infoThreadStates
 	// TCP는 TCP 연결의 상태별 수와 대기 포트별 수신 연결 수다. Linux에서만 -v일 때 채운다.
@@ -446,6 +448,9 @@ type infoPhysicalDisk struct {
 	Mounts            []string
 	// Health는 NVMe의 SMART/Health 로그다. NVMe가 아니거나 읽지 못했으면 nil이다.
 	Health *nvmeHealth
+	// ATA와 SAS는 RAID 없이 붙은 SATA·SAS 디스크에서 SG_IO로 읽은 SMART다. 그런 디스크가 아니거나 읽지 못했으면 nil이다.
+	ATA *checkATAHealth
+	SAS *checkSASHealth
 }
 
 // infoSystemDetails는 system 섹션의 -v 줄이다. 읽지 못한 값은 0이나 빈 문자열이고, Taint는 nil이다.

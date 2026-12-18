@@ -160,9 +160,13 @@ func TestFSWatchOptionsAndStrictRules(t *testing.T) {
 	}
 }
 
+// fsWatchEventWait는 운영체제가 알리는 파일 이벤트를 기다리는 최대 시간이다. 패키지 전체 테스트가 함께 돌면 macOS FSEvents가 이벤트를
+// 8초 넘게 늦게 보낸 적이 있다. 이벤트가 오면 바로 끝나므로 통과하는 테스트는 느려지지 않는다.
+const fsWatchEventWait = 30 * time.Second
+
 func fsWatchWaitEvent(t *testing.T, source fsWatchSource, kind, path string) {
 	t.Helper()
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(fsWatchEventWait)
 	defer timer.Stop()
 	for {
 		select {
@@ -315,7 +319,7 @@ func TestFSWatchRemovedTreeReportsEveryEntry(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(root, "tree")); err != nil {
 			t.Fatal(err)
 		}
-		timer := time.NewTimer(5 * time.Second)
+		timer := time.NewTimer(fsWatchEventWait)
 		defer timer.Stop()
 		var removed []string
 		for len(missing) > 0 {
@@ -685,7 +689,7 @@ func TestFSWatchNativeOutputIsExcludedAndRootRenameFails(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), root) {
 				t.Fatalf("root error=%v", err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(fsWatchEventWait):
 			t.Fatal("root rename was not reported")
 		}
 	})
@@ -722,7 +726,7 @@ func TestFSWatchMovedTreeHidesOutputAndItsLink(t *testing.T) {
 			t.Fatal(err)
 		}
 		// walk는 이름 순서로 알리므로 z.txt보다 먼저 나오는 출력 파일과 link가 이때까지 보이지 않아야 한다.
-		timer := time.NewTimer(5 * time.Second)
+		timer := time.NewTimer(fsWatchEventWait)
 		defer timer.Stop()
 		for {
 			select {
@@ -763,7 +767,7 @@ func TestFSWatchSkipsTheTreeOfAnExcludedDirectory(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "kept.txt"), []byte("kept"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		timeout := time.After(5 * time.Second)
+		timeout := time.After(fsWatchEventWait)
 		for kept := false; ; {
 			select {
 			case event := <-source.events:

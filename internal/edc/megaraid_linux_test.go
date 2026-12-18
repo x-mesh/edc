@@ -3,9 +3,13 @@
 package edc
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestMegaRAIDIoctlNumber(t *testing.T) {
@@ -110,5 +114,45 @@ func TestMegaRAIDPDListGrowsToTheReportedSize(t *testing.T) {
 	// 터무니없는 크기는 따르지 않는다.
 	if _, err := readMegaRAIDPDList(func(data []byte) error { megaraidLE.PutUint32(data, megaraidPDListMax+1); return nil }); err == nil {
 		t.Fatal("1MiB를 넘는 크기 요청을 따랐다")
+	}
+}
+
+func TestMegaRAIDPassthroughPacket(t *testing.T) {
+	cdb := sasLogSenseCDB(sasLogReadErrors, 1024)
+	for _, wordSize := range []int{4, 8} {
+		packet := megaraidPthruPacket(wordSize, 2, 7, cdb, 0x11223344, 1024)
+		frame := packet[megaraidFrameOffset:]
+		// struct megasas_pthru_frame: cmd, cmd_status(0xFF), target_id, cdb_len, sge_count, flags(DIR_READ), data_xfer_len, cdb, sgl.
+		if megaraidLE.Uint16(packet[0:]) != 2 || megaraidLE.Uint32(packet[4:]) != 0x30 || megaraidLE.Uint32(packet[8:]) != 1 ||
+			frame[0] != 0x04 || frame[2] != 0xff || frame[4] != 7 || frame[6] != byte(len(cdb)) || frame[7] != 1 ||
+			megaraidLE.Uint16(frame[0x10:]) != 0x0010 || megaraidLE.Uint32(frame[0x14:]) != 1024 ||
+			string(frame[0x20:0x20+len(cdb)]) != string(cdb) || megaraidLE.Uint32(frame[0x34:]) != 1024 {
+			t.Fatalf("word %d: frame = %x", wordSize, frame[:0x38])
+		}
+	}
+	// WRITE(10), MODE SELECT, INQUIRY, 빈 CDB는 ioctl 전에 거절한다. 허용한 명령은 거절하지 않고 ioctl까지 가서 잘못된 fd로 실패한다.
+	for _, cdb := range [][]byte{{0x2a, 0, 0, 0, 0, 0, 0, 0, 1, 0}, {0x55, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0x12, 0, 0, 0, 36, 0}, {}} {
+		if err := megaraidSCSI(-1, 0, 0, cdb, make([]byte, 8)); err == nil || !strings.Contains(err.Error(), "not a read-only command") {
+			t.Fatalf("읽기 명령이 아닌 %x를 막지 않았다: %v", cdb, err)
+		}
+	}
+	if err := megaraidSCSI(-1, 0, 0, cdb, make([]byte, 8)); !errors.Is(err, unix.EBADF) {
+		t.Fatalf("허용한 LOG SENSE = %v", err)
+	}
+}
+
+func TestMegaRAIDATASMARTRejectsWrites(t *testing.T) {
+	// SMART 끄기, 자가 진단, 조각난 버퍼는 ioctl 전에 거절한다. 읽기 명령은 거절하지 않고 ioctl까지 가서 잘못된 fd로 실패한다.
+	for _, bad := range []struct {
+		feature, log byte
+		size         int
+	}{{0xd9, 0, 512}, {0xd4, 0, 512}, {0xd0, 0, 100}} {
+		err := megaraidATASMART(-1, 0, 0, bad.feature, bad.log, make([]byte, bad.size))
+		if err == nil || errors.Is(err, unix.EBADF) {
+			t.Fatalf("%+v: %v", bad, err)
+		}
+	}
+	if err := megaraidATASMART(-1, 0, 0, ataSMARTReadData, 0, make([]byte, 512)); !errors.Is(err, unix.EBADF) {
+		t.Fatalf("SMART READ DATA = %v", err)
 	}
 }

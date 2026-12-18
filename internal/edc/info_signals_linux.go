@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func collectInfoSignals(verbose bool) infoSignals {
+func collectInfoSignals(verbose bool, want func(section string) bool) infoSignals {
 	signals := infoSignals{DNS: readInfoDNS("/")}
 	signals.Platform, signals.Virtual = linuxPlatform("/")
 	signals.Container = linuxContainer("/", os.Getenv("KUBERNETES_SERVICE_HOST") != "")
@@ -39,19 +39,31 @@ func collectInfoSignals(verbose bool) infoSignals {
 	}
 	signals.Pressure = pressure
 	signals.LinkSpeeds = linuxLinkSpeeds("/sys/class/net")
-	if verbose {
+	if !verbose {
+		return signals
+	}
+	// 상세 신호는 각각 한 섹션에서만 쓴다. 스레드 순회와 소켓 열거는 프로세스가 많은 호스트에서 무거우므로 고른 섹션 것만 읽는다.
+	if want("network") {
 		signals.Interfaces = collectInfoInterfaces(func(name string) string {
 			_, detail := readLinuxLink("/sys/class/net", name)
 			return detail
 		}, func(name string) bool { return linuxStandaloneNIC("/sys/class/net", name) })
 		signals.Bonds = readLinuxCheckBonds("/sys/class/net")
-		signals.ThreadStates = readLinuxThreadStates("/proc")
-		signals.TCP = readLinuxTCPConnections("/proc/net")
-		signals.KernelLimits = readLinuxKernelLimits("/proc")
-		signals.System = readLinuxSystemDetails("/")
 		if data, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 			signals.IPv6Default = parseLinuxIPv6Default(string(data))
 		}
+	}
+	if want("process") {
+		signals.ThreadStates = readLinuxThreadStates("/proc")
+	}
+	if want("listen") {
+		signals.TCP = readLinuxTCPConnections("/proc/net")
+	}
+	if want("limits") {
+		signals.KernelLimits = readLinuxKernelLimits("/proc")
+	}
+	if want("system") {
+		signals.System = readLinuxSystemDetails("/")
 		if data, err := os.ReadFile("/proc/sys/fs/file-nr"); err == nil {
 			signals.FileHandles = parseLinuxFileNr(string(data))
 		}
@@ -287,6 +299,12 @@ func parseLinuxMountTypes(input string) map[string]string {
 	return types
 }
 
+// collectRAIDControllers는 MegaRAID 컨트롤러를 읽는다. root가 아니면 관리 장치를 열 수 없어 비워 두고, 이유는 edc check가 알린다.
+func collectRAIDControllers() []checkRAIDController {
+	controllers, _ := readLinuxMegaRAID("/proc/devices", "/sys/class/scsi_host")
+	return controllers
+}
+
 func collectPhysicalDisks(disks []diskDetails) []infoPhysicalDisk {
 	physical := linuxPhysicalDisks("/sys/block", visibleDisks(disks), func(device string) string {
 		// /dev/mapper/onn-var는 /dev/dm-10을 가리킨다. 커널 이름을 알아야 /sys/block에서 찾을 수 있다.
@@ -296,11 +314,19 @@ func collectPhysicalDisks(disks []diskDetails) []infoPhysicalDisk {
 		return filepath.Base(device)
 	})
 	// root가 아니면 ioctl이 거절되므로 건강 값 없이 보여 준다. 이유는 edc check가 알린다.
+	direct := map[string]checkStorageDevice{}
+	devices, _ := readLinuxDirectDisks("/sys/block", "/sys/class/scsi_host", "/dev")
+	for _, device := range devices {
+		direct[filepath.Base(device.Name)] = device
+	}
 	for index := range physical {
 		if controller := linuxNVMeController(physical[index].Name); controller != "" {
 			if health, err := readLinuxNVMeHealth(filepath.Join("/dev", controller)); err == nil {
 				physical[index].Health = &health
 			}
+		}
+		if device, ok := direct[physical[index].Name]; ok {
+			physical[index].ATA, physical[index].SAS = device.ATA, device.SAS
 		}
 	}
 	return physical

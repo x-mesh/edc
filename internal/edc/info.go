@@ -73,6 +73,7 @@ func runInfo(args []string, version string) int {
 		signals                                               infoSignals
 		diskSignals                                           map[string]diskSignal
 		physicalDisks                                         []infoPhysicalDisk
+		raidControllers                                       []checkRAIDController
 	)
 	// 섹션을 고르면 그 섹션에 쓰는 수집기만 돌린다. host 정보는 swap과 CPU 수를 다른 섹션도 써서 늘 읽는다.
 	collectors.Go(func() { details, hostErr = collectHostDetails() })
@@ -93,10 +94,11 @@ func runInfo(args []string, version string) int {
 			diskSignals = collectDiskSignals(disks, verbose)
 			if verbose {
 				physicalDisks = collectPhysicalDisks(disks)
+				raidControllers = collectRAIDControllers()
 			}
 		})
 	}
-	collectors.Go(func() { signals = collectInfoSignals(verbose) })
+	collectors.Go(func() { signals = collectInfoSignals(verbose, want) })
 	if want("memory") {
 		collectors.Go(func() { memory, memoryErr = collectInfoMemory() })
 	}
@@ -135,7 +137,7 @@ func runInfo(args []string, version string) int {
 		return 1
 	}
 	details.PythonVersion = pythonVersion
-	signals.Disks, signals.PhysicalDisks = diskSignals, physicalDisks
+	signals.Disks, signals.PhysicalDisks, signals.RAID = diskSignals, physicalDisks, raidControllers
 	// 조회는 기본 동작이므로 실패해도 줄만 빼고 진단은 계속한다. 원인은 -v로 본다.
 	if verbose {
 		for _, err := range []error{publicIPErr, publicErr} {
@@ -177,6 +179,7 @@ func runInfo(args []string, version string) int {
 			case "disk":
 				printDiskUsage(&output, disks, signals.Disks, color, verbose)
 				printInfoPhysicalDisks(&output, signals.PhysicalDisks, color)
+				printInfoRAID(&output, signals.RAID, color)
 			case "memory":
 				printInfoMemory(&output, memory, memoryErr, signals, color, verbose)
 			case "process":
@@ -783,6 +786,126 @@ func printInfo(writer io.Writer, version string, details hostDetails, interfaces
 	printInfoNetwork(writer, interfaces, public, signals, color, verbose)
 	printDiskUsage(writer, disks, signals.Disks, color, verbose)
 	printInfoPhysicalDisks(writer, signals.PhysicalDisks, color)
+	printInfoRAID(writer, signals.RAID, color)
+}
+
+// printInfoRAID는 RAID 컨트롤러마다 배터리, 가상 디스크, 물리 디스크를 쓴다. 디스크 줄의 SAS 값은 check.storage와 같은 기준으로
+// 색을 칠한다. 컨트롤러가 없으면 아무것도 쓰지 않는다.
+func printInfoRAID(writer io.Writer, controllers []checkRAIDController, color bool) {
+	if len(controllers) == 0 {
+		return
+	}
+	style := newInfoStyle(color)
+	fmt.Fprintln(writer)
+	style.line(writer, style.heading("🧱 RAID Controllers"))
+	for index, controller := range controllers {
+		branch, indent := "├──", "│   "
+		if index == len(controllers)-1 {
+			branch, indent = "└──", "    "
+		}
+		battery := "no battery"
+		if controller.Battery != nil {
+			battery = style.good("battery ok")
+			if problems := controller.Battery.problems(); len(problems) > 0 {
+				battery = style.warn("battery: " + strings.Join(problems, ", "))
+			}
+		}
+		style.tree(writer, branch, style.kv(controller.Name, battery))
+		for _, volume := range controller.Volumes {
+			parts := []string{megaraidLDState(volume.State)}
+			if volume.State != 3 {
+				parts[0] = style.bad(parts[0])
+			}
+			if volume.CacheKnown {
+				cache := "write-through"
+				if volume.CurrentCache&megaraidCacheWriteBack != 0 {
+					cache = "write-back"
+				}
+				if volume.writeThrough() {
+					cache = style.warn(cache + " (fell back from write-back)")
+				}
+				parts = append(parts, cache)
+			}
+			style.write(writer, indent, indent, style.kv(fmt.Sprintf("virtual disk %d", volume.Target), strings.Join(parts, style.dim(" · "))))
+		}
+		for _, disk := range controller.Disks {
+			style.write(writer, indent, indent, style.kv(fmt.Sprintf("slot %d", disk.Slot), infoRAIDDiskLine(style.textStyle, disk)))
+		}
+	}
+}
+
+// infoRAIDDiskLine은 RAID 디스크 한 줄이다. SAS 값 가운데 읽지 못한 것은 뺀다.
+func infoRAIDDiskLine(style textStyle, disk checkRAIDDisk) string {
+	state := megaraidPDState(disk.State)
+	switch disk.State {
+	case 0x01, 0x10, 0x11:
+		state = style.bad(state)
+	case 0x14, 0x20:
+		state = style.warn(state)
+	}
+	parts := []string{disk.Model, state}
+	counter := func(label string, value uint64) {
+		text := fmt.Sprintf("%s %d", label, value)
+		if value > 0 {
+			text = style.warn(text)
+		}
+		parts = append(parts, text)
+	}
+	counter("media errors", uint64(disk.MediaErrors))
+	if disk.PredFail > 0 {
+		counter("predictive failures", uint64(disk.PredFail))
+	}
+	if ata := disk.ATA; ata != nil {
+		parts = append(parts, infoATAParts(style, ata)...)
+	}
+	if sas := disk.SAS; sas != nil {
+		parts = append(parts, infoSASParts(style, sas)...)
+	}
+	return strings.Join(parts, style.dim(" · "))
+}
+
+// infoSASParts는 SAS 디스크가 log page로 알려 준 값이다. check.storage와 같은 기준으로 색을 칠한다.
+func infoSASParts(style textStyle, sas *checkSASHealth) []string {
+	var parts []string
+	counter := func(label string, value uint64) {
+		text := fmt.Sprintf("%s %d", label, value)
+		if value > 0 {
+			text = style.warn(text)
+		}
+		parts = append(parts, text)
+	}
+	if sas.IE != nil {
+		health := style.good("SMART ok")
+		if sas.IE[0] != 0 {
+			health = style.warn("SMART " + sasIECode(*sas.IE))
+			if sas.failing() {
+				health = style.bad("SMART failure predicted (" + sasIECode(*sas.IE) + ")")
+			}
+		}
+		parts = append(parts, health)
+	}
+	if sas.Temperature != nil {
+		text := fmt.Sprintf("%d °C", *sas.Temperature)
+		if sas.hot() {
+			text = style.bad(text)
+		}
+		parts = append(parts, text)
+	}
+	if powerOn, ok := sas.powerOn(); ok {
+		parts = append(parts, fmt.Sprintf("%d power-on hours", int(powerOn.Hours())))
+	}
+	for _, uncorrected := range []struct {
+		label string
+		value *uint64
+	}{{"uncorrected reads", sas.ReadUncorrected}, {"uncorrected writes", sas.WriteUncorrected}, {"uncorrected verifies", sas.VerifyUncorrected}} {
+		if uncorrected.value != nil {
+			counter(uncorrected.label, *uncorrected.value)
+		}
+	}
+	if sas.GrownDefects != nil {
+		counter("grown defects", *sas.GrownDefects)
+	}
+	return parts
 }
 
 // printInfoPhysicalDisks는 물리 디스크마다 크기, 종류, 모델을 쓰고 그 아래에 디스크 위의 마운트를 쓴다. 디스크가 없으면 아무것도
@@ -808,6 +931,16 @@ func printInfoPhysicalDisks(writer io.Writer, disks []infoPhysicalDisk, color bo
 		style.tree(writer, branch, style.kv(fmt.Sprintf("%-10s", disk.Name), strings.Join(parts, style.dim(" · "))))
 		if disk.Health != nil {
 			style.write(writer, indent, indent, style.kv("health", infoNVMeHealthLine(style.textStyle, *disk.Health)))
+		}
+		var health []string
+		if disk.ATA != nil {
+			health = infoATAParts(style.textStyle, disk.ATA)
+		}
+		if disk.SAS != nil {
+			health = infoSASParts(style.textStyle, disk.SAS)
+		}
+		if len(health) > 0 {
+			style.write(writer, indent, indent, style.kv("health", strings.Join(health, style.dim(" · "))))
 		}
 		if len(disk.Mounts) > 0 {
 			style.write(writer, indent, indent, style.kv("mounts", strings.Join(disk.Mounts, ", ")))
@@ -1425,4 +1558,41 @@ func formatDuration(value time.Duration) string {
 	hours := int(value.Hours()) % 24
 	minutes := int(value.Minutes()) % 60
 	return fmt.Sprintf("%d days, %d hours, %d minutes", days, hours, minutes)
+}
+
+// infoATAParts는 SATA 디스크 줄의 SMART 값이다. 디스크가 주지 않은 값은 뺀다. 임계값을 읽지 못했으면 SMART 판정을 쓰지 않는다.
+func infoATAParts(style textStyle, ata *checkATAHealth) []string {
+	var parts []string
+	if len(ata.Failing) > 0 {
+		parts = append(parts, style.bad("SMART attribute "+ata.failingNames()+" failing"))
+	} else if ata.Judged {
+		parts = append(parts, style.good("SMART ok"))
+	}
+	if ata.Temperature != nil {
+		parts = append(parts, fmt.Sprintf("%d °C", *ata.Temperature))
+	}
+	if ata.PowerOnHours != nil {
+		parts = append(parts, fmt.Sprintf("%d power-on hours", *ata.PowerOnHours))
+	}
+	if ata.Wear != nil {
+		text := fmt.Sprintf("%d%% endurance used", *ata.Wear)
+		if checkUsageStatus(float64(*ata.Wear), checkWearLimits) != StatusPass {
+			text = style.warn(text)
+		}
+		parts = append(parts, text)
+	}
+	for _, sectors := range []struct {
+		label string
+		value *uint64
+	}{{"reallocated", ata.Reallocated}, {"pending", ata.Pending}, {"uncorrectable", ata.Uncorrectable}} {
+		if sectors.value == nil {
+			continue
+		}
+		text := fmt.Sprintf("%s %d", sectors.label, *sectors.value)
+		if *sectors.value > 0 {
+			text = style.warn(text)
+		}
+		parts = append(parts, text)
+	}
+	return parts
 }

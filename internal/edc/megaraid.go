@@ -24,6 +24,12 @@ const (
 	megaraidBBUSize    = 64
 
 	megaraidCacheWriteBack = 0x01
+
+	// SCSI opcode다. LOG SENSE와 READ DEFECT DATA는 읽기만 하는 명령이다. ATA PASS-THROUGH는 어떤 ATA 명령이든 실을 수 있어
+	// 허용 목록에 넣지 않고, ataSMARTCDB가 읽기 전용 SMART 명령으로만 만든다.
+	scsiLogSense         = 0x4d
+	scsiReadDefect10     = 0x37
+	scsiATAPassThrough16 = 0x85
 )
 
 // checkRAIDController는 하드웨어 RAID 컨트롤러 하나다. Host는 SCSI host 번호로, smartctl의 /dev/bus/N과 같은 번호다.
@@ -37,12 +43,33 @@ type checkRAIDController struct {
 }
 
 // checkRAIDDisk는 컨트롤러 뒤의 물리 디스크다. PredFail은 디스크가 SMART 임계값을 넘었다고 알린 횟수다.
+// SATA는 inquiry의 제조사가 ATA인 디스크다. SAS는 SAS 디스크가 log page로, ATA는 SATA 디스크가 SMART로 알려 준 건강이다.
+// 읽지 않았거나 못 읽었으면 nil이다.
 type checkRAIDDisk struct {
 	ID, Slot              int
 	Model                 string
 	State                 uint16
 	MediaErrors, PredFail uint32
+	SATA                  bool
+	SAS                   *checkSASHealth
+	ATA                   *checkATAHealth
 }
+
+// smartReadable은 pass-through로 명령을 보내도 되는 디스크다. 고장·offline·unconfigured bad 디스크는 펌웨어가 명령을 timeout까지
+// 붙잡을 수 있어 보내지 않는다. pass-through의 target id는 1바이트라 그보다 큰 device id는 가리킬 수 없다.
+func (disk checkRAIDDisk) smartReadable() bool {
+	switch disk.State {
+	case 0x01, 0x10, 0x11:
+		return false
+	}
+	return disk.ID >= 0 && disk.ID <= 0xff
+}
+
+// sasReadable은 SCSI log page를 읽을 디스크다. SATA 디스크는 ATA PASS-THROUGH로 읽는다.
+func (disk checkRAIDDisk) sasReadable() bool { return !disk.SATA && disk.smartReadable() }
+
+// ataReadable은 ATA SMART를 읽을 SATA 디스크다.
+func (disk checkRAIDDisk) ataReadable() bool { return disk.SATA && disk.smartReadable() }
 
 // checkRAIDVolume은 가상 디스크(VD)다. CacheKnown이 false면 캐시 정책을 읽지 못했다.
 type checkRAIDVolume struct {
@@ -123,7 +150,7 @@ func parseMegaRAIDPDInfo(data []byte) (checkRAIDDisk, error) {
 	}
 	return checkRAIDDisk{
 		ID: int(megaraidLE.Uint16(data[0:])), Slot: int(data[259]), Model: model, State: megaraidLE.Uint16(data[184:]),
-		MediaErrors: megaraidLE.Uint32(data[168:]), PredFail: megaraidLE.Uint32(data[176:]),
+		MediaErrors: megaraidLE.Uint32(data[168:]), PredFail: megaraidLE.Uint32(data[176:]), SATA: vendor == "ATA",
 	}, nil
 }
 

@@ -12,7 +12,7 @@ import (
 )
 
 // macOS에는 PSI와 OOM kill counter가 없고, 시계 동기화 상태는 외부 명령 없이 읽을 방법이 없어 비워 둔다.
-func collectInfoSignals(verbose bool) infoSignals {
+func collectInfoSignals(verbose bool, want func(section string) bool) infoSignals {
 	signals := infoSignals{DNS: readInfoDNS("/")}
 	signals.Platform, _ = syscall.Sysctl("hw.model")
 	if present, err := syscall.SysctlUint32("kern.hv_vmm_present"); err == nil && present == 1 {
@@ -23,10 +23,12 @@ func collectInfoSignals(verbose bool) infoSignals {
 	for name, link := range media {
 		signals.LinkSpeeds[name] = link.speed
 	}
-	if verbose {
+	if verbose && want("network") {
 		signals.Interfaces = collectInfoInterfaces(func(name string) string {
 			return strings.TrimSpace(media[name].speed + " " + media[name].duplex)
 		}, func(string) bool { return false })
+	}
+	if verbose && want("system") {
 		used, usedErr := syscall.SysctlUint32("kern.num_files")
 		limit, limitErr := syscall.SysctlUint32("kern.maxfiles")
 		if usedErr == nil && limitErr == nil {
@@ -38,6 +40,9 @@ func collectInfoSignals(verbose bool) infoSignals {
 
 // collectPhysicalDisks는 macOS에서 채우지 않는다. 디스크와 APFS 볼륨의 관계를 읽으려면 IOKit이 필요하다.
 func collectPhysicalDisks([]diskDetails) []infoPhysicalDisk { return nil }
+
+// collectRAIDControllers는 macOS에서 채우지 않는다. edc가 읽는 MegaRAID 관리 장치는 Linux 드라이버에만 있다.
+func collectRAIDControllers() []checkRAIDController { return nil }
 
 func collectDiskSignals(disks []diskDetails, verbose bool) map[string]diskSignal {
 	signals := map[string]diskSignal{}

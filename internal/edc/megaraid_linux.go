@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -20,9 +21,14 @@ import (
 const (
 	megaraidFrameOffset = 20
 	megaraidIovecOffset = megaraidFrameOffset + 128
-	// megaraidSGLOffset은 offsetof(struct megasas_dcmd_frame, sgl)다.
-	megaraidSGLOffset = 0x28
-	megaraidCmdDCMD   = 0x05
+	// megaraidSGLOffset은 offsetof(struct megasas_dcmd_frame, sgl)이고, megaraidPthruSGLOffset은 offsetof(struct megasas_pthru_frame, sgl)다.
+	megaraidSGLOffset      = 0x28
+	megaraidPthruSGLOffset = 0x30
+	megaraidCmdDCMD        = 0x05
+	// megaraidCmdPDSCSIIO는 MFI_CMD_PD_SCSI_IO로, 컨트롤러 뒤의 물리 디스크 하나에 SCSI 명령을 그대로 전한다.
+	megaraidCmdPDSCSIIO = 0x04
+	// megaraidFrameDirRead는 MFI_FRAME_DIR_READ다. 디스크에서 host로 읽기만 한다.
+	megaraidFrameDirRead = 0x0010
 	// megaraidPDListMax는 PD 목록 응답을 다시 요청할 때 받아들이는 최대 크기다. 컨트롤러가 이보다 크다고 하면 응답을 믿지 않는다.
 	megaraidPDListMax = 1 << 20
 )
@@ -44,6 +50,11 @@ func megaraidIocFirmware(wordSize int) uintptr {
 var megaraidReadOnly = map[uint32]bool{
 	megaraidDCMDPDGetList: true, megaraidDCMDPDGetInfo: true, megaraidDCMDLDGetList: true, megaraidDCMDLDGetProp: true, megaraidDCMDBBUGetStat: true,
 }
+
+// megaraidSCSIReadOnly는 megaraidSCSI로 보내는 SCSI 명령이다. 모두 디스크 상태를 읽기만 하고, 그 밖의 opcode는 거절한다.
+// SATA 디스크의 ATA PASS-THROUGH는 megaraidATASMART만 보낸다.
+// pass-through는 어떤 CDB든 디스크에 전하므로 쓰기 명령이 나갈 수 없게 여기서 막는다.
+var megaraidSCSIReadOnly = map[byte]bool{scsiLogSense: true, scsiReadDefect10: true}
 
 // readLinuxMegaRAID는 megaraid_sas 컨트롤러마다 디스크·VD·배터리 상태를 읽는다. 드라이버가 없으면 nil이다.
 func readLinuxMegaRAID(procDevices, scsiHosts string) ([]checkRAIDController, error) {
@@ -116,6 +127,7 @@ func readMegaRAIDController(fd int, host int) (checkRAIDController, error) {
 		}
 		controller.Disks = append(controller.Disks, disk)
 	}
+	readMegaRAIDSASHealth(fd, host, controller.Disks)
 	lds := make([]byte, megaraidLDListSize)
 	if err := megaraidDCMD(fd, host, megaraidDCMDLDGetList, nil, lds); err != nil {
 		return controller, fmt.Errorf("LD list: %w", err)
@@ -136,6 +148,30 @@ func readMegaRAIDController(fd int, host int) (checkRAIDController, error) {
 		controller.Battery = parseMegaRAIDBBU(bbu)
 	}
 	return controller, nil
+}
+
+// readMegaRAIDSASHealth는 SAS 디스크와 SATA 디스크마다 건강을 읽는다. 일부 디스크(SEAGATE ST300MP0026)는 READ DEFECT DATA에 약 400ms가 걸려
+// 디스크를 차례로 읽으면 디스크 수만큼 늘어나므로 디스크마다 따로 보낸다. 드라이버는 관리 ioctl을 여러 개 함께 받는다.
+// SAS 건강은 판정을 보태는 값이라 읽지 못해도 컨트롤러가 준 디스크 상태는 판정한다.
+func readMegaRAIDSASHealth(fd int, host int, disks []checkRAIDDisk) {
+	var group sync.WaitGroup
+	for index := range disks {
+		disk := &disks[index]
+		target := uint8(disk.ID)
+		switch {
+		case disk.sasReadable():
+			group.Go(func() {
+				disk.SAS = readSASHealth(func(cdb, data []byte) error { return megaraidSCSI(fd, host, target, cdb, data) })
+			})
+		case disk.ataReadable():
+			group.Go(func() {
+				disk.ATA = readATAHealth(func(feature, log byte, data []byte) error {
+					return megaraidATASMART(fd, host, target, feature, log, data)
+				})
+			})
+		}
+	}
+	group.Wait()
 }
 
 // readMegaRAIDPDList는 PD 목록을 읽는다. 응답 헤더의 size가 전체 목록에 필요한 크기이므로, 버퍼가 작으면 그 크기로 한 번 더
@@ -164,7 +200,32 @@ func megaraidDCMD(fd int, host int, opcode uint32, mbox, data []byte) error {
 	if !megaraidReadOnly[opcode] {
 		return fmt.Errorf("opcode 0x%x is not a read-only command", opcode)
 	}
-	packet := megaraidPacket(megaraidWordSize, host, opcode, mbox, uint64(uintptr(unsafe.Pointer(&data[0]))), len(data))
+	return megaraidIoctl(fd, megaraidPacket(megaraidWordSize, host, opcode, mbox, uint64(uintptr(unsafe.Pointer(&data[0]))), len(data)), data)
+}
+
+// megaraidSCSI는 device id가 target인 물리 디스크에 SCSI 명령 하나를 보내고 data에 응답을 받는다. 디스크가 CHECK CONDITION으로
+// 거절하면 MFI status가 0이 아니므로 오류다.
+func megaraidSCSI(fd int, host int, target uint8, cdb, data []byte) error {
+	if len(cdb) == 0 || len(cdb) > 16 || !megaraidSCSIReadOnly[cdb[0]] {
+		return fmt.Errorf("SCSI command %x is not a read-only command", cdb)
+	}
+	return megaraidIoctl(fd, megaraidPthruPacket(megaraidWordSize, host, target, cdb, uint64(uintptr(unsafe.Pointer(&data[0]))), len(data)), data)
+}
+
+// megaraidATASMART는 SATA 디스크에 SMART 명령 하나를 ATA PASS-THROUGH(16)로 보낸다. ATA PASS-THROUGH는 어떤 ATA 명령이든 실어
+// 나를 수 있어 opcode 허용 목록에 넣지 않고, 읽기 전용 SMART feature로 여기서만 CDB를 만든다.
+func megaraidATASMART(fd int, host int, target uint8, feature, log byte, data []byte) error {
+	if len(data) == 0 || len(data)%ataSectorSize != 0 {
+		return fmt.Errorf("ATA SMART buffer of %d bytes is not whole sectors", len(data))
+	}
+	if err := ataSMARTReadOnly(feature, log, len(data)/ataSectorSize); err != nil {
+		return err
+	}
+	cdb := ataSMARTCDB(feature, log, len(data)/ataSectorSize)
+	return megaraidIoctl(fd, megaraidPthruPacket(megaraidWordSize, host, target, cdb, uint64(uintptr(unsafe.Pointer(&data[0]))), len(data)), data)
+}
+
+func megaraidIoctl(fd int, packet, data []byte) error {
 	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), megaraidIocFirmware(megaraidWordSize), uintptr(unsafe.Pointer(&packet[0])))
 	// 커널이 iovec의 주소로 쓰는 동안 data가 살아 있어야 한다.
 	runtime.KeepAlive(data)
@@ -179,10 +240,7 @@ func megaraidDCMD(fd int, host int, opcode uint32, mbox, data []byte) error {
 
 // megaraidPacket은 DCMD 하나를 담은 struct megasas_iocpacket이다. iovec의 주소와 길이는 wordSize 바이트씩 쓴다.
 func megaraidPacket(wordSize int, host int, opcode uint32, mbox []byte, address uint64, length int) []byte {
-	packet := make([]byte, megaraidIocPacketSize(wordSize))
-	megaraidLE.PutUint16(packet[0:], uint16(host))
-	megaraidLE.PutUint32(packet[4:], megaraidSGLOffset)
-	megaraidLE.PutUint32(packet[8:], 1)
+	packet := megaraidIocPacket(wordSize, host, megaraidSGLOffset, address, length)
 	frame := packet[megaraidFrameOffset:]
 	frame[0] = megaraidCmdDCMD
 	frame[7] = 1
@@ -190,6 +248,32 @@ func megaraidPacket(wordSize int, host int, opcode uint32, mbox []byte, address 
 	megaraidLE.PutUint32(frame[0x18:], opcode)
 	copy(frame[0x1c:0x28], mbox)
 	megaraidLE.PutUint32(frame[megaraidSGLOffset+4:], uint32(length))
+	return packet
+}
+
+// megaraidPthruPacket은 SCSI 명령 하나를 담은 struct megasas_iocpacket이다. frame은 struct megasas_pthru_frame이고,
+// smartmontools의 megasas_cmd와 같이 cmd_status를 0xFF로 두어 컨트롤러가 실제로 처리했는지 가린다.
+func megaraidPthruPacket(wordSize int, host int, target uint8, cdb []byte, address uint64, length int) []byte {
+	packet := megaraidIocPacket(wordSize, host, megaraidPthruSGLOffset, address, length)
+	frame := packet[megaraidFrameOffset:]
+	frame[0] = megaraidCmdPDSCSIIO
+	frame[2] = 0xff
+	frame[4] = target
+	frame[6] = byte(len(cdb))
+	frame[7] = 1
+	megaraidLE.PutUint16(frame[0x10:], megaraidFrameDirRead)
+	megaraidLE.PutUint32(frame[0x14:], uint32(length))
+	copy(frame[0x20:0x30], cdb)
+	megaraidLE.PutUint32(frame[megaraidPthruSGLOffset+4:], uint32(length))
+	return packet
+}
+
+// megaraidIocPacket은 frame을 비워 둔 struct megasas_iocpacket이다. 커널은 sgl_off 위치에 응답 버퍼의 DMA 주소를 쓴다.
+func megaraidIocPacket(wordSize int, host int, sglOffset int, address uint64, length int) []byte {
+	packet := make([]byte, megaraidIocPacketSize(wordSize))
+	megaraidLE.PutUint16(packet[0:], uint16(host))
+	megaraidLE.PutUint32(packet[4:], uint32(sglOffset))
+	megaraidLE.PutUint32(packet[8:], 1)
 	iovec := packet[megaraidIovecOffset:]
 	if wordSize == 4 {
 		megaraidLE.PutUint32(iovec[0:], uint32(address))

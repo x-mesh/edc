@@ -385,15 +385,22 @@ func readLinuxStorage(ctx context.Context) checkStorage {
 	case !errors.Is(err, fs.ErrNotExist):
 		storage.ArraysErr = err
 	}
-	// NVMe는 edc가 SMART/Health 로그를 직접 읽고, 그 밖의 디스크는 smartctl로 읽는다. smartctl이 없어도 NVMe는 판정한다.
+	// NVMe와 RAID 없이 붙은 SATA·SAS 디스크는 edc가 SMART를 직접 읽고, 그 밖의 디스크는 smartctl로 읽는다. smartctl이 없어도 edc가
+	// 읽은 디스크는 판정한다.
 	nvme, nvmeErr := readLinuxNVMeDevices("/sys/class/nvme", "/dev")
+	direct, directErr := readLinuxDirectDisks("/sys/block", "/sys/class/scsi_host", "/dev")
+	readDirect := map[string]bool{}
+	for _, device := range direct {
+		readDirect[filepath.Base(device.Name)] = true
+	}
 	others, othersErr := readSmartctlDevices(ctx)
+	direct, others = mergeSmartctlDisks(direct, others)
 	// MegaRAID 컨트롤러는 edc가 직접 묻는다. 컨트롤러를 읽었으면 그 컨트롤러가 내보낸 VD는 smartctl 없이 판정한 디스크로 본다.
 	storage.RAID, storage.RAIDErr = readLinuxMegaRAID("/proc/devices", "/sys/class/scsi_host")
 	readRAID := len(storage.RAID) > 0
-	storage.Devices, storage.DevicesErr = joinStorageDevices(nvme, nvmeErr, others, othersErr, readRAID, func() bool {
+	storage.Devices, storage.DevicesErr = joinStorageDevices(append(nvme, direct...), errors.Join(nvmeErr, directErr), others, othersErr, readRAID, func() bool {
 		return linuxHasNonNVMeDisks("/sys/block", func(name string) bool {
-			return readRAID && linuxMegaRAIDDisk("/sys/block", "/sys/class/scsi_host", name)
+			return readDirect[name] || readRAID && linuxMegaRAIDDisk("/sys/block", "/sys/class/scsi_host", name)
 		})
 	})
 	return storage

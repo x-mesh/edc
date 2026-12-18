@@ -62,7 +62,7 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 
 fail이 하나라도 있으면 종료 코드가 1입니다. NIC drop처럼 부팅 뒤 늘어나기만 하는 카운터는 한 번 읽어서는 언제 늘었는지 알 수 없습니다. 그래서 Linux의 `network`는 drop 카운터를 1초 간격으로 두 번 읽고, 늘어난 카운터가 있으면 warn입니다. 보는 카운터는 listen 대기열의 overflow와 drop, softnet drop, NIC의 missed·FIFO 오류, conntrack drop과 insert 실패, UDP 수신 buffer 오류, TCP 메모리 pressure와 abort입니다. 두 번째로 읽기 전에 `--timeout`이 끝나면 카운터는 판정하지 않고 요약에 그렇게 적습니다. tun, WireGuard, Tailscale 같은 가상 interface는 link 상태를 `unknown`으로 알리므로 판정하지 않습니다. gateway는 neighbor table만 읽고 패킷을 보내지 않습니다. table에 gateway 항목이 없으면 아직 gateway로 보낸 적이 없는 것이라 경고하지 않습니다. `tailscaled`가 실행 중이면 로컬 socket에 상태를 묻고, tailnet으로는 패킷을 보내지 않습니다. `tailscale down`은 의도한 상태일 수 있어 `Stopped`는 판정하지 않습니다. socket이 1초 안에 답하지 않으면 요약에 적고 판정하지 않습니다. Mac App Store판 Tailscale은 읽지 않습니다.
 
-Linux의 `kernel`은 hung task와 하드웨어 오류를 찾으려고 `/dev/kmsg`를 한 번 더 읽습니다. ring buffer는 현재 부팅의 기록을 담습니다. 버퍼가 가득 차면 커널이 가장 오래된 기록부터 지우므로, 요약에 남은 가장 오래된 기록의 날짜를 적습니다. 하드웨어 오류 기록은 고친 뒤에도 재부팅 전까지 남으므로 fail이 아니라 warn입니다. `/dev/kmsg`를 읽지 못하면 이 신호들은 최근 1시간만 확인하고 경고를 남깁니다.
+Linux의 `kernel`은 hung task와 하드웨어 오류를 찾으려고 `/dev/kmsg`를 한 번 더 읽습니다. ring buffer는 현재 부팅의 기록을 담습니다. 버퍼가 가득 차면 커널이 가장 오래된 기록부터 지우므로, 요약에 남은 가장 오래된 기록의 날짜를 적습니다. 하드웨어 오류 기록은 고친 뒤에도 재부팅 전까지 남으므로 fail이 아니라 warn입니다. `/dev/kmsg`를 읽지 못하면 이 신호들은 최근 1시간만 확인하고 경고를 남깁니다. 커널은 `/dev/kmsg` 기록에 부팅 뒤 지난 시간을 적는데, 오래 켜 둔 호스트에서는 이 시계가 벽시계와 벌어질 수 있습니다. 513일 동안 켜져 있던 호스트에서는 journal보다 약 하루 이른 시각으로 나왔습니다. 그래서 이런 호스트에서는 7일 경계와 근거의 날짜가 대략적인 값입니다.
 
 macOS에서는 다음 원천을 읽습니다.
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInfoResourcesRanksRSSWithoutChangingTheProcessList(t *testing.T) {
@@ -18,8 +19,13 @@ func TestInfoResourcesRanksRSSWithoutChangingTheProcessList(t *testing.T) {
 			t.Fatalf("missing %q: %s", want, text)
 		}
 	}
-	if strings.Contains(text, "cpu-heavy") || strings.Contains(text, "\033") || processes[0].PID != 1 {
-		t.Fatalf("only RSS leaders must appear, without color or input mutation: %s", text)
+	if strings.Contains(text, "\033") || processes[0].PID != 1 {
+		t.Fatalf("output must have no color and keep the input order: %s", text)
+	}
+	var compact strings.Builder
+	printInfoProcesses(&compact, processes, nil, nil, false, false)
+	if strings.Contains(compact.String(), "cpu-heavy") || strings.Contains(compact.String(), "Top threads") {
+		t.Fatalf("the short form shows only the three RSS leaders: %s", compact.String())
 	}
 	if strings.Index(text, "memory-heavy") > strings.Index(text, "second") || strings.Index(text, "second") > strings.Index(text, "third") {
 		t.Fatalf("RSS order is incorrect: %s", text)
@@ -115,7 +121,7 @@ func TestInfoListenShowsExposedPortsAndCountsLoopback(t *testing.T) {
 	result := Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": sockets}}
 
 	var compact strings.Builder
-	printInfoListen(&compact, result, true, false, false)
+	printInfoListen(&compact, result, nil, true, false, false)
 	text := compact.String()
 	for _, want := range []string{"TCP 8 · UDP 1 · Non-loopback bindings 8 (all 7 · specific 1) · Loopback 1", "1001   tcp  *  all interfaces  app (2)", "… 3 more · edc listen", "└── Sockets of other accounts are hidden without root"} {
 		if !strings.Contains(text, want) {
@@ -127,7 +133,7 @@ func TestInfoListenShowsExposedPortsAndCountsLoopback(t *testing.T) {
 	}
 
 	var verbose strings.Builder
-	printInfoListen(&verbose, result, false, false, true)
+	printInfoListen(&verbose, result, nil, false, false, true)
 	text = verbose.String()
 	// 프로세스를 모르는 소켓도 포트는 보여 준다. 이름 자리는 없음으로 적는다.
 	for _, want := range []string{"local (1)", "80     tcp  127.0.0.1   loopback", "53     udp  192.0.2.10  specific address  -"} {
@@ -137,6 +143,46 @@ func TestInfoListenShowsExposedPortsAndCountsLoopback(t *testing.T) {
 	}
 	if strings.Contains(text, "more") || strings.Contains(text, "without root") {
 		t.Fatalf("-v가 목록을 자르거나 쓰지 않을 안내를 붙였다:\n%s", text)
+	}
+}
+
+func TestInfoVerboseListenSummarizesConnectionsProcessesAndBacklog(t *testing.T) {
+	sockets := []listenSocket{
+		{Proto: "tcp", Address: "0.0.0.0", Port: 22, Process: "sshd", PID: "10", HasQueue: true, SendQ: 128},
+		{Proto: "tcp", Address: "0.0.0.0", Port: 8080, Process: "java", PID: "20", HasQueue: true, RecvQ: 7, SendQ: 100},
+		{Proto: "tcp", Address: "192.0.2.10", Port: 5900, Process: "qemu-kvm", PID: "30"},
+		{Proto: "tcp", Address: "192.0.2.10", Port: 5901, Process: "qemu-kvm", PID: "31"},
+		{Proto: "tcp", Address: "192.0.2.10", Port: 5902, Process: "qemu-kvm", PID: "31"},
+	}
+	result := Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": sockets}}
+	connections := &infoTCPConnections{
+		States:  map[string]int{"established": 9, "close-wait": 2},
+		Inbound: map[int]int{22: 1, 8080: 6},
+	}
+	var verbose strings.Builder
+	printInfoListen(&verbose, result, connections, false, false, true)
+	text := verbose.String()
+	for _, want := range []string{
+		"├── TCP connections: 9 established · 2 close-wait",
+		"├── Inbound connections by port (established)\n│   8080   java                 6\n│   22     sshd                 1\n",
+		"├── Listening sockets by process\n│   qemu-kvm             3 sockets · 2 processes\n│   sshd                 1 socket\n",
+		"├── Accept queue backlog (queued/limit)\n│   8080   java                 7/100\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%q가 없다:\n%s", want, text)
+		}
+	}
+	// 요약은 socket 목록 앞에 온다.
+	if strings.Index(text, "Accept queue") > strings.Index(text, "22     tcp") {
+		t.Fatalf("요약이 socket 목록 뒤에 있다:\n%s", text)
+	}
+
+	var compact strings.Builder
+	printInfoListen(&compact, result, connections, false, false, false)
+	for _, unwanted := range []string{"TCP connections", "Inbound connections", "by process", "Accept queue"} {
+		if strings.Contains(compact.String(), unwanted) {
+			t.Fatalf("기본 출력에 %q가 있다:\n%s", unwanted, compact.String())
+		}
 	}
 }
 
@@ -187,7 +233,7 @@ func TestInfoProcessSizeUsesTheUnitsOfTheOtherSections(t *testing.T) {
 func TestInfoListenBreaksExposedDownByScope(t *testing.T) {
 	render := func(sockets ...listenSocket) string {
 		var output strings.Builder
-		printInfoListen(&output, Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": sockets}}, false, false, false)
+		printInfoListen(&output, Result{Status: StatusPass, Metrics: map[string]interface{}{"sockets": sockets}}, nil, false, false, false)
 		return output.String()
 	}
 	mixed := render(
@@ -317,7 +363,7 @@ func TestInfoMemoryStatusShowsNoSwapWhenMemoryCannotBeRead(t *testing.T) {
 
 func TestInfoListenReportsUnavailableProbe(t *testing.T) {
 	var output strings.Builder
-	printInfoListen(&output, Result{Status: StatusSkip, Summary: "ss not found\nin PATH"}, false, false, false)
+	printInfoListen(&output, Result{Status: StatusSkip, Summary: "ss not found\nin PATH"}, nil, false, false, false)
 	if output.String() != "\nListening Ports\n└── Unavailable: ss not found in PATH\n" {
 		t.Fatalf("output = %q", output.String())
 	}
@@ -371,5 +417,112 @@ func TestInfoDiskLongPathsDoNotMoveCapacityColumns(t *testing.T) {
 				t.Fatalf("missing %q: %s", want, output.String())
 			}
 		}
+	}
+}
+
+func TestParseInfoSections(t *testing.T) {
+	if sections, err := parseInfoSections(nil); sections != nil || err != nil {
+		t.Fatalf("no args = %v, %v", sections, err)
+	}
+	sections, err := parseInfoSections([]string{"network", "disk", "network"})
+	if err != nil || len(sections) != 2 || !sections["network"] || !sections["disk"] {
+		t.Fatalf("network disk = %v, %v", sections, err)
+	}
+	if _, err := parseInfoSections([]string{"net"}); err == nil || !strings.Contains(err.Error(), "system, network, disk, memory, process, listen, limits") {
+		t.Fatalf("unknown section error = %v", err)
+	}
+}
+
+func TestInfoSectionVerbose(t *testing.T) {
+	network := map[string]bool{"network": true}
+	for _, test := range []struct {
+		name              string
+		sections          map[string]bool
+		verbose, explicit bool
+		want              bool
+	}{
+		{"full output stays compact", nil, false, false, false},
+		{"full output with -v", nil, true, true, true},
+		{"section defaults to detail", network, false, false, true},
+		{"section with -v=false", network, false, true, false},
+		{"section with -v", network, true, true, true},
+	} {
+		if got := infoSectionVerbose(test.sections, test.verbose, test.explicit); got != test.want {
+			t.Errorf("%s = %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+func TestInfoVerboseProcessesShowStatesStuckProcessesAndCPUTime(t *testing.T) {
+	processes := []topProcess{
+		{PID: 1, Command: "systemd", State: "S", RSS: 10 << 20, Threads: 1, CPUTime: 90 * time.Minute},
+		{PID: 2, Command: "kthreadd", State: "S"},
+		{PID: 30, Command: "rcu_gp", State: "I"},
+		{PID: 400, Command: "qemu-kvm", State: "R", RSS: 32 << 30, Threads: 40, CPUTime: 50 * time.Hour},
+		{PID: 501, Command: "nfsd", State: "D", PPID: 2},
+		{PID: 777, Command: "defunct-child", State: "Z", PPID: 400},
+		{PID: 800, Command: "odd", State: "X"},
+	}
+	var output strings.Builder
+	threads := &infoThreadStates{Counts: map[string]int{"R": 1, "S": 2, "I": 1, "D": 7, "Z": 1, "X": 1},
+		Stuck: []infoStuckThread{{PID: 400, TID: 412, Command: "IO iothread1"}, {PID: 501, TID: 501, Command: "nfsd"}}}
+	printInfoProcesses(&output, processes, nil, threads, false, true)
+	text := output.String()
+	for _, want := range []string{
+		"├── Thread states: 1 running · 2 sleeping · 1 idle kernel · 7 uninterruptible (D) · 1 zombie · 1 other\n",
+		"├── Uninterruptible (D) threads · 5 more\n│   PID 400     TID 412     IO iothread1\n│   PID 501     TID 501     nfsd\n",
+		"├── Zombie\n│   PID 777     defunct-child                        parent 400\n",
+		"├── Top CPU time\n│   user + system time since the process started\n│   PID 400     qemu-kvm                                 2d 2h\n│   PID 1       systemd                                 1h 30m\n",
+		"└── Top threads\n    PID 400     qemu-kvm                                    40\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q:\n%s", want, text)
+		}
+	}
+	var unknown strings.Builder
+	printInfoProcesses(&unknown, []topProcess{{PID: 1, Command: "launchd", RSS: 1 << 20}}, nil, nil, false, true)
+	for _, absent := range []string{"Thread states", "Uninterruptible", "Zombie", "Top CPU time", "Top threads"} {
+		if strings.Contains(unknown.String(), absent) {
+			t.Fatalf("%q shown without data:\n%s", absent, unknown.String())
+		}
+	}
+}
+
+func TestInfoVerboseSystemShowsTopologyFirmwareSecurityAndTaint(t *testing.T) {
+	taint := uint64(1<<9 | 1<<12 | 1<<29)
+	signals := infoSignals{System: &infoSystemDetails{Sockets: 2, Cores: 32, Threads: 64, NUMANodes: 2, Virtualization: "VT-x",
+		Governor: "performance", FreqDriver: "intel_pstate", Firmware: "Dell Inc. 2.22.2 (09/12/2024)", Security: "SELinux enforcing", Taint: &taint}}
+	details := hostDetails{Hostname: "host", Uptime: time.Hour}
+	var verbose, compact strings.Builder
+	printInfoSystem(&verbose, details, signals, false, true)
+	printInfoSystem(&compact, details, signals, false, false)
+	for _, want := range []string{
+		"├── CPU topology: 2 sockets · 32 cores · 64 threads · 2 NUMA nodes · VT-x\n",
+		"├── CPU frequency: governor=performance · driver=intel_pstate\n",
+		"├── Firmware: Dell Inc. 2.22.2 (09/12/2024)\n",
+		"├── Security module: SELinux enforcing\n",
+		"├── Kernel taint: W kernel warning · O out-of-tree module · bit 29\n",
+		"├── Booted: ",
+	} {
+		if !strings.Contains(verbose.String(), want) {
+			t.Fatalf("%q가 없다:\n%s", want, verbose.String())
+		}
+	}
+	if strings.Contains(compact.String(), "CPU topology") || strings.Contains(compact.String(), "Booted") {
+		t.Fatalf("기본 출력에 상세 줄이 있다:\n%s", compact.String())
+	}
+	// 읽지 못한 값은 줄을 빼고, 보안 모듈이 없다고 확인했으면 none이다. taint가 0이면 none이다.
+	zero := uint64(0)
+	lines := strings.Join(infoSystemDetailLines(textStyle{}, &infoSystemDetails{Taint: &zero}), "\n")
+	if lines != "Kernel taint: none" {
+		t.Fatalf("lines = %q", lines)
+	}
+	lines = strings.Join(infoSystemDetailLines(textStyle{}, &infoSystemDetails{Security: "none"}), "\n")
+	if lines != "Security module: none" {
+		t.Fatalf("lines = %q", lines)
+	}
+	lines = strings.Join(infoSystemDetailLines(textStyle{}, &infoSystemDetails{Sockets: 1, Cores: 4, Threads: 8, NUMANodes: 1}), "\n")
+	if lines != "CPU topology: 1 socket · 4 cores · 8 threads · 1 NUMA node" {
+		t.Fatalf("lines = %q", lines)
 	}
 }

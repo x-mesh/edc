@@ -1,16 +1,22 @@
 package edc
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,13 +41,20 @@ func runInfo(args []string, version string) int {
 	verbose := configuredBoolFallback(config.Verbose, activeConfig.Defaults.Common.Verbose, false)
 	set.BoolVar(&verbose, "verbose", verbose, T("command.info.option.verbose"))
 	set.BoolVar(&verbose, "v", verbose, T("option.verbose"))
-	if err := set.Parse(args); err != nil {
+	positional, err := parseInterspersed(set, args)
+	if err != nil {
 		return 2
 	}
-	if set.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, T("cli.usage", "edc info [--public=false] [--timeout 3s] [-v]"))
+	sections, err := parseInfoSections(positional)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, T("cli.usage", infoUsage))
 		return 2
 	}
+	explicitVerbose := false
+	set.Visit(func(flag *flag.Flag) { explicitVerbose = explicitVerbose || flag.Name == "v" || flag.Name == "verbose" })
+	verbose = infoSectionVerbose(sections, verbose, explicitVerbose)
+	want := func(section string) bool { return sections == nil || sections[section] }
 	// 수집기는 서로 의존하지 않는다. 공인 IP 조회와 python shim 확인은 각각 수백 ms가 걸리므로 순서대로 돌리면 시간이 더해진다.
 	var (
 		collectors                                            sync.WaitGroup
@@ -59,36 +72,53 @@ func runInfo(args []string, version string) int {
 		publicIP, pythonVersion                               string
 		signals                                               infoSignals
 		diskSignals                                           map[string]diskSignal
+		physicalDisks                                         []infoPhysicalDisk
 	)
+	// 섹션을 고르면 그 섹션에 쓰는 수집기만 돌린다. host 정보는 swap과 CPU 수를 다른 섹션도 써서 늘 읽는다.
 	collectors.Go(func() { details, hostErr = collectHostDetails() })
 	// python 확인은 shim에 따라 수백 ms가 걸려 info 기본 실행에서 가장 느렸다. top과 info 기본 실행에서는 빼고 -v에서만 한다.
-	if verbose {
+	if verbose && want("system") {
 		collectors.Go(func() { pythonVersion = detectPythonVersion() })
+		collectors.Go(func() { capabilities = collectInfoCapabilities() })
 	}
-	collectors.Go(func() {
-		defaultInterface, gateway := collectDefaultRoute()
-		interfaces, interfaceErr = networkInterfaces(defaultInterface, gateway)
-	})
-	collectors.Go(func() {
-		disks, diskErr = collectDisks()
-		diskSignals = collectDiskSignals(disks, verbose)
-	})
+	if want("network") {
+		collectors.Go(func() {
+			defaultInterface, gateway := collectDefaultRoute()
+			interfaces, interfaceErr = networkInterfaces(defaultInterface, gateway)
+		})
+	}
+	if want("disk") {
+		collectors.Go(func() {
+			disks, diskErr = collectDisks()
+			diskSignals = collectDiskSignals(disks, verbose)
+			if verbose {
+				physicalDisks = collectPhysicalDisks(disks)
+			}
+		})
+	}
 	collectors.Go(func() { signals = collectInfoSignals(verbose) })
-	collectors.Go(func() { memory, memoryErr = collectInfoMemory() })
-	collectors.Go(func() { processes, processErr = collectInfoProcesses() })
-	collectors.Go(func() { capabilities = collectInfoCapabilities() })
-	collectors.Go(func() { listen = probeListen(context.Background(), defaultListenFamilies()) })
-	collectors.Go(func() { health = collectNetworkHealth() })
+	if want("memory") {
+		collectors.Go(func() { memory, memoryErr = collectInfoMemory() })
+	}
+	if want("process") {
+		collectors.Go(func() { processes, processErr = collectInfoProcesses() })
+	}
+	if want("listen") {
+		collectors.Go(func() { listen = probeListen(context.Background(), defaultListenFamilies()) })
+	}
+	if want("limits") {
+		collectors.Go(func() { health = collectNetworkHealth() })
+	}
 	// 기본은 DNS로 IP만 받는다. ipinfo.io는 TLS 뒤 첫 응답까지 약 190ms가 걸려 info에서 가장 느린 항목이었다.
 	// 기관과 지역은 ipinfo만 주므로 -v에서만 함께 묻는다.
-	if *includePublic {
+	if *includePublic && want("network") {
 		collectors.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 			defer cancel()
 			publicIP, publicIPErr = fetchPublicIPByDNS(ctx)
 		})
 	}
-	if *includePublic && verbose {
+	if *includePublic && verbose && want("network") {
 		collectors.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 			defer cancel()
@@ -105,7 +135,7 @@ func runInfo(args []string, version string) int {
 		return 1
 	}
 	details.PythonVersion = pythonVersion
-	signals.Disks = diskSignals
+	signals.Disks, signals.PhysicalDisks = diskSignals, physicalDisks
 	// 조회는 기본 동작이므로 실패해도 줄만 빼고 진단은 계속한다. 원인은 -v로 본다.
 	if verbose {
 		for _, err := range []error{publicIPErr, publicErr} {
@@ -120,10 +150,49 @@ func runInfo(args []string, version string) int {
 	}
 	color := richEnabled(os.Stdout)
 	memory.SwapUsed, memory.SwapTotal = details.SwapUsed, details.SwapTotal
-	printInfo(os.Stdout, version, details, interfaces, disks, public, signals, color, verbose)
-	printInfoResources(os.Stdout, memory, memoryErr, signals, processes, processErr, capabilities, color, verbose)
-	printInfoListen(os.Stdout, listen, runtime.GOOS == "darwin" && os.Geteuid() != 0, color, verbose)
-	printInfoNetworkHealth(os.Stdout, health, color, verbose)
+	hidesOtherAccounts := runtime.GOOS == "darwin" && os.Geteuid() != 0
+	if sections == nil {
+		printInfo(os.Stdout, version, details, interfaces, disks, public, signals, color, verbose)
+		printInfoResources(os.Stdout, memory, memoryErr, signals, processes, processErr, capabilities, color, verbose)
+		printInfoListen(os.Stdout, listen, signals.TCP, hidesOtherAccounts, color, verbose)
+		printInfoNetworkHealth(os.Stdout, health, color, verbose)
+		if verbose {
+			printInfoKernelLimits(os.Stdout, signals.KernelLimits, color)
+		}
+	} else {
+		// 섹션을 고르면 banner 없이 그 섹션만 정해진 순서로 출력한다. 섹션은 빈 줄로 시작하므로 맨 앞의 빈 줄만 뗀다.
+		var output bytes.Buffer
+		for _, section := range infoSectionNames {
+			if !sections[section] {
+				continue
+			}
+			switch section {
+			case "system":
+				printInfoSystem(&output, details, signals, color, verbose)
+				if verbose {
+					printInfoCapabilities(&output, capabilities, color)
+				}
+			case "network":
+				printInfoNetwork(&output, interfaces, public, signals, color, verbose)
+			case "disk":
+				printDiskUsage(&output, disks, signals.Disks, color, verbose)
+				printInfoPhysicalDisks(&output, signals.PhysicalDisks, color)
+			case "memory":
+				printInfoMemory(&output, memory, memoryErr, signals, color, verbose)
+			case "process":
+				printInfoProcesses(&output, processes, processErr, signals.ThreadStates, color, verbose)
+			case "listen":
+				printInfoListen(&output, listen, signals.TCP, hidesOtherAccounts, color, verbose)
+			case "limits":
+				// 기본 출력은 지원하지 않는 OS에서 이 섹션을 뺀다. 직접 고른 섹션은 Unsupported라도 보여 준다.
+				printInfoNetworkHealth(&output, health, color, verbose || health == nil || !health.Supported)
+				if verbose {
+					printInfoKernelLimits(&output, signals.KernelLimits, color)
+				}
+			}
+		}
+		os.Stdout.WriteString(strings.TrimPrefix(output.String(), "\n"))
+	}
 	// 포트 요약은 info에 새로 붙은 섹션이다. sock_diag나 libproc을 막는 sandbox에서 읽지 못해도 섹션에 Unavailable만 적고,
 	// 전에 0으로 끝나던 info의 exit code는 바꾸지 않는다.
 	if interfaceErr != nil || diskErr != nil || memoryErr != nil || processErr != nil {
@@ -132,12 +201,45 @@ func runInfo(args []string, version string) int {
 	return 0
 }
 
+const infoUsage = "edc info [section...] [--public=false] [--timeout 3s] [-v]"
+
+// infoSectionNames는 edc info가 인자로 받는 섹션 이름이다. 순서는 전체 출력의 순서와 같고, 섹션을 고르면 이 순서로 출력한다.
+var infoSectionNames = []string{"system", "network", "disk", "memory", "process", "listen", "limits"}
+
+// infoSectionVerbose는 섹션을 골랐을 때 상세 출력을 기본으로 한다. 섹션을 고른 것은 그 부분을 자세히 보려는 것이고, 출력이
+// 그 섹션으로 좁혀져 길이도 문제가 되지 않는다. 명령줄에서 -v나 --verbose를 직접 주면 그 값을 따르므로 -v=false로 짧게 볼 수 있다.
+func infoSectionVerbose(sections map[string]bool, verbose, explicit bool) bool {
+	if sections == nil || explicit {
+		return verbose
+	}
+	return true
+}
+
+// parseInfoSections는 인자로 받은 섹션 이름을 모은다. 인자가 없으면 nil이고, 전체를 출력한다는 뜻이다.
+func parseInfoSections(args []string) (map[string]bool, error) {
+	if len(args) == 0 {
+		return nil, nil
+	}
+	sections := map[string]bool{}
+	for _, arg := range args {
+		if !slices.Contains(infoSectionNames, arg) {
+			return nil, errors.New(T("cli.info.unknown_section", arg, strings.Join(infoSectionNames, ", ")))
+		}
+		sections[arg] = true
+	}
+	return sections, nil
+}
+
 type infoMemory struct {
 	Total, Available    uint64
 	SwapUsed, SwapTotal uint64
 	Basis               string
 	Details             []infoMemoryDetail
+	// Kernel은 -v에서만 보여 주는 줄이다. 줄마다 이름과 값의 쌍을 가진다. Linux에서만 채운다.
+	Kernel [][]infoMemoryValue
 }
+
+type infoMemoryValue struct{ Name, Value string }
 
 type infoMemoryDetail struct {
 	Name  string
@@ -158,6 +260,14 @@ func infoSwapText(style textStyle, used, total uint64) string {
 }
 
 func printInfoResources(writer io.Writer, memory infoMemory, memoryErr error, signals infoSignals, processes []topProcess, processErr error, capabilities []infoCapability, color, verbose bool) {
+	printInfoMemory(writer, memory, memoryErr, signals, color, verbose)
+	printInfoProcesses(writer, processes, processErr, signals.ThreadStates, color, verbose)
+	if verbose {
+		printInfoCapabilities(writer, capabilities, color)
+	}
+}
+
+func printInfoMemory(writer io.Writer, memory infoMemory, memoryErr error, signals infoSignals, color, verbose bool) {
 	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("📊 Memory Status"))
@@ -193,10 +303,21 @@ func printInfoResources(writer io.Writer, memory infoMemory, memoryErr error, si
 			style.tree(writer, branch, style.join(" · ", parts...))
 		}
 		if verbose {
+			for _, line := range memory.Kernel {
+				var parts []string
+				for _, value := range line {
+					parts = append(parts, style.kv(value.Name, value.Value))
+				}
+				style.tree(writer, "├──", style.join(" · ", parts...))
+			}
 			style.tree(writer, "├──", style.kv("Basis", memory.Basis))
 			style.tree(writer, "└──", style.dim("Detail counters can overlap; they are not parts to add together."))
 		}
 	}
+}
+
+func printInfoProcesses(writer io.Writer, processes []topProcess, processErr error, threadStates *infoThreadStates, color, verbose bool) {
+	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("Process Snapshot"))
 	if processErr != nil {
@@ -220,25 +341,143 @@ func printInfoResources(writer io.Writer, memory infoMemory, memoryErr error, si
 			line += style.kv("Threads", style.dim("unavailable"))
 		}
 		style.tree(writer, "├──", line)
-		style.tree(writer, "└──", style.dim("Top RSS"))
+		var groups []infoProcessGroup
 		if verbose {
-			style.line(writer, style.dim("    Resident memory; shared pages can appear in multiple processes."))
-		}
-		ordered := append([]topProcess(nil), processes...)
-		sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].RSS > ordered[j].RSS })
-		for _, process := range ordered[:min(3, len(ordered))] {
-			rss := style.paint(fmt.Sprintf("%9s", infoProcessSize(process.RSS)), richSizeColor(int64(process.RSS)))
-			nameWidth := 36
-			if style.width > 0 {
-				nameWidth = max(8, style.width-27)
+			if states := infoThreadStateLine(style, threadStates); states != "" {
+				style.tree(writer, "├──", style.kv("Thread states", states))
 			}
-			name := liveCell(ansi.Truncate(topProcessName(process.Command, 4096), nameWidth, "…"), nameWidth)
-			style.write(writer, "    ", "    ", style.dim("PID")+" "+fmt.Sprintf("%-7d ", process.PID)+name+" "+rss)
+			if threadStates != nil && len(threadStates.Stuck) > 0 {
+				title := "Uninterruptible (D) threads"
+				if more := threadStates.Counts["D"] - len(threadStates.Stuck); more > 0 {
+					title += fmt.Sprintf(" · %d more", more)
+				}
+				style.tree(writer, "├──", style.dim(title))
+				for _, thread := range threadStates.Stuck {
+					style.line(writer, style.dim("│   PID")+" "+fmt.Sprintf("%-7d ", thread.PID)+style.dim("TID")+" "+fmt.Sprintf("%-7d ", thread.TID)+thread.Command)
+				}
+			}
+			groups = append(groups, infoZombieGroup(processes))
+		}
+		rows := 3
+		if verbose {
+			rows = 10
+		}
+		groups = append(groups, infoProcessGroup{title: "Top RSS", processes: infoTopProcesses(processes, rows, func(process topProcess) uint64 { return process.RSS }),
+			value: func(process topProcess) string {
+				return style.paint(fmt.Sprintf("%9s", infoProcessSize(process.RSS)), richSizeColor(int64(process.RSS)))
+			}})
+		if verbose {
+			groups[len(groups)-1].note = "Resident memory; shared pages can appear in multiple processes."
+			groups = append(groups,
+				infoProcessGroup{title: "Top CPU time", note: "user + system time since the process started",
+					processes: infoTopProcesses(processes, 5, func(process topProcess) uint64 { return uint64(process.CPUTime) }),
+					value:     func(process topProcess) string { return fmt.Sprintf("%9s", svcFormatUptime(process.CPUTime)) }},
+				infoProcessGroup{title: "Top threads", processes: infoTopProcesses(processes, 5, func(process topProcess) uint64 { return uint64(process.Threads) }),
+					value: func(process topProcess) string { return fmt.Sprintf("%9d", process.Threads) }})
+		}
+		var shown []infoProcessGroup
+		for _, group := range groups {
+			if len(group.processes) > 0 {
+				shown = append(shown, group)
+			}
+		}
+		for index, group := range shown {
+			branch, indent := "├──", "│   "
+			if index == len(shown)-1 {
+				branch, indent = "└──", "    "
+			}
+			style.tree(writer, branch, style.dim(group.title))
+			if group.note != "" {
+				style.line(writer, style.dim(indent+group.note))
+			}
+			for _, process := range group.processes {
+				nameWidth := 36
+				if style.width > 0 {
+					nameWidth = max(8, style.width-27)
+				}
+				name := liveCell(ansi.Truncate(topProcessName(process.Command, 4096), nameWidth, "…"), nameWidth)
+				// D 목록처럼 값이 없는 줄은 이름 칸의 공백을 끝에 남기지 않는다.
+				style.write(writer, indent, indent, strings.TrimRight(style.dim("PID")+" "+fmt.Sprintf("%-7d ", process.PID)+name+" "+group.value(process), " "))
+			}
 		}
 	}
-	if !verbose {
-		return
+}
+
+// infoProcessGroup은 Process Snapshot 아래의 목록 하나다. 고른 process가 없으면 제목도 쓰지 않는다.
+type infoProcessGroup struct {
+	title, note string
+	processes   []topProcess
+	value       func(topProcess) string
+}
+
+// infoTopProcesses는 key가 큰 순서로 limit개를 고른다. key가 0인 process는 값을 모르거나 해당이 없으므로 뺀다.
+func infoTopProcesses(processes []topProcess, limit int, key func(topProcess) uint64) []topProcess {
+	var ordered []topProcess
+	for _, process := range processes {
+		if key(process) > 0 {
+			ordered = append(ordered, process)
+		}
 	}
+	sort.SliceStable(ordered, func(i, j int) bool { return key(ordered[i]) > key(ordered[j]) })
+	return ordered[:min(limit, len(ordered))]
+}
+
+// infoProcessStateNames는 Linux thread state 문자를 사람이 읽는 이름으로 바꾼다. 출력 순서도 이 순서다.
+var infoProcessStateNames = []struct{ code, name string }{
+	{"R", "running"}, {"S", "sleeping"}, {"I", "idle kernel"}, {"D", "uninterruptible (D)"}, {"Z", "zombie"}, {"T", "stopped"}, {"t", "traced"},
+}
+
+// infoThreadStateLine은 state별 thread 수다. 세지 못했으면 빈 문자열이다. D와 zombie는 경고색으로 쓴다.
+func infoThreadStateLine(style infoStyle, threads *infoThreadStates) string {
+	if threads == nil || len(threads.Counts) == 0 {
+		return ""
+	}
+	counts := maps.Clone(threads.Counts)
+	var parts []string
+	for _, state := range infoProcessStateNames {
+		if counts[state.code] == 0 {
+			continue
+		}
+		text := fmt.Sprintf("%d %s", counts[state.code], state.name)
+		if state.code == "D" || state.code == "Z" {
+			text = style.warn(text)
+		}
+		parts = append(parts, text)
+		delete(counts, state.code)
+	}
+	// 위 목록에 없는 state(X, W 등)는 합쳐서 센다.
+	other := 0
+	for _, count := range counts {
+		other += count
+	}
+	if other > 0 {
+		parts = append(parts, fmt.Sprintf("%d other", other))
+	}
+	switch {
+	case threads.Hidden:
+		parts = append(parts, style.dim("other users' processes hidden (hidepid)"))
+	case threads.Unread > 0:
+		parts = append(parts, style.dim(infoCount(threads.Unread, "thread")+" unreadable"))
+	}
+	return strings.Join(parts, style.dim(" · "))
+}
+
+// infoZombieGroup은 zombie process 목록이다. zombie는 부모가 거두지 않은 process라 PID를 차지하고, 부모를 고쳐야 사라진다.
+func infoZombieGroup(processes []topProcess) infoProcessGroup {
+	var zombies []topProcess
+	for _, process := range processes {
+		if process.State == "Z" {
+			zombies = append(zombies, process)
+		}
+	}
+	sort.SliceStable(zombies, func(i, j int) bool { return zombies[i].PID < zombies[j].PID })
+	return infoProcessGroup{title: "Zombie", processes: zombies[:min(5, len(zombies))],
+		value: func(process topProcess) string { return fmt.Sprintf("parent %d", process.PPID) }}
+}
+
+// printInfoCapabilities는 -v에서만 보이는 진단 도구 지원 여부다. 섹션을 고르면 system에 붙는다.
+func printInfoCapabilities(writer io.Writer, capabilities []infoCapability, color bool) {
+	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("Diagnostic Support"))
 	for index, capability := range capabilities {
@@ -256,7 +495,7 @@ const infoListenRows = 5
 // printInfoListen은 TCP와 UDP의 대기 소켓을 요약한다. 밖에서 닿을 수 있는지가 요약에서 묻는 것이므로
 // loopback은 개수만 세고, 주소를 해석하지 못한 소켓은 노출된 쪽으로 센다. -v는 loopback까지 모두 보여 준다.
 // hidesOtherAccounts는 macOS에서 root가 아니라 다른 계정의 소켓이 목록에서 빠진다는 뜻이다.
-func printInfoListen(writer io.Writer, result Result, hidesOtherAccounts, color, verbose bool) {
+func printInfoListen(writer io.Writer, result Result, connections *infoTCPConnections, hidesOtherAccounts, color, verbose bool) {
 	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("Listening Ports"))
@@ -288,6 +527,14 @@ func printInfoListen(writer io.Writer, result Result, hidesOtherAccounts, color,
 	count := func(label string, value int) string { return style.dim(label) + " " + fmt.Sprint(value) }
 	lines := []string{style.join(" · ", count("TCP", tcp), count("UDP", udp), infoListenExposed(style.textStyle, len(sockets)-loopback, scopes), count("Loopback", loopback))}
 	lines = append(lines, style.dim("External reachability is not checked"))
+	var groups []infoListenGroup
+	if verbose {
+		if connections != nil {
+			lines = append(lines, style.kv("TCP connections", infoTCPStateLine(style.textStyle, connections.States)))
+		}
+		groups = infoListenGroups(style.textStyle, sockets, connections)
+	}
+	summaryEnd := len(lines)
 	// 개수는 소켓 단위로 세고, 목록은 주소만 다른 소켓을 한 줄로 모아 그린다.
 	rows := groupListenSockets(shown)
 	limit := len(rows)
@@ -333,6 +580,58 @@ func printInfoListen(writer io.Writer, result Result, hidesOtherAccounts, color,
 	if hidesOtherAccounts {
 		lines = append(lines, style.dim("Sockets of other accounts are hidden without root"))
 	}
+	// 요약 그룹은 socket 목록 앞에 둔다. -v의 목록은 수백 줄일 수 있어서 무엇이 바쁜지를 먼저 보여 준다.
+	head, rest := lines[:summaryEnd], lines[summaryEnd:]
+	total := len(head) + len(groups) + len(rest)
+	index := 0
+	next := func() (string, string) {
+		index++
+		if index == total {
+			return "└──", "    "
+		}
+		return "├──", "│   "
+	}
+	for _, line := range head {
+		branch, _ := next()
+		style.tree(writer, branch, line)
+	}
+	for _, group := range groups {
+		branch, indent := next()
+		style.tree(writer, branch, style.dim(group.title))
+		for _, row := range group.rows {
+			style.write(writer, indent, indent, row)
+		}
+	}
+	for _, line := range rest {
+		branch, _ := next()
+		style.tree(writer, branch, line)
+	}
+}
+
+// printInfoKernelLimits는 network 밖에서 자주 닿는 커널 한도다. 값을 하나도 읽지 못한 OS에서는 섹션을 쓰지 않는다.
+func printInfoKernelLimits(writer io.Writer, limits *infoKernelLimits, color bool) {
+	if limits == nil {
+		return
+	}
+	style := newInfoStyle(color)
+	value := func(number *uint64) string {
+		if number == nil {
+			return "unavailable"
+		}
+		return fmt.Sprint(*number)
+	}
+	tasks := value(limits.Tasks) + " / " + value(limits.PIDMax) + " pid_max"
+	if limits.Tasks != nil && limits.PIDMax != nil && *limits.PIDMax > 0 {
+		usage := float64(*limits.Tasks) / float64(*limits.PIDMax) * 100
+		tasks += " " + style.level(fmt.Sprintf("(%.1f%%)", usage), topThreshold{warn: 80, danger: 95}.level(usage))
+	}
+	lines := []string{
+		style.kv("Tasks", style.join(" · ", tasks, "threads-max="+value(limits.ThreadsMax))),
+		style.kv("inotify per user", style.join(" · ", "watches="+value(limits.InotifyWatches), "instances="+value(limits.InotifyInstances))),
+		style.kv("Memory maps per process", value(limits.MaxMapCount)),
+	}
+	fmt.Fprintln(writer)
+	style.line(writer, style.heading("Kernel Limits"))
 	for index, line := range lines {
 		branch := "├──"
 		if index == len(lines)-1 {
@@ -340,6 +639,90 @@ func printInfoListen(writer io.Writer, result Result, hidesOtherAccounts, color,
 		}
 		style.tree(writer, branch, line)
 	}
+}
+
+// infoListenGroupRows는 -v의 요약 목록 하나에 담는 줄 수다.
+const infoListenGroupRows = 5
+
+// infoListenGroup은 -v에서 socket 목록 앞에 두는 요약 하나다. 줄이 없으면 제목도 쓰지 않는다.
+type infoListenGroup struct {
+	title string
+	rows  []string
+}
+
+// infoTCPStateOrder는 연결 상태를 적는 순서다. established는 0이어도 적고 나머지는 0이 아닐 때만 적는다.
+var infoTCPStateOrder = []string{"established", "syn-sent", "syn-recv", "fin-wait1", "fin-wait2", "time-wait", "close", "close-wait", "last-ack", "closing"}
+
+func infoTCPStateLine(style textStyle, states map[string]int) string {
+	var parts []string
+	for _, state := range infoTCPStateOrder {
+		if count := states[state]; count > 0 || state == "established" {
+			parts = append(parts, fmt.Sprintf("%d %s", count, state))
+		}
+	}
+	return style.join(" · ", parts...)
+}
+
+// infoListenGroups는 받은 연결이 많은 포트, 대기 socket이 많은 process, accept 큐가 쌓인 TCP listener를 고른다.
+func infoListenGroups(style textStyle, sockets []listenSocket, tcp *infoTCPConnections) []infoListenGroup {
+	owner := map[int]string{}
+	type processCount struct {
+		name    string
+		sockets int
+		pids    map[string]bool
+	}
+	var processes []*processCount
+	byName := map[string]*processCount{}
+	var backlog []string
+	for _, socket := range sockets {
+		name := listenCell(socket.Process)
+		if socket.Proto == "tcp" && owner[socket.Port] == "" {
+			owner[socket.Port] = name
+		}
+		count := byName[name]
+		if count == nil {
+			count = &processCount{name: name, pids: map[string]bool{}}
+			byName[name] = count
+			processes = append(processes, count)
+		}
+		count.sockets++
+		if socket.PID != "" {
+			count.pids[socket.PID] = true
+		}
+		if socket.Proto == "tcp" && socket.HasQueue && socket.RecvQ > 0 {
+			backlog = append(backlog, style.warn(fmt.Sprintf("%-6d %-20s %d/%d", socket.Port, name, socket.RecvQ, socket.SendQ)))
+		}
+	}
+	var groups []infoListenGroup
+	if tcp != nil {
+		ports := slices.Collect(maps.Keys(tcp.Inbound))
+		slices.SortFunc(ports, func(a, b int) int { return cmp.Or(tcp.Inbound[b]-tcp.Inbound[a], a-b) })
+		var rows []string
+		for _, port := range ports[:min(len(ports), infoListenGroupRows)] {
+			rows = append(rows, fmt.Sprintf("%-6d %-20s %d", port, cmp.Or(owner[port], "-"), tcp.Inbound[port]))
+		}
+		groups = append(groups, infoListenGroup{"Inbound connections by port (established)", rows})
+	}
+	slices.SortStableFunc(processes, func(a, b *processCount) int { return b.sockets - a.sockets })
+	var rows []string
+	for _, process := range processes[:min(len(processes), infoListenGroupRows)] {
+		row := fmt.Sprintf("%-20s %s", process.name, infoCount(process.sockets, "socket"))
+		if len(process.pids) > 1 {
+			row += style.dim(fmt.Sprintf(" · %d processes", len(process.pids)))
+		}
+		rows = append(rows, row)
+	}
+	groups = append(groups, infoListenGroup{"Listening sockets by process", rows})
+	if len(backlog) > 0 {
+		groups = append(groups, infoListenGroup{"Accept queue backlog (queued/limit)", backlog[:min(len(backlog), infoListenGroupRows)]})
+	}
+	var shown []infoListenGroup
+	for _, group := range groups {
+		if len(group.rows) > 0 {
+			shown = append(shown, group)
+		}
+	}
+	return shown
 }
 
 // infoListenScopeLabels는 바인딩 범위를 info에 적는 말이다. info는 영어로 적으므로 edc listen의 번역 키를 쓰지 않는다.
@@ -390,12 +773,82 @@ func infoCapabilityState(style textStyle, state string) string {
 func printInfo(writer io.Writer, version string, details hostDetails, interfaces []interfaceDetails, disks []diskDetails, public *publicNetworkInfo, signals infoSignals, color, verbose bool) {
 	style := newInfoStyle(color)
 	// banner가 이미 버전을 담으므로 Version 줄을 따로 두지 않는다.
-	fmt.Fprintf(writer, "%s\n\n", formatBanner(version, color))
+	fmt.Fprintf(writer, "%s\n", formatBanner(version, color))
 	if verbose {
+		fmt.Fprintln(writer)
 		style.line(writer, style.dim("Description :")+" This command displays server resource information.")
 		style.line(writer, style.dim("Author      :")+" "+author)
-		fmt.Fprintln(writer)
 	}
+	printInfoSystem(writer, details, signals, color, verbose)
+	printInfoNetwork(writer, interfaces, public, signals, color, verbose)
+	printDiskUsage(writer, disks, signals.Disks, color, verbose)
+	printInfoPhysicalDisks(writer, signals.PhysicalDisks, color)
+}
+
+// printInfoPhysicalDisks는 물리 디스크마다 크기, 종류, 모델을 쓰고 그 아래에 디스크 위의 마운트를 쓴다. 디스크가 없으면 아무것도
+// 쓰지 않는다. 마운트 목록만으로는 LVM이나 multipath 아래의 실제 디스크가 보이지 않는다.
+func printInfoPhysicalDisks(writer io.Writer, disks []infoPhysicalDisk, color bool) {
+	if len(disks) == 0 {
+		return
+	}
+	style := newInfoStyle(color)
+	fmt.Fprintln(writer)
+	style.line(writer, style.heading("💽 Physical Disks"))
+	for index, disk := range disks {
+		branch, indent := "├──", "│   "
+		if index == len(disks)-1 {
+			branch, indent = "└──", "    "
+		}
+		parts := []string{formatBytes(disk.Size)}
+		for _, part := range []string{disk.Kind, disk.Model} {
+			if part != "" {
+				parts = append(parts, part)
+			}
+		}
+		style.tree(writer, branch, style.kv(fmt.Sprintf("%-10s", disk.Name), strings.Join(parts, style.dim(" · "))))
+		if disk.Health != nil {
+			style.write(writer, indent, indent, style.kv("health", infoNVMeHealthLine(style.textStyle, *disk.Health)))
+		}
+		if len(disk.Mounts) > 0 {
+			style.write(writer, indent, indent, style.kv("mounts", strings.Join(disk.Mounts, ", ")))
+		}
+	}
+}
+
+// infoNVMeHealthLine은 NVMe 건강 줄이다. check.storage와 같은 기준으로 색을 칠한다. 누적 쓰기는 TB로, 1000 TB부터는 PB로 적는다.
+func infoNVMeHealthLine(style textStyle, health nvmeHealth) string {
+	wear := float64(health.PercentageUsed)
+	written := float64(health.DataUnitsWritten) * 512000 / 1e12
+	writtenText := fmt.Sprintf("%.1f TB written", written)
+	if written >= 1000 {
+		writtenText = fmt.Sprintf("%.2f PB written", written/1000)
+	}
+	parts := []string{
+		style.level(fmt.Sprintf("wear %d%%", health.PercentageUsed), checkWearLimits.level(wear)),
+		fmt.Sprintf("spare %d%%", health.AvailableSpare),
+		fmt.Sprintf("%d °C", health.TemperatureC),
+		writtenText,
+		fmt.Sprintf("%d power-on hours", health.PowerOnHours),
+	}
+	if health.spareLow() {
+		parts[1] = style.bad(parts[1] + " (below threshold)")
+	}
+	if health.MediaErrors > 0 {
+		parts = append(parts, style.warn(fmt.Sprintf("media errors %d", health.MediaErrors)))
+	} else {
+		parts = append(parts, style.good("media errors 0"))
+	}
+	if health.CriticalWarning != 0 {
+		parts = append(parts, style.bad(fmt.Sprintf("critical warning 0x%02x", health.CriticalWarning)))
+	}
+	return style.join(" · ", parts...)
+}
+
+// 아래 섹션 출력은 모두 빈 줄로 시작한다. 이어서 출력하면 섹션 사이가 한 줄씩 띄워진다.
+
+func printInfoSystem(writer io.Writer, details hostDetails, signals infoSignals, color, verbose bool) {
+	style := newInfoStyle(color)
+	fmt.Fprintln(writer)
 	style.line(writer, style.heading("🖥️  System Information"))
 	limits := newTopLimits(details.Cores, false)
 	loads := make([]string, 0, len(details.Load))
@@ -422,8 +875,107 @@ func printInfo(writer io.Writer, version string, details hostDetails, interfaces
 		if line := infoFileHandlesLine(signals.FileHandles); line != "" {
 			style.tree(writer, "├──", style.kv("Open files (system)", line))
 		}
+		for _, line := range infoSystemDetailLines(style.textStyle, signals.System) {
+			style.tree(writer, "├──", line)
+		}
+		booted := time.Now().Add(-details.Uptime)
+		style.tree(writer, "├──", style.join(" · ", style.kv("Booted", booted.Format("2006-01-02 15:04")), style.kv("Timezone", infoTimezone(booted))))
 	}
 	style.tree(writer, "└──", style.kv("Files (edc soft/hard)", formatLimit(details.RLimitSoft)+"/"+formatLimit(details.RLimitHard)))
+}
+
+// infoTaintFlags는 /proc/sys/kernel/tainted의 bit와 그 뜻이다. serious는 커널이 실제로 문제를 겪었다는 bit다.
+var infoTaintFlags = []struct {
+	bit     uint
+	label   string
+	serious bool
+}{
+	{0, "P proprietary module", false}, {1, "F module force-loaded", false}, {2, "S unsafe SMP", false},
+	{3, "R module force-unloaded", false}, {4, "M machine check", true}, {5, "B bad page", true},
+	{6, "U taint requested by user", false}, {7, "D kernel oops", true}, {8, "A ACPI table overridden", false},
+	{9, "W kernel warning", true}, {10, "C staging driver", false}, {11, "I firmware workaround", false},
+	{12, "O out-of-tree module", false}, {13, "E unsigned module", false}, {14, "L soft lockup", true},
+	{15, "K live patched", false}, {16, "X auxiliary", false}, {17, "T randstruct build", false}, {18, "N in-kernel test", false},
+}
+
+// infoTaintText는 taint 값을 뜻으로 바꾼다. 배포판이 쓰는 그 밖의 bit는 번호로 적는다.
+func infoTaintText(style textStyle, taint uint64) string {
+	if taint == 0 {
+		return style.good("none")
+	}
+	var parts []string
+	for _, flag := range infoTaintFlags {
+		if taint&(1<<flag.bit) == 0 {
+			continue
+		}
+		taint &^= 1 << flag.bit
+		if flag.serious {
+			parts = append(parts, style.warn(flag.label))
+		} else {
+			parts = append(parts, flag.label)
+		}
+	}
+	for bit := uint(0); bit < 64; bit++ {
+		if taint&(1<<bit) != 0 {
+			parts = append(parts, fmt.Sprintf("bit %d", bit))
+		}
+	}
+	return style.join(" · ", parts...)
+}
+
+// infoSystemDetailLines는 Linux에서 읽은 CPU 구성과 firmware, 보안 모듈, taint 줄이다. 읽지 못한 줄은 뺀다.
+func infoSystemDetailLines(style textStyle, details *infoSystemDetails) []string {
+	if details == nil {
+		return nil
+	}
+	var lines []string
+	if details.Threads > 0 {
+		parts := []string{infoCount(details.Sockets, "socket"), infoCount(details.Cores, "core"), infoCount(details.Threads, "thread")}
+		if details.NUMANodes > 0 {
+			parts = append(parts, infoCount(details.NUMANodes, "NUMA node"))
+		}
+		if details.Virtualization != "" {
+			parts = append(parts, details.Virtualization)
+		}
+		lines = append(lines, style.kv("CPU topology", style.join(" · ", parts...)))
+	}
+	if details.Governor != "" || details.FreqDriver != "" {
+		lines = append(lines, style.kv("CPU frequency", style.join(" · ", "governor="+cmp.Or(details.Governor, "unknown"), "driver="+cmp.Or(details.FreqDriver, "unknown"))))
+	}
+	if details.Firmware != "" {
+		lines = append(lines, style.kv("Firmware", details.Firmware))
+	}
+	if details.Security != "" {
+		lines = append(lines, style.kv("Security module", details.Security))
+	}
+	if details.Taint != nil {
+		lines = append(lines, style.kv("Kernel taint", infoTaintText(style, *details.Taint)))
+	}
+	return lines
+}
+
+// infoCount는 수와 단위다. 1이면 단수로 적는다.
+func infoCount(count int, unit string) string {
+	if count == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", count, unit)
+}
+
+// infoTimezone은 /etc/localtime이 가리키는 zoneinfo 이름과 그 시각의 약어와 UTC 차이다. 링크가 아니면 약어만 쓴다.
+func infoTimezone(at time.Time) string {
+	abbreviation, _ := at.Zone()
+	zone := abbreviation + " " + at.Format("-07:00")
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, name, found := strings.Cut(target, "zoneinfo/"); found {
+			return name + " (" + zone + ")"
+		}
+	}
+	return zone
+}
+
+func printInfoNetwork(writer io.Writer, interfaces []interfaceDetails, public *publicNetworkInfo, signals infoSignals, color, verbose bool) {
+	style := newInfoStyle(color)
 	fmt.Fprintln(writer)
 	style.line(writer, style.heading("🛜 Network Interface"))
 	// 조회하지 못하면 줄 자체를 빼서 없는 값을 설명하지 않는다.
@@ -447,10 +999,11 @@ func printInfo(writer io.Writer, version string, details hostDetails, interfaces
 	if signals.IPv6Default != "" {
 		style.tree(writer, "├──", style.kv("IPv6 default route", signals.IPv6Default))
 	}
-	// -v는 인터페이스 상세를 Local IP 아래에 하나 더 붙이므로 Local IP가 마지막 가지가 아니다.
+	// -v는 인터페이스와 bond 상세를 Local IP 아래에 더 붙이므로 Local IP가 마지막 가지가 아니다.
 	showInterfaces := verbose && len(signals.Interfaces) > 0
+	showBonds := verbose && len(signals.Bonds) > 0
 	branch, indent := "└──", "    "
-	if showInterfaces {
+	if showInterfaces || showBonds {
 		branch, indent = "├──", "│   "
 	}
 	style.tree(writer, branch, style.dim("Local IP"))
@@ -459,27 +1012,91 @@ func printInfo(writer io.Writer, version string, details hostDetails, interfaces
 		if index == len(interfaces)-1 {
 			branch = "└──"
 		}
-		gateway := ""
+		detail := ""
+		if speed := signals.LinkSpeeds[iface.Name]; speed != "" {
+			detail = style.dim(" · ") + speed
+		}
 		if iface.Gateway != "" {
-			gateway = style.dim(" · default · ") + style.kv("Gateway", iface.Gateway)
+			detail += style.dim(" · default · ") + style.kv("Gateway", iface.Gateway)
 		}
 		tags := ""
 		if kinds := infoInterfaceTags(iface); len(kinds) > 0 {
 			tags = style.dim(" · " + strings.Join(kinds, ", "))
 		}
-		style.line(writer, style.dim(indent+branch)+" "+style.kv(fmt.Sprintf("%-15s", iface.Name), infoInterfaceCIDR(iface)+gateway+tags))
+		style.line(writer, style.dim(indent+branch)+" "+style.kv(fmt.Sprintf("%-15s", iface.Name), infoInterfaceCIDR(iface)+detail+tags))
 	}
 	if showInterfaces {
-		style.tree(writer, "└──", style.dim("Interfaces"))
+		branch, indent := "└──", "    "
+		if showBonds {
+			branch, indent = "├──", "│   "
+		}
+		style.tree(writer, branch, style.dim("Interfaces"))
 		for index, iface := range signals.Interfaces {
 			branch := "├──"
 			if index == len(signals.Interfaces)-1 {
 				branch = "└──"
 			}
-			style.line(writer, style.dim("    "+branch)+" "+infoInterfaceLine(iface))
+			style.line(writer, style.dim(indent+branch)+" "+infoInterfaceLine(iface))
 		}
 	}
-	printDiskUsage(writer, disks, signals.Disks, color, verbose)
+	if showBonds {
+		printInfoBonds(writer, style, signals.Bonds)
+	}
+}
+
+// printInfoBonds는 bond마다 모드와 속도를 쓰고, 그 아래에 slave별 속도와 상태를 쓴다. active-backup의 bond 속도는 활성 slave의
+// 속도뿐이라, 백업 slave가 느리거나 내려가 있어도 bond 줄에는 드러나지 않는다.
+func printInfoBonds(writer io.Writer, style infoStyle, bonds []checkBond) {
+	style.tree(writer, "└──", style.dim("Bonds"))
+	for index, bond := range bonds {
+		branch, indent := "├──", "    │   "
+		if index == len(bonds)-1 {
+			branch, indent = "└──", "        "
+		}
+		var parts []string
+		if bond.Mode != "" {
+			parts = append(parts, bond.Mode)
+		}
+		if bond.Mbps > 0 {
+			parts = append(parts, formatLinkSpeed(bond.Mbps))
+		}
+		style.line(writer, style.dim("    "+branch)+" "+style.kv(fmt.Sprintf("%-15s", bond.Name), strings.Join(parts, style.dim(" · "))))
+		for slaveIndex, slave := range bond.Slaves {
+			branch := "├──"
+			if slaveIndex == len(bond.Slaves)-1 {
+				branch = "└──"
+			}
+			style.line(writer, style.dim(indent+branch)+" "+style.kv(fmt.Sprintf("%-11s", slave.Name), infoBondSlaveLine(style, bond, slave)))
+		}
+	}
+}
+
+// infoBondSlaveLine은 slave 하나의 속도와 상태다. mii_status가 up이 아니면 그 값을 그대로 보여 준다.
+func infoBondSlaveLine(style infoStyle, bond checkBond, slave checkBondSlave) string {
+	// speed를 읽지 못한 것과 링크가 없는 것은 다르다. MII가 down일 때만 링크가 없다고 적는다.
+	speed := "speed unknown"
+	switch {
+	case slave.Mbps > 0:
+		speed = formatLinkSpeed(slave.Mbps)
+	case slave.MII == "down":
+		speed = "no link"
+	}
+	var states []string
+	if slave.MII != "" && slave.MII != "up" {
+		states = append(states, slave.MII)
+	}
+	// balance-tlb·alb도 active_slave를 알리지만 backup 관계가 아니다.
+	if bond.Mode == "active-backup" && bond.Active != "" {
+		if slave.Name == bond.Active {
+			states = append(states, "active")
+		} else {
+			states = append(states, "backup")
+		}
+	}
+	if len(states) == 0 {
+		return speed
+	}
+	return speed + style.dim(" · "+strings.Join(states, ", "))
 }
 
 // infoInterfacesByRoute는 기본 경로를 가진 인터페이스를 맨 위로 올린다. 나머지의 순서는 그대로다.
@@ -628,6 +1245,9 @@ func printDiskUsageStyled(writer io.Writer, disks []diskDetails, signals map[str
 		if count := shared[disk.Mount]; count > 1 {
 			device += style.dim(fmt.Sprintf(" · %d mounts", count))
 		}
+		if verbose {
+			device += infoDiskFilesystem(style, disk, signals[disk.Mount])
+		}
 		style.write(writer, indent, indent, device)
 		// 마운트 옵션은 -v에서만 읽으므로 기본 출력에서는 비어 있다.
 		if options := signals[disk.Mount].Options; options != "" {
@@ -647,6 +1267,18 @@ func printDiskUsageStyled(writer io.Writer, disks []diskDetails, signals map[str
 		}
 		style.line(writer, style.dim(fmt.Sprintf("    %d %s hidden · edc disk check", images, noun)))
 	}
+}
+
+// infoDiskFilesystem은 -v의 Device 줄 뒤에 붙는 파일시스템 종류와 inode 사용률이다. 기본 출력은 inode가 경고 수준일 때만 보인다.
+func infoDiskFilesystem(style infoStyle, disk diskDetails, signal diskSignal) string {
+	text := ""
+	if fsType := cmp.Or(disk.FSType, signal.FSType); fsType != "" {
+		text += style.dim(" · ") + fsType
+	}
+	if signal.InodesTotal > 0 {
+		text += style.dim(" · ") + fmt.Sprintf("inodes %.1f%%", float64(signal.InodesUsed)/float64(signal.InodesTotal)*100)
+	}
+	return text
 }
 
 func countDiskImages(disks []diskDetails) int {

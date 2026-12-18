@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"os"
@@ -96,8 +97,11 @@ func TestInfoVerboseNetworkAndDiskDetails(t *testing.T) {
 		DNS:         infoDNS{Config: resolvConfig{Nameservers: []string{"192.0.2.53"}}},
 		IPv6Default: "fe80::1 dev eno1",
 		FileHandles: &infoFileHandles{Used: 2048, Max: 8192},
-		Interfaces:  []infoInterface{{Name: "eno1", MTU: 9000, MAC: "00:00:5e:00:53:01", Link: "1000 Mb/s full", IPv6: []string{"2001:db8::5/64"}}},
-		Disks:       map[string]diskSignal{"/": {Options: "rw,relatime"}, data: {ReadOnly: true, Options: "ro,noexec"}},
+		Interfaces: []infoInterface{
+			{Name: "eno1", MTU: 9000, MAC: "00:00:5e:00:53:01", Link: "1000 Mb/s full", IPv6: []string{"2001:db8::5/64"}},
+			{Name: "p2p2", MTU: 1500, MAC: "00:00:5e:00:53:02", Link: "10 Gb/s full", Unaddressed: true},
+		},
+		Disks: map[string]diskSignal{"/": {Options: "rw,relatime"}, data: {ReadOnly: true, Options: "ro,noexec"}},
 	}
 	interfaces := []interfaceDetails{{Name: "eno1", Address: "192.0.2.5", Mask: "255.255.255.0", Gateway: "192.0.2.1"}}
 	disks := []diskDetails{{Mount: "/", Device: "/dev/sda1", Total: 100, Used: 50, Percent: 50}, {Mount: data, Device: "/dev/sdb1", Total: 100, Used: 10, Percent: 10}}
@@ -107,7 +111,8 @@ func TestInfoVerboseNetworkAndDiskDetails(t *testing.T) {
 		"├── Open files (system): 2048 / 8192 (25.00%)\n",
 		"├── IPv6 default route: fe80::1 dev eno1\n",
 		"├── Local IP\n│   └── eno1           : 192.0.2.5/24 · default · Gateway: 192.0.2.1\n└── Interfaces\n",
-		"    └── eno1           : mtu 9000 · 1000 Mb/s full · MAC 00:00:5e:00:53:01 · IPv6 2001:db8::5/64\n",
+		"    ├── eno1           : mtu 9000 · 1000 Mb/s full · MAC 00:00:5e:00:53:01 · IPv6 2001:db8::5/64\n",
+		"    └── p2p2           : mtu 1500 · 10 Gb/s full · MAC 00:00:5e:00:53:02 · no address\n",
 		"│   options: rw,relatime\n",
 		"(read-only)\n    Device: /dev/sdb1\n    options: ro,noexec\n",
 	} {
@@ -121,6 +126,21 @@ func TestInfoVerboseNetworkAndDiskDetails(t *testing.T) {
 	printInfo(&compact, "test", hostDetails{}, interfaces, disks, nil, infoSignals{DNS: signals.DNS}, false, false)
 	if !strings.Contains(compact.String(), "└── Local IP\n    └── eno1") || strings.Contains(compact.String(), "Interfaces") || strings.Contains(compact.String(), "options:") {
 		t.Fatalf("기본 출력이 바뀌었다:\n%s", compact.String())
+	}
+
+	// 링크 속도는 기본 출력에서도 주소 뒤, 기본 경로 앞에 붙는다.
+	var linked strings.Builder
+	printInfo(&linked, "test", hostDetails{}, interfaces, nil, nil, infoSignals{DNS: signals.DNS, LinkSpeeds: map[string]string{"eno1": "10 Gb/s"}}, false, false)
+	if want := "    └── eno1           : 192.0.2.5/24 · 10 Gb/s · default · Gateway: 192.0.2.1\n"; !strings.Contains(linked.String(), want) {
+		t.Fatalf("기본 출력에 %q가 없다:\n%s", want, linked.String())
+	}
+}
+
+func TestFormatLinkSpeed(t *testing.T) {
+	for mbps, want := range map[int]string{100: "100 Mb/s", 1000: "1 Gb/s", 2500: "2.5 Gb/s", 10000: "10 Gb/s", 25000: "25 Gb/s", 100000: "100 Gb/s"} {
+		if got := formatLinkSpeed(mbps); got != want {
+			t.Fatalf("formatLinkSpeed(%d) = %q, want %q", mbps, got, want)
+		}
 	}
 }
 
@@ -227,5 +247,76 @@ func TestDeletedOpenSummaryKeepsTheLargestFiles(t *testing.T) {
 	lines := deletedOpenLines(deletedOpenSummary{Top: []deletedOpenFile{{Path: "/var/log/app.log", Size: 4 << 30, PID: 100, Comm: "java"}}})
 	if len(lines) != 1 || lines[0] != "   4.0 GB  pid 100 java  /var/log/app.log" {
 		t.Fatalf("lines = %q", lines)
+	}
+}
+
+func TestInfoVerboseNetworkShowsBondSlaves(t *testing.T) {
+	signals := infoSignals{
+		Interfaces: []infoInterface{{Name: "NAS", MTU: 1500, Link: "1 Gb/s full via bond1"}},
+		Bonds: []checkBond{
+			{Name: "bond0", Mode: "802.3ad", Mbps: 2000, Slaves: []checkBondSlave{{Name: "em1", MII: "up", Mbps: 1000}, {Name: "em2", MII: "up", Mbps: 1000}}},
+			{Name: "bond1", Mode: "active-backup", Active: "em4", Mbps: 1000, Slaves: []checkBondSlave{{Name: "em3", MII: "up", Mbps: 100}, {Name: "em4", MII: "up", Mbps: 1000}, {Name: "em5", MII: "down"}}},
+		},
+	}
+	var out bytes.Buffer
+	printInfoNetwork(&out, []interfaceDetails{{Name: "NAS", Address: "10.0.0.2", Mask: "255.255.255.0"}}, nil, signals, false, true)
+	want := "├── Local IP\n│   └── NAS            : 10.0.0.2/24\n" +
+		"├── Interfaces\n│   └── NAS            : mtu 1500 · 1 Gb/s full via bond1\n" +
+		"└── Bonds\n" +
+		"    ├── bond0          : 802.3ad · 2 Gb/s\n" +
+		"    │   ├── em1        : 1 Gb/s\n" +
+		"    │   └── em2        : 1 Gb/s\n" +
+		"    └── bond1          : active-backup · 1 Gb/s\n" +
+		"        ├── em3        : 100 Mb/s · backup\n" +
+		"        ├── em4        : 1 Gb/s · active\n" +
+		"        └── em5        : no link · down, backup\n"
+	if !strings.HasSuffix(out.String(), want) {
+		t.Fatalf("network =\n%s\nwant suffix\n%s", out.String(), want)
+	}
+	// speed를 읽지 못한 up slave는 링크가 없는 것이 아니고, balance-alb의 active_slave는 backup 관계가 아니다.
+	alb := checkBond{Name: "bond2", Mode: "balance-alb", Active: "p1", Slaves: []checkBondSlave{{Name: "p1", MII: "up"}, {Name: "p2", MII: "up", Mbps: 1000}}}
+	for _, test := range []struct{ slave, want string }{{"p1", "speed unknown"}, {"p2", "1 Gb/s"}} {
+		for _, slave := range alb.Slaves {
+			if slave.Name == test.slave {
+				if got := infoBondSlaveLine(newInfoStyle(false), alb, slave); got != test.want {
+					t.Fatalf("%s = %q, want %q", test.slave, got, test.want)
+				}
+			}
+		}
+	}
+	var compact bytes.Buffer
+	printInfoNetwork(&compact, []interfaceDetails{{Name: "NAS", Address: "10.0.0.2", Mask: "255.255.255.0"}}, nil, signals, false, false)
+	if strings.Contains(compact.String(), "Bonds") {
+		t.Fatalf("compact output shows bonds:\n%s", compact.String())
+	}
+}
+
+func TestInfoVerboseDiskShowsFilesystemAndPhysicalDisks(t *testing.T) {
+	disks := []diskDetails{{Mount: "/", Device: "/dev/mapper/onn-root", Total: 100 << 30, Used: 10 << 30, Percent: 10}}
+	signals := map[string]diskSignal{"/": {FSType: "ext4", InodesUsed: 21, InodesTotal: 1000}}
+	var verbose, compact bytes.Buffer
+	printDiskUsage(&verbose, disks, signals, false, true)
+	printDiskUsage(&compact, disks, signals, false, false)
+	if !strings.Contains(verbose.String(), "Device: /dev/mapper/onn-root · ext4 · inodes 2.1%\n") {
+		t.Fatalf("verbose disk =\n%s", verbose.String())
+	}
+	if strings.Contains(compact.String(), "ext4") || strings.Contains(compact.String(), "inodes") {
+		t.Fatalf("compact disk shows filesystem details:\n%s", compact.String())
+	}
+	var physical bytes.Buffer
+	printInfoPhysicalDisks(&physical, []infoPhysicalDisk{
+		{Name: "sda", Kind: "HDD", Model: "DELL PERC H730P Mini", Size: 299 << 30, Mounts: []string{"/", "/boot"}},
+		{Name: "sdc", Size: 1 << 40},
+	}, false)
+	want := "\n💽 Physical Disks\n" +
+		"├── sda       : 299.00 GB · HDD · DELL PERC H730P Mini\n" +
+		"│   mounts: /, /boot\n" +
+		"└── sdc       : 1.00 TB\n"
+	if physical.String() != want {
+		t.Fatalf("physical =\n%q\nwant\n%q", physical.String(), want)
+	}
+	var none bytes.Buffer
+	if printInfoPhysicalDisks(&none, nil, false); none.Len() != 0 {
+		t.Fatalf("no disks printed %q", none.String())
 	}
 }

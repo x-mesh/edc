@@ -178,8 +178,9 @@ var (
 		regexp.MustCompile(`()forced readonly`),
 		regexp.MustCompile(`()Filesystem has been shut down`),
 	}
-	eventsLinkNIC   = regexp.MustCompile(`(\S+):? NIC Link is (Up|Down)`)
-	eventsLinkPlain = regexp.MustCompile(`(\S+): Link is (Up|Down)`)
+	// tg3처럼 상태를 소문자로 쓰는 드라이버가 있다("em3: Link is down", "Link is up at 100 Mbps").
+	eventsLinkNIC   = regexp.MustCompile(`(\S+):? NIC Link is (Up|Down|up|down)`)
+	eventsLinkPlain = regexp.MustCompile(`(\S+): Link is (Up|Down|up|down)`)
 	eventsLinkReady = regexp.MustCompile(`(\S+): link becomes ready`)
 	// comm에 콜론이 들어가도(kworker/u8:3) 탐욕 매칭이 마지막 콜론을 pid 앞으로 둔다.
 	eventsHungTaskLine    = regexp.MustCompile(`INFO: task (\S+):(\d+) blocked for more than (\d+) seconds`)
@@ -472,6 +473,11 @@ func eventsKernelCandidate(message string) bool {
 			return true
 		}
 	}
+	for _, keyword := range eventsHardwareKeywords {
+		if strings.Contains(message, keyword) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -523,7 +529,7 @@ func matchKernelLine(line kernelLine, cgroups map[string]string) (eventsSignal, 
 	}
 	for _, pattern := range []*regexp.Regexp{eventsLinkNIC, eventsLinkPlain} {
 		if match := pattern.FindStringSubmatch(message); match != nil {
-			return linkSignal(signal, match[1], match[2] == "Up"), true
+			return linkSignal(signal, match[1], strings.EqualFold(match[2], "up")), true
 		}
 	}
 	if match := eventsLinkReady.FindStringSubmatch(message); match != nil {
@@ -634,6 +640,7 @@ func evaluateEvents(facts eventsFacts) []Result {
 		eventsErrorsResult(facts),
 		eventsKernelCategory(facts, eventsSegfault, byKind[eventsSegfault], StatusWarn),
 		eventsKernelCategory(facts, eventsHungTask, byKind[eventsHungTask], StatusWarn),
+		eventsKernelCategory(facts, eventsHardware, byKind[eventsHardware], StatusWarn),
 		eventsClockResult(facts, byKind[eventsClock]),
 	}
 }
@@ -858,8 +865,11 @@ func eventsDurationText(value time.Duration) string {
 	return text
 }
 
-// matchKernelFault는 커널 자신의 멈춤과 오류다. soft lockup도 BUG:로 시작하므로 oops보다 먼저 본다.
+// matchKernelFault는 커널 자신의 멈춤과 오류, 그리고 장치가 알린 하드웨어 고장이다. soft lockup도 BUG:로 시작하므로 oops보다 먼저 본다.
 func matchKernelFault(signal eventsSignal, message string) (eventsSignal, bool) {
+	if hardware, ok := matchKernelHardware(signal, message); ok {
+		return hardware, true
+	}
 	if match := eventsHungTaskLine.FindStringSubmatch(message); match != nil {
 		signal.Kind, signal.Subject = eventsHungTask, match[1]
 		signal.Brief = fmt.Sprintf("%s pid=%s %ss", match[1], match[2], match[3])

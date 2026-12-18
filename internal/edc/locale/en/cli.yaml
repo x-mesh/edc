@@ -41,6 +41,7 @@ cli:
     tls_skipped_for_http: "edc applies no TLS to an HTTP target"
   info:
     host_failed: "edc did not read the system information: %v"
+    unknown_section: "unknown info section %q: use one of %s"
     public_failed: "the public network lookup failed: %v"
   log_history:
     selected_run: "Selected run"

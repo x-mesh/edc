@@ -88,7 +88,7 @@ func TestCleanCatalogSplitsByPlatform(t *testing.T) {
 		return list
 	}
 	common := []string{"go-build", "go-mod", "npm", "pnpm", "uv", "homebrew"}
-	shared := []string{"cargo-registry", "cargo-git", "cargo-target", "zig", "bun", "pip", "playwright", "puppeteer", "node-gyp"}
+	shared := []string{"cargo-registry", "cargo-git", "cargo-target", "cargo-build", "zig", "bun", "pip", "playwright", "puppeteer", "node-gyp"}
 	linux := append(append(append([]string{}, common...), shared...), "huggingface", "rustup-toolchains", "journald", "apt-archives")
 	if got := ids("linux"); !reflect.DeepEqual(got, linux) {
 		t.Fatalf("linux = %v", got)
@@ -136,7 +136,7 @@ func TestCleanCatalogSplitsByPlatform(t *testing.T) {
 		"go-build": "go clean -cache", "go-mod": "go clean -modcache", "npm": "npm cache clean --force",
 		"pnpm": "pnpm store prune", "uv": "uv cache clean", "homebrew": "brew cleanup -s",
 		"xcode-derived-data": "", "swiftpm": "swift package purge-cache", "temp-xcode-builds": "",
-		"cargo-registry": "", "cargo-git": "", "cargo-target": "", "zig": "", "bun": "bun pm cache rm", "pip": "pip3 cache purge",
+		"cargo-registry": "", "cargo-git": "", "cargo-target": "", "cargo-build": "", "zig": "", "bun": "bun pm cache rm", "pip": "pip3 cache purge",
 		"playwright": "", "puppeteer": "", "node-gyp": "", "electron": "", "coresimulator-caches": "",
 		"huggingface": "hf cache delete", "rustup-toolchains": "rustup toolchain uninstall <toolchain>", "ollama": "ollama rm <model>",
 		"xcode-device-support": "", "app-updates": "", "app-logs": "", "app-caches": "", "dot-cache": "",

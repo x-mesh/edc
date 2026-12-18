@@ -228,7 +228,7 @@ _edc() {
           fi
           ;;
         info)
-          _arguments '--public[public IP, 지역, ASN 조회. --public=false로 끕니다]' '--timeout[public 조회 제한 시간]:duration' '(-v --verbose)'{-v,--verbose}'[조회 실패 원인 출력]'
+          _arguments '--public[public IP, 지역, ASN 조회. --public=false로 끕니다]' '--timeout[public 조회 제한 시간]:duration' '(-v --verbose)'{-v,--verbose}'[조회 실패 원인 출력]' '*:section:(system network disk memory process listen limits)'
           ;;
         doctor)
           _arguments $common '--profile[default 또는 full]:profile:(default full)' '--all-ips[DNS 응답 IP별 직접 연결 검사]' '1:host or URL:_hosts'
@@ -598,7 +598,7 @@ _edc() {
         else _edc_paths -d "$cur"; fi
       else COMPREPLY=($(compgen -W "$common -i --interval --duration --expect-status" -- "$cur")); fi ;;
 
-    info) COMPREPLY=($(compgen -W "--public --timeout --verbose -v" -- "$cur")) ;;
+    info) COMPREPLY=($(compgen -W "system network disk memory process listen limits --public --timeout --verbose -v" -- "$cur")) ;;
     doctor) COMPREPLY=($(compgen -W "$common --profile --all-ips" -- "$cur")) ;;
     dns)
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "lookup compare config" -- "$cur")); else COMPREPLY=($(compgen -W "$common --resolver" -- "$cur")); fi ;;

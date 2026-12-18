@@ -87,11 +87,12 @@ var (
 		cleanReasonInvalidEnv, cleanReasonEndpointScheme, cleanReasonSocketMissing, cleanReasonConnectionRefused,
 		cleanReasonEngineTimeout, cleanReasonAPIVersion, cleanReasonHTTPStatus, cleanReasonRequestFailed,
 		cleanReasonGitOutputTruncated, cleanReasonBaseMissing, cleanReasonGitdirMissing, cleanReasonWorktreeLimit,
-		cleanReasonNotDirectory, cleanReasonProjectLimit, cleanReasonTrackedFiles, cleanReasonGitUnknown, cleanReasonNoResponse}
+		cleanReasonNotDirectory, cleanReasonProjectLimit, cleanReasonTrackedFiles, cleanReasonGitUnknown, cleanReasonNoResponse,
+		cleanReasonInvalidConfig, cleanReasonPerWorkspace, cleanReasonSharedFolder}
 	cleanCategories = []string{"build_cache", "package_cache", "downloaded_binary", "xcode_support", "app_cache", "logs", "model", "toolchain"}
 	cleanCosts      = []string{"low", "medium", "high", "unknown", "lost"}
 	cleanSpecIDs    = []string{"go-build", "go-mod", "npm", "pnpm", "uv", "homebrew", cleanDerivedID, "swiftpm",
-		"temp-xcode-builds", "cargo-registry", "cargo-git", "cargo-target", "zig", "bun", "pip", "playwright", "puppeteer", "node-gyp", "electron",
+		"temp-xcode-builds", "cargo-registry", "cargo-git", "cargo-target", "cargo-build", "zig", "bun", "pip", "playwright", "puppeteer", "node-gyp", "electron",
 		"xcode-device-support", "coresimulator-caches", "app-updates", "app-logs", "huggingface", "rustup-toolchains", "ollama",
 		"app-caches", "dot-cache", "journald", "apt-archives"}
 	cleanNotMeasured = []cleanNotMeasuredItem{
@@ -141,6 +142,8 @@ type cleanSpec struct {
 	groupApps     bool
 	groupChildren bool
 	children      *cleanChildren
+	// cargoBuildDir는 위치를 Cargo의 build.build-dir 설정에서 찾는 후보다.
+	cargoBuildDir bool
 }
 
 // cleanChildren은 fixed 폴더의 1단계 항목을 따로 재는 묶음 후보다. suffix가 있으면 이름 끝이 맞는 항목만 재고,
@@ -191,6 +194,10 @@ func cleanCatalog(goos, home string) []cleanSpec {
 		// build.target-dir(CARGO_BUILD_TARGET_DIR)보다 먼저 본다. 설정 파일의 build.target-dir은 읽지 않는다.
 		cleanSpec{id: "cargo-target", category: "build_cache", priority: "P1",
 			envs: []cleanEnv{{"CARGO_TARGET_DIR", ""}, {"CARGO_BUILD_TARGET_DIR", ""}}, regenerable: true, cost: "medium"},
+		// build.build-dir은 deps·incremental 같은 중간 산출물을 target 밖으로 옮긴다. 카탈로그 끝의 ~/.cache 나머지 묶음이 이
+		// 폴더를 앱 캐시로 세지 않도록 dot-cache보다 앞에 둔다. rm -rf는 폴더 전체가 Cargo 것이라고 확인했을 때만 보인다.
+		cleanSpec{id: "cargo-build", category: "build_cache", priority: "P1", envs: []cleanEnv{{cleanCargoBuildDirEnv, ""}},
+			cargoBuildDir: true, regenerable: true, cost: "medium"},
 		cleanSpec{id: "zig", category: "build_cache", priority: "P1", fixed: at(".cache/zig"),
 			envs: []cleanEnv{{"ZIG_GLOBAL_CACHE_DIR", ""}, {"XDG_CACHE_HOME", "zig"}}, regenerable: true, cost: "medium", remove: true,
 			// zig의 resolveGlobalCacheDir(src/introspect.zig)는 빈 XDG_CACHE_HOME을 건너뛰고 ~/.cache/zig를 쓴다.
@@ -431,6 +438,8 @@ type cleanItem struct {
 	grouped bool
 	// remainder는 묶음 후보가 앞선 후보를 뺀 나머지 항목을 모두 잰다는 뜻이다. 위치 칸에 제외 표시를 붙인다.
 	remainder bool
+	// owned는 잰 폴더 전체가 그 도구의 것이라고 내용으로 확인했다는 뜻이다. 지우는 명령을 보여도 된다.
+	owned bool
 }
 
 func (item cleanItem) counted() bool {
@@ -486,7 +495,8 @@ func cleanScan(ctx context.Context, deps cleanDeps, specs []cleanSpec) []cleanIt
 			continue
 		}
 		scanner.measureOne(ctx, spec, &item, resolvedHome)
-		if spec.remove && item.counted() && len(item.roots) > 0 && !cleanLocatedByWholeVariable(spec, item) {
+		removable := spec.remove && !cleanLocatedByWholeVariable(spec, item) || item.owned
+		if removable && item.counted() && len(item.roots) > 0 {
 			item.Cleanup = cleanRemoveCommand(item.roots, deps.home, resolvedHome)
 		}
 		items = append(items, item)
@@ -900,6 +910,9 @@ func cleanBlocks(info fs.FileInfo) uint64 {
 
 // locate는 후보의 보고된 경로를 낸다. 찾지 못하면 item에 상태를 적고 false를 낸다. 경로를 추측하지 않는다.
 func (scanner *cleanScanner) locate(ctx context.Context, spec cleanSpec, item *cleanItem) (string, bool) {
+	if spec.cargoBuildDir {
+		return scanner.locateCargoBuildDir(item)
+	}
 	if spec.tool == "" {
 		return scanner.locateByPath(spec, item)
 	}

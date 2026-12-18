@@ -534,3 +534,39 @@ func TestSvcCollectionDoesNotTreatMissingMainProcessAsObservedZero(t *testing.T)
 		}
 	}
 }
+
+func TestParseSystemdVersion(t *testing.T) {
+	cases := map[string]int{
+		"systemd 219\n+PAM +AUDIT +SELINUX":         219,
+		"systemd 255 (255.4-1ubuntu8)\n+PAM +AUDIT": 255,
+		"systemd 235": 235,
+		"":            0,
+		"systemd":     0,
+		"systemd abc": 0,
+		"udev 219":    0,
+	}
+	for output, want := range cases {
+		if got := parseSystemdVersion(output); got != want {
+			t.Fatalf("parseSystemdVersion(%q) = %d, want %d", output, got, want)
+		}
+	}
+}
+
+func TestSystemdPropertiesDropsNRestartsBefore235(t *testing.T) {
+	properties := []string{"Id", "NRestarts", "MainPID"}
+	cases := map[int]string{
+		219: "Id,MainPID",
+		234: "Id,MainPID",
+		235: "Id,NRestarts,MainPID",
+		255: "Id,NRestarts,MainPID",
+		0:   "Id,NRestarts,MainPID",
+	}
+	for version, want := range cases {
+		if got := strings.Join(systemdProperties(properties, version), ","); got != want {
+			t.Fatalf("systemdProperties(%d) = %q, want %q", version, got, want)
+		}
+	}
+	if strings.Join(properties, ",") != "Id,NRestarts,MainPID" {
+		t.Fatalf("입력 목록이 바뀌었다: %v", properties)
+	}
+}

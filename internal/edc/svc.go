@@ -30,6 +30,38 @@ const (
 // svcShowProperties는 systemctl show로 읽는 속성이다. 순서는 출력에 영향이 없다.
 var svcShowProperties = []string{"Id", "LoadState", "ActiveState", "SubState", "Result", "MainPID", "NRestarts", "ActiveEnterTimestampMonotonic", "ControlGroup"}
 
+// systemdNRestartsVersion은 NRestarts 속성이 생긴 systemd 버전이다. 그보다 오래된 systemd(CentOS 7의 219)는 이 속성을
+// 받으면 첫 unit의 값만 출력하고 exit 1로 끝나서, 종료 코드를 무시해도 나머지 unit을 읽을 수 없다.
+const systemdNRestartsVersion = 235
+
+// systemdProperties는 그 버전의 systemd가 아는 속성만 남긴다. 버전을 모르면(0) 모두 남겨 실패를 숨기지 않는다.
+func systemdProperties(properties []string, version int) []string {
+	if version <= 0 || version >= systemdNRestartsVersion {
+		return properties
+	}
+	kept := make([]string, 0, len(properties))
+	for _, property := range properties {
+		if property != "NRestarts" {
+			kept = append(kept, property)
+		}
+	}
+	return kept
+}
+
+// parseSystemdVersion은 "systemctl --version" 첫 줄("systemd 219", "systemd 255 (255.4-1ubuntu8)")에서 번호를 읽는다.
+func parseSystemdVersion(output string) int {
+	line, _, _ := strings.Cut(output, "\n")
+	fields := strings.Fields(line)
+	if len(fields) < 2 || fields[0] != "systemd" {
+		return 0
+	}
+	version, err := strconv.Atoi(fields[1])
+	if err != nil || version < 0 {
+		return 0
+	}
+	return version
+}
+
 // errSvcNeedsRoot는 root가 아니라 읽지 못한 원천이다. 확인하지 못한 항목을 통과로 보이지 않게 skip으로 둔다.
 var errSvcNeedsRoot = errors.New("needs root")
 

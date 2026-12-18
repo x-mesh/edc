@@ -41,6 +41,7 @@ cli:
     tls_skipped_for_http: "HTTP target에는 TLS를 적용하지 않습니다"
   info:
     host_failed: "system 정보를 읽지 못했습니다: %v"
+    unknown_section: "알 수 없는 info 섹션 %q: 다음 중 하나를 쓰세요: %s"
     public_failed: "public network 조회 실패: %v"
   log_history:
     selected_run: "선택한 실행"

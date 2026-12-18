@@ -48,6 +48,130 @@ func (link checkNetworkLink) detail() string {
 	return link.State
 }
 
+// checkBond는 bond 하나와 그 slave다.
+type checkBond struct {
+	Name string
+	// Mode는 bonding 모드 이름(active-backup, 802.3ad 등)이고, Active는 active-backup에서 지금 트래픽을 받는 slave다.
+	// Mbps는 커널이 활성 slave로 계산한 bond 속도다. 읽지 못하면 비어 있거나 0이다.
+	Mode, Active string
+	Mbps         int
+	Slaves       []checkBondSlave
+}
+
+type checkBondSlave struct {
+	Name string
+	// MII는 bonding driver가 판정한 slave의 링크 상태(up, down, going back 등)다. 읽지 못하면 비어 있다.
+	MII string
+	// Mbps는 협상한 속도다. 링크가 없거나 읽지 못하면 0이다.
+	Mbps int
+}
+
+// checkBondIssues는 이중화나 대역폭을 잃은 slave를 "bond: slave" 꼴로 적는다. 내려간 slave가 있으면 failover할 곳이 없다.
+// 다른 slave보다 느린 slave는 active-backup에서 failover하면 bond 전체가 그 속도로 떨어지고, 802.3ad에서는 속도가 다른 포트를
+// 한 aggregator로 묶지 않는다. 그래서 평소 bond 속도에는 드러나지 않는 backup slave까지 본다.
+func checkBondIssues(bonds []checkBond) (down, slow []string) {
+	for _, bond := range bonds {
+		// 속도는 MII가 up인 slave끼리만 비교한다. 내려간 slave나 상태를 읽지 못한 slave의 속도는 쓸 수 있는 대역이 아니다.
+		fastest := 0
+		for _, slave := range bond.Slaves {
+			if slave.MII == "up" {
+				fastest = max(fastest, slave.Mbps)
+			}
+		}
+		for _, slave := range bond.Slaves {
+			switch {
+			case slave.MII != "" && slave.MII != "up":
+				down = append(down, fmt.Sprintf("%s: %s %s", bond.Name, slave.Name, slave.MII))
+			case slave.MII == "up" && slave.Mbps > 0 && slave.Mbps < fastest:
+				slow = append(slow, fmt.Sprintf("%s: %s %s < %s", bond.Name, slave.Name, formatLinkSpeed(slave.Mbps), formatLinkSpeed(fastest)))
+			}
+		}
+	}
+	return down, slow
+}
+
+// checkNIC는 링크가 올라온 물리 NIC 하나다. Advertised와 Partner는 ethtool의 legacy link mode 비트이고, 읽지 못했거나 드라이버가
+// 상대 광고를 알리지 않으면 0이다. CarrierChanges는 부팅 뒤 링크가 오르내린 횟수이고 파일이 없으면 -1이다.
+type checkNIC struct {
+	Name                string
+	Mbps                int
+	Advertised, Partner uint32
+	CarrierChanges      int
+	// RxErrors는 부팅 뒤 쌓인 rx_crc_errors와 rx_frame_errors의 합이다. 케이블이나 포트 불량이면 늘어난다.
+	// RxErrorsOK는 두 카운터를 모두 읽은 것이다. 하나라도 못 읽은 표본은 증가 판정에 쓰지 않는다.
+	RxErrors   uint64
+	RxErrorsOK bool
+}
+
+// checkLinkModeMbps는 linux/ethtool.h의 legacy link mode 비트(0-31)와 그 속도다. 표에 없는 비트는 최고 속도를 낮게 볼 뿐이라
+// 거짓 경고를 내지 않는다.
+var checkLinkModeMbps = map[int]int{
+	0: 10, 1: 10, 2: 100, 3: 100, 4: 1000, 5: 1000, 12: 10000, 15: 2500, 17: 1000, 18: 10000, 19: 10000, 20: 10000,
+	21: 20000, 22: 20000, 23: 40000, 24: 40000, 25: 40000, 26: 40000, 27: 56000, 28: 56000, 29: 56000, 30: 56000, 31: 25000,
+}
+
+func checkLinkModeMax(modes uint32) int {
+	fastest := 0
+	for bit, mbps := range checkLinkModeMbps {
+		if modes&(1<<bit) != 0 {
+			fastest = max(fastest, mbps)
+		}
+	}
+	return fastest
+}
+
+// checkNICMinDrops는 부팅 뒤 링크가 이만큼 끊겼으면 경고하는 횟수다. 스위치 점검처럼 모든 포트가 함께 끊기는 일은 몇 번에
+// 그치고, 케이블이나 포트가 불량하면 수십 번 쌓인다.
+const checkNICMinDrops = 10
+
+// checkNICIssues는 링크가 올라온 물리 NIC에서 속도, 끊김, 수신 오류 문제를 찾는다. before는 1초 전에 읽은 같은 NIC로, 수신 오류는
+// 부팅 뒤 합계만으로는 지금 늘고 있는지 알 수 없어 그 사이에 늘었을 때만 경고한다. slowNames는 bond 경고와 겹치지 않게 넘긴다.
+func checkNICIssues(nics, before []checkNIC) (slow, flapping, errors, slowNames []string) {
+	previous := map[string]uint64{}
+	for _, nic := range before {
+		if nic.RxErrorsOK {
+			previous[nic.Name] = nic.RxErrors
+		}
+	}
+	for _, nic := range nics {
+		if reason := checkNICSlowReason(nic); reason != "" {
+			if nic.RxErrors > 0 {
+				reason += ", " + T("check.network.nic_rx_total", nic.RxErrors)
+			}
+			slow = append(slow, fmt.Sprintf("%s %s (%s)", nic.Name, formatLinkSpeed(nic.Mbps), reason))
+			slowNames = append(slowNames, nic.Name)
+		}
+		// carrier_changes는 오를 때와 내릴 때를 모두 세고, 부팅할 때 처음 오른 것도 들어간다.
+		if drops := nic.CarrierChanges / 2; drops >= checkNICMinDrops {
+			flapping = append(flapping, T("check.network.nic_drops", nic.Name, drops))
+		}
+		if old, ok := previous[nic.Name]; ok && nic.RxErrorsOK && nic.RxErrors > old {
+			errors = append(errors, fmt.Sprintf("%s +%d", nic.Name, nic.RxErrors-old))
+		}
+	}
+	return slow, flapping, errors, slowNames
+}
+
+// checkNICSlowReason은 NIC가 낼 수 있는 속도보다 낮게 붙은 이유를 적는다. 양쪽이 모두 광고한 속도보다 낮으면 케이블 불량으로
+// 속도를 낮춘 것이다. 상대가 100 Mb/s까지만 광고하면 1 Gb/s 이상을 내는 NIC에서는 거의 늘 잘못 꽂힌 포트다. 10 Gb/s NIC를
+// 1 Gb/s 포트에 일부러 꽂는 일은 흔해서, 상대 광고를 모르면 판정하지 않는다.
+func checkNICSlowReason(nic checkNIC) string {
+	if nic.Mbps <= 0 || nic.Advertised == 0 {
+		return ""
+	}
+	ours := checkLinkModeMax(nic.Advertised)
+	if common := checkLinkModeMax(nic.Advertised & nic.Partner); common > nic.Mbps {
+		return T("check.network.nic_common_max", formatLinkSpeed(common))
+	}
+	if nic.Mbps <= 100 && ours >= 1000 {
+		if partner := checkLinkModeMax(nic.Partner); partner > 0 {
+			return T("check.network.nic_partner_max", formatLinkSpeed(partner))
+		}
+		return T("check.network.nic_supports", formatLinkSpeed(ours))
+	}
+	return ""
+}
+
 // checkRouteParts는 "gateway dev interface"나 "dev interface" 모양의 route에서 gateway와 interface를 꺼낸다.
 func checkRouteParts(route string) (string, string) {
 	gateway, iface, found := strings.Cut(" "+route, " dev ")

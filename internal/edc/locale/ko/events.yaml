@@ -47,6 +47,9 @@ events:
   hung_task:
     none: "%s 이후 hung task 한도를 넘겨 막힌 task 없음"
     found: "hung task 보고 %d번, 최근 %s"
+  hardware:
+    none: "%s 이후 장치나 펌웨어가 알린 하드웨어 오류 없음"
+    found: "하드웨어 오류 보고 %d번, 최근 %s"
   failed_units:
     none: "지금 failed 상태인 unit 없음"
     found: "지금 failed인 unit %d개: %s"

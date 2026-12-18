@@ -41,6 +41,7 @@ cli:
     tls_skipped_for_http: "HTTP target には TLS を適用しません"
   info:
     host_failed: "system の情報を読めませんでした: %v"
+    unknown_section: "不明な info セクション %q: 次のいずれかを使ってください: %s"
     public_failed: "public network の取得に失敗しました: %v"
   log_history:
     selected_run: "選択した実行"

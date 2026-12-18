@@ -100,6 +100,8 @@ type checkProcess struct {
 	Command, State string
 	// RSS는 process가 쓰는 memory의 byte 수다. kernel thread와 zombie는 0이다.
 	RSS uint64
+	// startTicks는 Linux에서 process가 시작한 시각(부팅 뒤 clock tick)이다. 다시 읽을 때 PID가 재사용됐는지 가린다.
+	startTicks uint64
 }
 
 type checkDisk struct {
@@ -126,6 +128,12 @@ type checkNetwork struct {
 	CountersSkipped bool
 	// Tailscale은 tailscaled의 상태다. nil이면 이 호스트에 Tailscale이 없다.
 	Tailscale *checkTailscale
+	// Bonds는 bond마다 slave의 MII 상태와 속도다. Linux에서만 읽는다.
+	Bonds []checkBond
+	// NICs와 NICsBefore는 링크가 올라온 물리 NIC를 drop 카운터와 같은 간격으로 두 번 읽은 것이다. Linux에서만 읽는다.
+	NICs, NICsBefore []checkNIC
+	// Uptime은 carrier_changes와 수신 오류가 쌓인 기간이다. 모르면 0이다.
+	Uptime time.Duration
 }
 
 // checkBackup은 마지막 Time Machine 백업이다. Configured가 false면 백업 대상이 없다.
@@ -188,6 +196,11 @@ type checkSources struct {
 	// configSafe는 사용자 명령을 실행해도 되는 설정 파일인지 본다. runCommand는 명령 하나를 실행한다.
 	configSafe func() error
 	runCommand func(ctx context.Context, command checkCommandConfig) checkCommandOutcome
+
+	// kernelHistory는 /dev/kmsg에 남은 커널 기록 전체다. 하드웨어 고장과 hung task를 1시간 창 밖까지 본다. nil이면 보지 않는다.
+	kernelHistory func(ctx context.Context) eventsFacts
+	// bmc는 BMC의 임계값 센서를 읽는다. IPMI 장치가 없는 호스트에서는 nil이고, 그 결과는 줄을 남기지 않는다.
+	bmc func(ctx context.Context) checkBMC
 }
 
 type checkFacts struct {
@@ -226,6 +239,10 @@ type checkFacts struct {
 	Thermal    int
 	ThermalErr error
 	Backup     checkBackup
+
+	// KernelHistory는 kernelHistory가 읽은 기록이다. nil이면 원천이 없다.
+	KernelHistory *eventsFacts
+	BMC           checkBMC
 }
 
 func runCheck(args []string, version string) int {
@@ -320,7 +337,12 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 		},
 		"kernel": func() func(*checkFacts) {
 			kernel := sources.kernel(ctx, checkKernelWindow)
-			return func(facts *checkFacts) { facts.Kernel = kernel }
+			var history *eventsFacts
+			if sources.kernelHistory != nil {
+				read := sources.kernelHistory(ctx)
+				history = &read
+			}
+			return func(facts *checkFacts) { facts.Kernel, facts.KernelHistory = kernel, history }
 		},
 		"time": func() func(*checkFacts) {
 			clock := sources.clock()
@@ -358,6 +380,10 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 			level, err := sources.thermal()
 			return func(facts *checkFacts) { facts.Thermal, facts.ThermalErr = level, err }
 		},
+		"bmc": func() func(*checkFacts) {
+			bmc := sources.bmc(ctx)
+			return func(facts *checkFacts) { facts.BMC = bmc }
+		},
 		"backup": func() func(*checkFacts) {
 			backup := sources.backup()
 			return func(facts *checkFacts) { facts.Backup = backup }
@@ -369,6 +395,7 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 		"disk": sources.disks != nil, "kernel": sources.kernel != nil, "time": sources.clock != nil, "network": sources.network != nil,
 		"container": sources.containers != nil, "filehandles": sources.fileHandles != nil, "reboot": sources.reboot != nil,
 		"updates": sources.updates != nil, "storage": sources.storage != nil, "cert": sources.certs != nil, "thermal": sources.thermal != nil, "backup": sources.backup != nil,
+		"bmc": sources.bmc != nil,
 	} {
 		if !available {
 			delete(jobs, id)
@@ -445,6 +472,7 @@ func evaluateCheck(facts checkFacts, policy checkPolicy) []Result {
 		checkUpdatesResult(facts),
 		checkThermal(facts),
 		checkBackupResult(facts),
+		checkBMCResult(facts),
 	}
 	if len(policy.requireEndpoints) > 0 {
 		results = append(results, checkEndpointResult(facts, policy))
@@ -842,6 +870,43 @@ func checkDisks(facts checkFacts, policy checkPolicy) Result {
 var checkKernelStatus = map[string]Status{
 	eventsOOM: StatusFail, eventsDiskIO: StatusFail, eventsFSReadonly: StatusFail, eventsLockup: StatusFail,
 	eventsSegfault: StatusWarn, eventsHungTask: StatusWarn,
+	// 하드웨어 고장은 로그로만 본다. 고친 뒤에도 재부팅 전까지 기록이 남으므로 fail로 두지 않는다.
+	eventsHardware: StatusWarn,
+}
+
+// checkHungTaskWindow는 hung task를 찾는 범위다. 1시간 창으로는 지난 밤의 멈춤을 놓친다.
+const checkHungTaskWindow = 7 * 24 * time.Hour
+
+// checkKernelSignals는 1시간 창의 신호에 kmsg 기록의 하드웨어 고장과 7일 안의 hung task를 더한다. since는 오래 보는 종류마다
+// 실제로 본 시작 시각이다. ring buffer가 넘쳐 앞부분이 사라졌으면 남은 가장 오래된 기록이 시작이다. 기록을 읽지 못하면 1시간 창만
+// 쓰고, 오래 보는 종류를 확인하지 못했다는 경고를 돌려준다.
+func checkKernelSignals(facts checkFacts) (signals []eventsSignal, since map[string]time.Time, warning string) {
+	history := facts.KernelHistory
+	if history == nil {
+		return facts.Kernel.Signals, nil, ""
+	}
+	if history.KernelErr != nil {
+		return facts.Kernel.Signals, nil, T("check.kernel.history_skip", eventsSkip("kernel", "/dev/kmsg", history.KernelErr).Summary)
+	}
+	hungStart := history.Now.Add(-checkHungTaskWindow)
+	if history.Start.After(hungStart) {
+		hungStart = history.Start
+	}
+	since = map[string]time.Time{eventsHardware: history.Start, eventsHungTask: hungStart}
+	// 이력은 현재 부팅의 ring buffer만 담는다. 1시간 원천이 journal이면 직전 부팅의 줄도 들어 있으므로, 이력이 시작되기 전의
+	// 신호는 1시간 원천에서 센다. 그 뒤의 신호는 이력에도 있어 두 번 세지 않도록 뺀다.
+	for _, signal := range facts.Kernel.Signals {
+		if _, longer := since[signal.Kind]; !longer || signal.Time.Before(history.Start) {
+			signals = append(signals, signal)
+		}
+	}
+	for _, signal := range history.Signals {
+		if start, longer := since[signal.Kind]; longer && !signal.Time.Before(start) {
+			signals = append(signals, signal)
+		}
+	}
+	sort.SliceStable(signals, func(i, j int) bool { return signals[i].Time.Before(signals[j].Time) })
+	return signals, since, warning
 }
 
 func checkKernel(facts checkFacts) Result {
@@ -850,10 +915,11 @@ func checkKernel(facts checkFacts) Result {
 	if facts.Kernel.KernelErr != nil {
 		return checkResult(id, StatusSkip, eventsSkip(id, "/dev/kmsg", facts.Kernel.KernelErr).Summary)
 	}
+	signals, since, warning := checkKernelSignals(facts)
 	counts := map[string]int{}
 	status := map[string]Status{}
 	var kinds, lines []string
-	for _, signal := range facts.Kernel.Signals {
+	for _, signal := range signals {
 		level, ok := checkKernelStatus[signal.Kind]
 		if signal.Kind == eventsOops {
 			level, ok = StatusWarn, true
@@ -873,19 +939,44 @@ func checkKernel(facts checkFacts) Result {
 		}
 		lines = append(lines, signal.Time.Format(eventsTimeLayout)+"  "+signal.Kind+"  "+signal.Brief)
 	}
+	sinceText := func(kind string) string { return since[kind].Format(time.DateOnly) }
 	if len(kinds) == 0 {
-		return checkResult(id, StatusPass, T("check.kernel.none", window))
+		result := checkResult(id, StatusPass, T("check.kernel.none", window))
+		if since != nil {
+			result.Summary = T("check.kernel.none_history", window, sinceText(eventsHungTask), sinceText(eventsHardware))
+		}
+		if warning != "" {
+			result.Warnings = []string{warning}
+		}
+		return result
 	}
 	var issues checkIssues
 	for _, kind := range kinds {
-		issues.add(status[kind], fmt.Sprintf("%s ×%d", kind, counts[kind]))
+		item := fmt.Sprintf("%s ×%d", kind, counts[kind])
+		if _, longer := since[kind]; longer {
+			item = T("check.kernel.item_since", item, sinceText(kind))
+		}
+		issues.add(status[kind], item)
 	}
 	result := checkResult(id, issues.status, T("check.kernel.found", window, strings.Join(issues.lines, ", ")))
+	if since != nil {
+		result.Summary = T("check.kernel.found_history", window, strings.Join(issues.lines, ", "))
+	}
+	if warning != "" {
+		result.Warnings = []string{warning}
+	}
 	if len(lines) > checkEvidenceLines {
 		lines = lines[len(lines)-checkEvidenceLines:]
 	}
 	result.Evidence = []Evidence{{Label: T("check.evidence.events"), Value: strings.Join(lines, "\n")}}
 	result.Next = "edc events --since " + window
+	for _, kind := range kinds {
+		if _, longer := since[kind]; longer {
+			// 1시간 창 밖의 기록은 events의 기본 창에 들어오지 않으므로, 그 기록이 있는 kmsg를 그대로 보게 한다.
+			result.Next = "dmesg -T"
+			break
+		}
+	}
 	if facts.KernelNext != "" {
 		result.Next = facts.KernelNext
 	}
@@ -960,6 +1051,38 @@ func checkNetworkResult(facts checkFacts, policy checkPolicy) Result {
 		issues.add(StatusWarn, T("check.network.counters", checkCounterInterval.String(), checkNames(network.CountersGrown)))
 		suggest(checkCounterNext(network.CountersGrown[0]))
 	}
+	nicSlow, nicFlapping, nicErrors, slowNICs := checkNICIssues(network.NICs, network.NICsBefore)
+	if len(nicSlow) > 0 {
+		issues.add(StatusWarn, T("check.network.nic_slow", checkNames(nicSlow)))
+		name, _, _ := strings.Cut(nicSlow[0], " ")
+		suggest("ethtool " + name)
+	}
+	if len(nicErrors) > 0 {
+		issues.add(StatusWarn, T("check.network.nic_errors", checkCounterInterval.String(), checkNames(nicErrors)))
+		name, _, _ := strings.Cut(nicErrors[0], " ")
+		suggest("ethtool -S " + name)
+	}
+	if len(nicFlapping) > 0 {
+		issues.add(StatusWarn, T("check.network.nic_flapping", checkUptimeSuffix(network.Uptime), checkNames(nicFlapping)))
+		suggest("edc events --since 7d")
+	}
+	down, slow := checkBondIssues(network.Bonds)
+	// NIC 경고가 같은 slave의 느린 속도를 이유와 함께 이미 적었다.
+	slow = slices.DeleteFunc(slow, func(item string) bool {
+		_, rest, _ := strings.Cut(item, ": ")
+		name, _, _ := strings.Cut(rest, " ")
+		return slices.Contains(slowNICs, name)
+	})
+	if len(down)+len(slow) > 0 {
+		if len(down) > 0 {
+			issues.add(StatusWarn, T("check.network.bond_slave_down", checkNames(down)))
+		}
+		if len(slow) > 0 {
+			issues.add(StatusWarn, T("check.network.bond_slave_slow", checkNames(slow)))
+		}
+		first, _, _ := strings.Cut(append(down, slow...)[0], ":")
+		suggest("cat /proc/net/bonding/" + first)
+	}
 	now := facts.Now
 	if now.IsZero() {
 		now = time.Now()
@@ -981,6 +1104,14 @@ func checkNetworkResult(facts checkFacts, policy checkPolicy) Result {
 		result.Summary += checkTailscaleSummary(network.Tailscale)
 	}
 	return result
+}
+
+// checkUptimeSuffix는 부팅 뒤 누적 값 옆에 붙일 기간이다. 기간 없이는 횟수가 많은지 판단할 수 없다.
+func checkUptimeSuffix(uptime time.Duration) string {
+	if uptime <= 0 {
+		return ""
+	}
+	return " (" + svcFormatUptime(uptime) + ")"
 }
 
 func checkContainers(facts checkFacts, policy checkPolicy) Result {

@@ -39,8 +39,10 @@ type checkArray struct {
 type checkStorage struct {
 	Devices []checkStorageDevice
 	Arrays  []checkArray
-	// DevicesErr는 SMART를, ArraysErr는 /proc/mdstat을 읽지 못한 이유다. 한쪽만 읽었으면 그쪽은 판정한다.
-	DevicesErr, ArraysErr error
+	// RAID는 하드웨어 RAID 컨트롤러다. edc가 컨트롤러에 직접 묻고 smartctl은 쓰지 않는다.
+	RAID []checkRAIDController
+	// DevicesErr는 SMART를, ArraysErr는 /proc/mdstat을, RAIDErr는 RAID 컨트롤러를 읽지 못한 이유다. 한쪽만 읽었으면 그쪽은 판정한다.
+	DevicesErr, ArraysErr, RAIDErr error
 }
 
 // errCheckNoSmartctl은 smartctl이 없는 Linux다. 장치 건강은 skip이고 설치 방법을 알린다.
@@ -49,10 +51,10 @@ var errCheckNoSmartctl = &messageError{key: "check.storage.no_smartctl"}
 // errCheckNoSmartctlOthers는 NVMe는 읽었지만 smartctl이 없어 그 밖의 디스크를 판정하지 못한 Linux다.
 var errCheckNoSmartctlOthers = &messageError{key: "check.storage.no_smartctl_others"}
 
-// joinStorageDevices는 직접 읽은 NVMe와 smartctl로 읽은 디스크를 합친다. smartctl이 없어도 NVMe를 읽었으면 판정하고,
-// NVMe가 아닌 물리 디스크가 있을 때만 그 디스크를 보지 못했다고 남긴다.
-func joinStorageDevices(nvme []checkStorageDevice, nvmeErr error, others []checkStorageDevice, othersErr error, hasOtherDisks func() bool) ([]checkStorageDevice, error) {
-	if errors.Is(othersErr, errCheckNoSmartctl) && len(nvme) > 0 {
+// joinStorageDevices는 직접 읽은 NVMe와 smartctl로 읽은 디스크를 합친다. smartctl이 없어도 edc가 직접 읽은 디스크(NVMe, RAID
+// 컨트롤러 뒤의 디스크)가 있으면 판정하고, 직접 읽지 못한 물리 디스크가 있을 때만 그 디스크를 보지 못했다고 남긴다.
+func joinStorageDevices(nvme []checkStorageDevice, nvmeErr error, others []checkStorageDevice, othersErr error, readRAID bool, hasOtherDisks func() bool) ([]checkStorageDevice, error) {
+	if errors.Is(othersErr, errCheckNoSmartctl) && (len(nvme) > 0 || readRAID) {
 		othersErr = nil
 		if hasOtherDisks() {
 			othersErr = errCheckNoSmartctlOthers
@@ -64,7 +66,7 @@ func joinStorageDevices(nvme []checkStorageDevice, nvmeErr error, others []check
 func checkStorageResult(facts checkFacts) Result {
 	const id = "storage"
 	storage := facts.Storage
-	if len(storage.Devices) == 0 && len(storage.Arrays) == 0 {
+	if len(storage.Devices) == 0 && len(storage.Arrays) == 0 && len(storage.RAID) == 0 {
 		var result Result
 		switch {
 		case errors.Is(storage.DevicesErr, errCheckNoSmartctl):
@@ -78,6 +80,9 @@ func checkStorageResult(facts checkFacts) Result {
 		}
 		if storage.ArraysErr != nil {
 			result.Warnings = append(result.Warnings, T("check.storage.arrays_unread", infoSingleLine(storage.ArraysErr.Error())))
+		}
+		if storage.RAIDErr != nil {
+			result.Warnings = append(result.Warnings, T("check.storage.raid_unread", infoSingleLine(storage.RAIDErr.Error())))
 		}
 		return result
 	}
@@ -119,7 +124,16 @@ func checkStorageResult(facts checkFacts) Result {
 			flag(StatusWarn, T("check.storage.sectors", device.Name, device.Reallocated, device.Pending, device.Uncorrectable), command)
 		}
 	}
-	result := issues.result(id, T("check.storage.ok", len(storage.Devices), len(storage.Arrays)), next)
+	devices, arrays := len(storage.Devices), len(storage.Arrays)
+	for _, controller := range storage.RAID {
+		// smartctl이 있으면 같은 디스크를 /dev/bus/N [megaraid,M]으로 이미 셌다. 판정은 둘 다 하되 디스크 수는 한 번만 센다.
+		if !smartctlReadRAIDHost(storage.Devices, controller.Host) {
+			devices += len(controller.Disks)
+		}
+		arrays += len(controller.Volumes)
+		checkRAIDIssues(controller, flag)
+	}
+	result := issues.result(id, T("check.storage.ok", devices, arrays), next)
 	// RAID만 읽고 SMART를 못 읽었으면 장치 쪽은 판정하지 않았다는 것을 남긴다. pass로 읽히면 안 된다.
 	if storage.DevicesErr != nil {
 		result.Warnings = append(result.Warnings, T("check.storage.devices_unread", infoSingleLine(storage.DevicesErr.Error())))
@@ -127,7 +141,55 @@ func checkStorageResult(facts checkFacts) Result {
 	if storage.ArraysErr != nil {
 		result.Warnings = append(result.Warnings, T("check.storage.arrays_unread", infoSingleLine(storage.ArraysErr.Error())))
 	}
+	if storage.RAIDErr != nil {
+		result.Warnings = append(result.Warnings, T("check.storage.raid_unread", infoSingleLine(storage.RAIDErr.Error())))
+	}
 	return result
+}
+
+// smartctlReadRAIDHost는 smartctl이 이 컨트롤러 뒤의 디스크를 읽었는지다. smartctl은 /dev/bus/N의 N을 SCSI host 번호로 쓴다.
+func smartctlReadRAIDHost(devices []checkStorageDevice, host int) bool {
+	prefix := fmt.Sprintf("/dev/bus/%d [megaraid,", host)
+	for _, device := range devices {
+		if strings.HasPrefix(device.Name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkRAIDIssues는 RAID 컨트롤러의 디스크·VD·배터리를 판정한다. 컨트롤러가 디스크를 failed로 내렸거나 VD가 degraded면 fail이고,
+// 재구성 중인 디스크, 고장 예측, 미디어 오류, 불량 배터리, write-through로 내려간 캐시는 warn이다.
+func checkRAIDIssues(controller checkRAIDController, flag func(status Status, line, command string)) {
+	const command = "dmesg -T | grep -i megaraid"
+	for _, disk := range controller.Disks {
+		name := T("check.storage.raid_disk", controller.Name, disk.Slot, disk.Model)
+		switch disk.State {
+		case 0x01, 0x10, 0x11:
+			flag(StatusFail, T("check.storage.raid_disk_state", name, megaraidPDState(disk.State)), command)
+		case 0x14, 0x20:
+			flag(StatusWarn, T("check.storage.raid_disk_state", name, megaraidPDState(disk.State)), command)
+		}
+		if disk.PredFail > 0 {
+			flag(StatusWarn, T("check.storage.raid_pred_fail", name, disk.PredFail), command)
+		}
+		if disk.MediaErrors > 0 {
+			flag(StatusWarn, T("check.storage.media_errors", name, disk.MediaErrors), command)
+		}
+	}
+	for _, volume := range controller.Volumes {
+		if volume.State != 3 {
+			flag(StatusFail, T("check.storage.raid_volume_state", controller.Name, volume.Target, megaraidLDState(volume.State)), command)
+		}
+		if volume.writeThrough() {
+			flag(StatusWarn, T("check.storage.raid_write_through", controller.Name, volume.Target), command)
+		}
+	}
+	if battery := controller.Battery; battery != nil {
+		if problems := battery.problems(); len(problems) > 0 {
+			flag(StatusWarn, T("check.storage.raid_battery", controller.Name, strings.Join(problems, ", ")), command)
+		}
+	}
 }
 
 var (

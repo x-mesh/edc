@@ -79,7 +79,7 @@ func TestJoinStorageDevicesJudgesNVMeWithoutSmartctl(t *testing.T) {
 		{"둘 다 읽음", nvme, other, nil, yes, 2, nil, true},
 	}
 	for _, test := range cases {
-		devices, err := joinStorageDevices(test.nvme, nil, test.others, test.othersErr, test.hasOthers)
+		devices, err := joinStorageDevices(test.nvme, nil, test.others, test.othersErr, false, test.hasOthers)
 		if len(devices) != test.devices {
 			t.Fatalf("%s: devices = %d", test.name, len(devices))
 		}
@@ -88,7 +88,7 @@ func TestJoinStorageDevicesJudgesNVMeWithoutSmartctl(t *testing.T) {
 		}
 	}
 	// NVMe를 읽었으면 smartctl이 없어도 media error를 경고한다.
-	devices, err := joinStorageDevices(nvme, nil, nil, errCheckNoSmartctl, yes)
+	devices, err := joinStorageDevices(nvme, nil, nil, errCheckNoSmartctl, false, yes)
 	result := checkStorageResult(checkFacts{Storage: checkStorage{Devices: devices, DevicesErr: err}})
 	if result.Status != StatusWarn || !strings.Contains(result.Summary, "557") {
 		t.Fatalf("result = %+v", result)

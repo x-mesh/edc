@@ -60,7 +60,7 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 | `memory` | 가용 메모리가 5% 미만 | 가용 메모리가 10% 미만 |
 | `disk` | mount의 사용률이나 inode 사용률이 95% 이상 | 같은 값이 90% 이상이거나 mount가 읽기 전용 |
 | `cert` | 인증서 파일이 만료됨 | 인증서 파일이 30일 안에 만료됨 |
-| `storage` | SMART가 디스크 실패를 알리거나, NVMe의 남은 예비 블록이 기준보다 적거나, 보증 쓰기 수명을 100% 이상 썼거나, md RAID가 degraded 또는 inactive | 보증 쓰기 수명을 90% 이상 썼거나, NVMe에 미디어 오류가 있거나, ATA 디스크에 재할당·대기·복구 불가 섹터가 있거나, md 배열이 recovery, resync, reshape 중 |
+| `storage` | SMART가 디스크 실패를 알리거나, NVMe의 남은 예비 블록이 기준보다 적거나, 보증 쓰기 수명을 100% 이상 썼거나, md RAID가 degraded 또는 inactive이거나, MegaRAID 디스크가 failed, offline, unconfigured bad이거나, MegaRAID 가상 디스크가 optimal이 아님 | 보증 쓰기 수명을 90% 이상 썼거나, NVMe에 미디어 오류가 있거나, ATA 디스크에 재할당·대기·복구 불가 섹터가 있거나, md 배열이 recovery, resync, reshape 중이거나, MegaRAID 디스크가 재구성 중이거나 고장 예측·미디어 오류가 있거나, MegaRAID 배터리를 교체해야 하거나, 가상 디스크의 캐시가 write-back에서 write-through로 내려감 |
 | `kernel` | 최근 1시간에 OOM kill, 디스크 I/O 오류, 읽기 전용 전환, lockup, oops가 있음 | 최근 1시간에 segfault나 커널 WARNING이 있음, 최근 7일에 hung task가 있음, 커널 ring buffer(`/dev/kmsg`)에 하드웨어 오류가 있음 |
 | `time` | | 시계가 동기화되지 않음 |
 | `network` | default route가 없거나, route interface가 내려갔거나 carrier가 없거나, conntrack·TCP 메모리·`tcp_max_orphans` 사용률이 90% 이상 | `/etc/resolv.conf`나 nameserver가 없거나, 같은 사용률이 80% 이상이거나, gateway의 neighbor 항목이 `FAILED`나 `INCOMPLETE`이거나, drop 카운터가 1초 사이에 늘어났거나, bond slave가 내려갔거나 같은 bond의 다른 slave보다 느리거나(Linux), 물리 NIC가 낼 수 있는 속도보다 낮게 붙었거나 부팅 뒤 링크가 10번 이상 끊겼거나 수신 오류가 1초 사이에 늘어났거나(Linux), Tailscale이 로그인을 요구하거나, 업데이트·`--accept-routes` 알림 밖의 문제(health)를 알리거나, exit node가 offline이거나, node key가 7일 안에 만료됨 |
@@ -91,6 +91,8 @@ macOS에서는 다음 원천을 읽습니다.
 | `backup` | `tmutil destinationinfo`, `tmutil latestbackup` | macOS에만 있습니다. 마지막 Time Machine 백업이 7일보다 오래되면 warn입니다. 백업 대상이 없으면 `skip`입니다. |
 
 Linux의 `storage`는 `/proc/mdstat`, NVMe SMART/Health 로그, `smartctl --json`을 읽습니다. NVMe 로그는 edc가 NVMe 관리 명령 ioctl로 직접 읽으므로 NVMe 디스크에는 `smartctl`이 필요 없고, `smartctl`은 그 밖의 디스크에만 씁니다. `smartctl`이 없고 NVMe 디스크도 없으면 SMART 쪽은 `skip`입니다. 다른 디스크도 있으면 NVMe 디스크는 판정하고 나머지 디스크에 대한 경고 줄을 남깁니다. `smartmontools`를 설치하면 나머지 디스크도 확인할 수 있습니다. NVMe ioctl과 `smartctl`은 root가 필요합니다. root가 아니면 md 배열만 판정하고 경고 줄을 남깁니다. MegaRAID 컨트롤러 뒤의 디스크는 `/dev/bus/0 [megaraid,1]`처럼 `-d` 종류를 함께 보여 줍니다.
+
+Dell PERC 같은 MegaRAID 컨트롤러는 `smartctl` 없이도 edc가 직접 읽습니다. `megaraid_sas` 관리 장치에 읽기 전용 명령 다섯 가지를 보냅니다. 디스크 목록, 디스크 정보, 가상 디스크 목록, 가상 디스크 속성, 배터리 상태입니다. 커널은 이 장치의 장치 파일을 만들지 않으므로, edc가 `/dev` 아래 임시 디렉터리에 장치 파일을 만들어 연 뒤 바로 지웁니다. root가 필요합니다. 배터리 판정은 OpenBSD `mfi` 드라이버를 따릅니다. BBU는 배터리가 없거나, 교체가 필요하거나, 용량이 부족하면 경고합니다. iBBU는 전압이 낮거나, 방전 중이거나, learn cycle을 요청했거나 진행 중일 때도 경고합니다. 그래서 iBBU는 정기 learn cycle이 도는 동안에도 경고가 납니다. 기본 캐시 정책이 write-back인데 지금 write-through로 쓰는 가상 디스크도 경고합니다. 컨트롤러는 배터리를 믿지 못할 때 캐시를 이렇게 내립니다. 컨트롤러를 읽었으면 그 컨트롤러의 가상 디스크에는 `smartctl`이 필요 없습니다.
 
 macOS에서 `time`, `reboot`, `updates`는 `skip`입니다. Linux 결과에는 `thermal`과 `backup`이 없습니다. `bmc`는 `ipmitool sdr list full`을 한 번 실행하며 root가 필요합니다. IPMI 장치(`/dev/ipmi0`, `/dev/ipmi/0`, `/dev/ipmidev/0`)가 있는 Linux 호스트에서만 결과에 나옵니다. 임계값 센서의 상태만 판정합니다. 배터리나 전원 공급 장치 같은 이산형 센서는 상태가 `ok`나 `ns`뿐이고, `ns`는 빈 슬롯에도 나오므로 판정하지 않습니다.
 

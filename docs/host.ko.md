@@ -56,7 +56,7 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 | 점검 | fail | warn |
 |---|---|---|
 | `service` | unit이 실패했거나 `require_units`의 unit이 inactive이거나 없음 | unit의 상태가 바뀌는 중이거나 `auto-restart`에 머묾 |
-| `process` | | defunct process나 D 상태 process가 있음 |
+| `process` | | defunct process가 있거나, 1초 동안 계속 D 상태인 process가 있음 (250ms 간격으로 다섯 번 읽음) |
 | `memory` | 가용 메모리가 5% 미만 | 가용 메모리가 10% 미만 |
 | `disk` | mount의 사용률이나 inode 사용률이 95% 이상 | 같은 값이 90% 이상이거나 mount가 읽기 전용 |
 | `cert` | 인증서 파일이 만료됨 | 인증서 파일이 30일 안에 만료됨 |

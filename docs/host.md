@@ -66,7 +66,7 @@ edc check --group daily             # run edc check on each host of an edc remot
 | Check | Fail | Warn |
 |---|---|---|
 | `service` | a unit failed, or a unit in `require_units` is inactive or does not exist | a unit is in a state change or in `auto-restart` |
-| `process` | | a defunct process, or a process in D state |
+| `process` | | a defunct process, or a process that stays in D state for 1 second (edc reads its state five times, 250 ms apart) |
 | `memory` | less than 5% of memory is available | less than 10% of memory is available |
 | `disk` | a mount has 95% or more use, or 95% or more inode use | the same at 90%, or a mount is read-only |
 | `cert` | a certificate file has expired | a certificate file expires in less than 30 days |

@@ -19,7 +19,7 @@ check:
   process:
     unreadable: "process %d개를 읽지 못해(hidepid나 권한) 그 상태는 점검하지 않았습니다"
     zombie: "defunct process %d개, 부모별: %s"
-    blocked: "I/O를 기다리며 멈춘(D) process %d개: %s"
+    blocked: "1초 동안 I/O를 기다리며 멈춘(D) process %d개: %s"
     ok: "process %d개, defunct와 D 상태 없음"
   memory:
     pressure: "memory pressure %s, %s"

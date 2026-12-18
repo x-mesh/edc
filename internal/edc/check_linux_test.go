@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -91,5 +92,51 @@ func TestEthtoolCommandMatchesTheKernelLayout(t *testing.T) {
 	// 커널은 struct ifreq 크기만큼 복사하므로 그보다 작으면 안 된다.
 	if size := unsafe.Sizeof(ethtoolIfreq{}); size < unsafe.Sizeof(unix.Ifreq{}) {
 		t.Fatalf("ifreq size = %d", size)
+	}
+}
+
+func TestSettleLinuxBlockedKeepsOnlyProcessesThatStayInD(t *testing.T) {
+	processes := []checkProcess{
+		{PID: 1, Command: "systemd", State: "S"},
+		{PID: 10, Command: "dd", State: "D"},
+		{PID: 11, Command: "kworker/u576:2", State: "D"},
+		{PID: 12, Command: "worker", State: "D"},
+	}
+	// dd는 계속 D, kworker는 두 번째로 읽을 때 S, worker는 첫 재확인 때 끝났다.
+	reads := map[int][]string{10: {"D", "D", "D", "D"}, 11: {"D", "S"}}
+	state := func(pid int) (string, bool) {
+		if len(reads[pid]) == 0 {
+			return "", false
+		}
+		current := reads[pid][0]
+		reads[pid] = reads[pid][1:]
+		return current, true
+	}
+	waits := 0
+	settleLinuxBlocked(processes, state, checkBlockedSamples, func() { waits++ })
+	got := map[int]string{}
+	for _, process := range processes {
+		got[process.PID] = process.State
+	}
+	if want := map[int]string{1: "S", 10: "D", 11: "S", 12: ""}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("states = %v, want %v", got, want)
+	}
+	if waits != checkBlockedSamples {
+		t.Fatalf("waits = %d, want %d", waits, checkBlockedSamples)
+	}
+	if result := checkProcesses(checkFacts{Processes: processes}); !strings.Contains(result.Summary, "dd(10)") || strings.Contains(result.Summary, "kworker") || strings.Contains(result.Summary, "worker(12)") {
+		t.Fatalf("summary = %q", result.Summary)
+	}
+
+	// D가 모두 풀리면 남은 재확인을 하지 않고, 처음부터 D가 없으면 기다리지 않는다.
+	waits = 0
+	settleLinuxBlocked([]checkProcess{{PID: 20, State: "D"}}, func(int) (string, bool) { return "R", true }, checkBlockedSamples, func() { waits++ })
+	if waits != 1 {
+		t.Fatalf("waits after D cleared = %d, want 1", waits)
+	}
+	waits = 0
+	settleLinuxBlocked([]checkProcess{{PID: 1, State: "S"}}, state, checkBlockedSamples, func() { waits++ })
+	if waits != 0 {
+		t.Fatalf("waits without D = %d, want 0", waits)
 	}
 }

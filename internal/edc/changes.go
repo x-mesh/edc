@@ -43,7 +43,9 @@ type changesSources struct {
 	root      string
 	now       time.Time
 	systemctl func(ctx context.Context, args ...string) ([]byte, error)
-	bootTime  func() (time.Time, error)
+	// systemdVersion은 systemctl --version의 번호다. 0이면 모르는 것이고 속성을 거르지 않는다.
+	systemdVersion int
+	bootTime       func() (time.Time, error)
 }
 
 func runChanges(args []string, version string) int {
@@ -654,7 +656,8 @@ func collectServiceChanges(ctx context.Context, sources changesSources, cutoff t
 		result.skip = T("changes.skip.none_found", "systemctl list-units --type=service")
 		return result
 	}
-	args := append([]string{"show", "--property=Id,ExecMainStartTimestampMonotonic,NRestarts", "--"}, names...)
+	properties := systemdProperties([]string{"Id", "ExecMainStartTimestampMonotonic", "NRestarts"}, sources.systemdVersion)
+	args := append([]string{"show", "--property=" + strings.Join(properties, ","), "--"}, names...)
 	shown, err := sources.systemctl(ctx, args...)
 	if err != nil {
 		result.collectionErr = err

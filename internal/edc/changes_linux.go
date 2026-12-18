@@ -46,5 +46,6 @@ func hostChangesSources() (changesSources, bool) {
 		}
 		return output, nil
 	}
+	sources.systemdVersion = linuxSystemdVersion()
 	return sources, true
 }

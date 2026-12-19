@@ -1072,7 +1072,8 @@ func checkNetworkResult(facts checkFacts, policy checkPolicy) Result {
 	}
 	if len(nicFlapping) > 0 {
 		issues.add(StatusWarn, T("check.network.nic_flapping", checkUptimeSuffix(network.Uptime), checkNames(nicFlapping)))
-		suggest("edc events --since 7d")
+		// edc events --since는 일 단위를 받지 않는다. 7일을 시간으로 적는다.
+		suggest("edc events --since 168h")
 	}
 	down, slow := checkBondIssues(network.Bonds)
 	// NIC 경고가 같은 slave의 느린 속도를 이유와 함께 이미 적었다.

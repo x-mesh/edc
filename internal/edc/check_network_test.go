@@ -261,8 +261,13 @@ func TestCheckNetworkWarnsAboutPhysicalNICs(t *testing.T) {
 
 	uptime := 981*24*time.Hour + 5*time.Hour
 	result = checkNetworkResult(checkNetworkTestFacts(checkNetwork{NICs: []checkNIC{flapping}, Uptime: uptime}), checkTestPolicy)
-	if result.Status != StatusWarn || result.Summary != "NIC link dropped often since boot (981d 5h): em4 30 times" || result.Next != "edc events --since 7d" {
+	if result.Status != StatusWarn || result.Summary != "NIC link dropped often since boot (981d 5h): em4 30 times" || result.Next != "edc events --since 168h" {
 		t.Fatalf("flapping = %+v", result)
+	}
+	// 안내한 명령은 그대로 실행되어야 한다. edc events가 --since를 읽는 방식으로 값을 읽어 본다.
+	var since time.Duration
+	if err := (*durationValue)(&since).Set(strings.TrimPrefix(result.Next, "edc events --since ")); err != nil || since != 7*24*time.Hour {
+		t.Fatalf("next %q: since %v, err %v", result.Next, since, err)
 	}
 
 	// 수신 오류는 부팅 뒤 합계가 아니라 두 번 읽는 사이에 늘었을 때만 경고한다.

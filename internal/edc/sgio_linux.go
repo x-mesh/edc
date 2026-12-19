@@ -4,6 +4,7 @@ package edc
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,7 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -100,9 +100,8 @@ func linuxDirectDisks(sysBlock, scsiHosts string) []linuxDirectDisk {
 	return disks
 }
 
-// readLinuxDirectDisks는 직접 붙은 디스크마다 SMART를 읽는다. 고른 디스크가 없으면 아무 명령도 보내지 않는다. 응답이 느린 디스크 하나가
-// 다른 디스크를 기다리게 하지 않도록 디스크마다 따로 읽는다. 읽지 못한 디스크는 이유를 모은다.
-func readLinuxDirectDisks(sysBlock, scsiHosts, dev string) ([]checkStorageDevice, error) {
+// readLinuxDirectDisks는 직접 붙은 디스크마다 SMART를 읽는다. 고른 디스크가 없으면 아무 명령도 보내지 않는다.
+func readLinuxDirectDisks(ctx context.Context, sysBlock, scsiHosts, dev string) ([]checkStorageDevice, error) {
 	disks := linuxDirectDisks(sysBlock, scsiHosts)
 	if len(disks) == 0 {
 		return nil, nil
@@ -110,13 +109,44 @@ func readLinuxDirectDisks(sysBlock, scsiHosts, dev string) ([]checkStorageDevice
 	if os.Geteuid() != 0 {
 		return nil, fmt.Errorf("SG_IO: %w", fs.ErrPermission)
 	}
+	return collectDirectDisks(ctx, dev, disks, readLinuxDirectDisk)
+}
+
+// collectDirectDisks는 응답이 느린 디스크 하나가 다른 디스크를 기다리게 하지 않도록 디스크마다 따로 읽고, 읽지 못한 디스크는 이유를 모은다.
+// ctx가 끝나면 아직 읽는 디스크를 기다리지 않고 읽지 못한 디스크로 센다. 이미 보낸 SG_IO 명령은 끊지 않는다: 명령 시간을 ctx에 맞춰
+// 줄이면 커널이 명령을 끊으면서 링크를 초기화할 수 있다.
+func collectDirectDisks(ctx context.Context, dev string, disks []linuxDirectDisk,
+	readDisk func(context.Context, string, linuxDirectDisk) (checkStorageDevice, error)) ([]checkStorageDevice, error) {
+	type result struct {
+		index  int
+		device checkStorageDevice
+		err    error
+	}
+	// ctx가 끝난 뒤에 읽기를 마친 디스크도 막히지 않고 결과를 넣을 수 있게 디스크 수만큼 버퍼를 둔다.
+	results := make(chan result, len(disks))
+	for index, disk := range disks {
+		go func() {
+			device, err := readDisk(ctx, filepath.Join(dev, disk.Name), disk)
+			results <- result{index, device, err}
+		}()
+	}
 	read := make([]checkStorageDevice, len(disks))
 	errs := make([]error, len(disks))
-	var group sync.WaitGroup
-	for index, disk := range disks {
-		group.Go(func() { read[index], errs[index] = readLinuxDirectDisk(filepath.Join(dev, disk.Name), disk) })
+	reported := make([]bool, len(disks))
+wait:
+	for range disks {
+		select {
+		case done := <-results:
+			read[done.index], errs[done.index], reported[done.index] = done.device, done.err, true
+		case <-ctx.Done():
+			break wait
+		}
 	}
-	group.Wait()
+	for index, disk := range disks {
+		if !reported[index] {
+			read[index], errs[index] = checkStorageDevice{Name: filepath.Join(dev, disk.Name)}, fmt.Errorf("still reading: %w", ctx.Err())
+		}
+	}
 	var devices []checkStorageDevice
 	var failures []string
 	for index, device := range read {
@@ -132,9 +162,13 @@ func readLinuxDirectDisks(sysBlock, scsiHosts, dev string) ([]checkStorageDevice
 	return devices, nil
 }
 
-// readLinuxDirectDisk는 디스크 하나의 SMART를 읽는다. 속성 표나 log page 목록을 읽지 못하면 정상으로 셀 근거가 없어 오류다.
-func readLinuxDirectDisk(path string, disk linuxDirectDisk) (checkStorageDevice, error) {
+// readLinuxDirectDisk는 디스크 하나의 SMART를 읽는다. 속성 표나 log page 목록을 읽지 못하면 정상으로 셀 근거가 없어 오류다. ctx가 끝나면
+// 다음 명령을 보내지 않는다. 그때까지 읽은 값은 선택 명령이 빠진 채라 정상으로 판정될 수 있으므로 오류로 돌려준다.
+func readLinuxDirectDisk(ctx context.Context, path string, disk linuxDirectDisk) (checkStorageDevice, error) {
 	device := checkStorageDevice{Name: path, Model: disk.Model, Next: "edc info disk", Wear: -1}
+	if err := ctx.Err(); err != nil {
+		return device, err
+	}
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return device, err
@@ -142,15 +176,29 @@ func readLinuxDirectDisk(path string, disk linuxDirectDisk) (checkStorageDevice,
 	defer unix.Close(fd)
 	if !disk.ATA {
 		device.SAS = readSASHealth(func(cdb, data []byte) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			_, err := sgIOSend(fd, cdb, data)
 			return err
 		})
+		if err := ctx.Err(); err != nil {
+			return device, err
+		}
 		if device.SAS == nil {
 			return device, errors.New("SCSI log pages unread")
 		}
 		return device, nil
 	}
-	device.ATA = readATAHealth(func(feature, log byte, data []byte) error { return sgIOATASMART(fd, feature, log, data) })
+	device.ATA = readATAHealth(func(feature, log byte, data []byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return sgIOATASMART(fd, feature, log, data)
+	})
+	if err := ctx.Err(); err != nil {
+		return device, err
+	}
 	if device.ATA == nil {
 		return device, errors.New("ATA SMART data unread")
 	}

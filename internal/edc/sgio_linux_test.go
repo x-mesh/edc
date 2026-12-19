@@ -228,7 +228,7 @@ func TestCollectDirectDisksStopsWaitingAtTheDeadline(t *testing.T) {
 	defer cancel()
 	started := time.Now()
 	devices, err := collectDirectDisks(ctx, "/dev", disks, read)
-	if elapsed := time.Since(started); elapsed > 5*time.Second {
+	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("returned after %v, want the 100ms deadline", elapsed)
 	}
 	if len(devices) != 1 || devices[0].Name != "/dev/sdc" {
@@ -244,5 +244,54 @@ func TestCollectDirectDisksStopsWaitingAtTheDeadline(t *testing.T) {
 	})
 	if err != nil || len(devices) != 2 || devices[0].Name != "/dev/sdc" || devices[1].Name != "/dev/sdd" {
 		t.Fatalf("devices = %+v, err %v", devices, err)
+	}
+}
+
+// 명령 하나를 보내는 동안 마감 시간이 지나면 다음 명령을 보내지 않는다. log page 목록은 읽었더라도 나머지 page가 빠진 값이라 오류다.
+func TestReadDirectDiskHealthStopsBetweenCommands(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	device, err := readDirectDiskHealth(ctx, checkStorageDevice{Name: "/dev/sdd"}, false, func(cdb, data []byte) error {
+		calls++
+		// 지원 page 목록: page 0x00 뒤에 읽기 오류(0x03)와 온도(0x0d) page가 있다.
+		copy(data, []byte{0x00, 0, 0, 3, 0x00, 0x03, 0x0d})
+		cancel()
+		return nil
+	}, nil)
+	if calls != 1 || device.SAS == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("SAS: calls = %d, SAS = %v, err = %v; want 1 command, a partial read and context.Canceled", calls, device.SAS, err)
+	}
+
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	calls = 0
+	_, err = readDirectDiskHealth(ctx, checkStorageDevice{Name: "/dev/sdc"}, true, nil, func(feature, log byte, data []byte) error {
+		calls++
+		cancel()
+		return errors.New("aborted")
+	})
+	if calls != 1 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ATA: calls = %d, err = %v; want 1 command and context.Canceled", calls, err)
+	}
+}
+
+// 마감 시간에 이미 들어와 있던 결과는 읽는 중으로 세지 않는다. 결과와 ctx 종료가 함께 준비된 상태를 여러 번 만들어 select의 선택에 기대지
+// 않는지 본다.
+func TestGatherDirectDisksKeepsResultsThatArrivedByTheDeadline(t *testing.T) {
+	disks := []linuxDirectDisk{{Name: "sdc"}, {Name: "sdd"}, {Name: "sde"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 50 {
+		results := make(chan directDiskResult, len(disks))
+		results <- directDiskResult{index: 0, device: checkStorageDevice{Name: "/dev/sdc"}}
+		results <- directDiskResult{index: 2, device: checkStorageDevice{Name: "/dev/sde"}}
+		devices, err := gatherDirectDisks(ctx, "/dev", disks, results)
+		if len(devices) != 2 || devices[0].Name != "/dev/sdc" || devices[1].Name != "/dev/sde" {
+			t.Fatalf("devices = %+v, want /dev/sdc and /dev/sde", devices)
+		}
+		if err == nil || err.Error() != "/dev/sdd: still reading: context canceled" {
+			t.Fatalf("err = %v", err)
+		}
 	}
 }

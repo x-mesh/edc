@@ -3,11 +3,13 @@
 package edc
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -172,7 +174,7 @@ func TestLinuxDirectDisks(t *testing.T) {
 	if disks := linuxDirectDisks(filepath.Join(root, "block"), hosts); disks != nil {
 		t.Fatalf("PERC와 가상 플로피만 있는 호스트에서 고른 디스크 = %+v", disks)
 	}
-	if devices, err := readLinuxDirectDisks(filepath.Join(root, "block"), hosts, filepath.Join(root, "dev")); devices != nil || err != nil {
+	if devices, err := readLinuxDirectDisks(context.Background(), filepath.Join(root, "block"), hosts, filepath.Join(root, "dev")); devices != nil || err != nil {
 		t.Fatalf("devices = %+v, err %v", devices, err)
 	}
 
@@ -197,5 +199,50 @@ func TestLinuxDirectDisks(t *testing.T) {
 	want := "sdc ata SSDSC2KG960G8R, sdd sas ST300MP0026, sde ata ST4000NM0035"
 	if strings.Join(got, ", ") != want {
 		t.Fatalf("got %v, want %s", got, want)
+	}
+}
+
+// check의 마감 시간이 이미 지났으면 장치를 열지도 명령을 보내지도 않는다. 없는 경로를 넘겨도 열기 오류가 아니라 ctx 오류가 나와야 한다.
+func TestReadLinuxDirectDiskSendsNothingAfterTheDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, disk := range []linuxDirectDisk{{Name: "sdc", ATA: true}, {Name: "sdd"}} {
+		if _, err := readLinuxDirectDisk(ctx, filepath.Join(t.TempDir(), disk.Name), disk); !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s err = %v, want context.Canceled", disk.Name, err)
+		}
+	}
+}
+
+// 응답하지 않는 디스크가 있어도 마감 시간에 돌아오고, 그때까지 읽은 디스크는 판정에 쓰고, 끝나지 않은 디스크는 이유와 함께 센다.
+func TestCollectDirectDisksStopsWaitingAtTheDeadline(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	read := func(ctx context.Context, path string, disk linuxDirectDisk) (checkStorageDevice, error) {
+		if disk.Name == "sdd" {
+			<-release
+		}
+		return checkStorageDevice{Name: path, Model: disk.Model}, nil
+	}
+	disks := []linuxDirectDisk{{Name: "sdc", Model: "fast", ATA: true}, {Name: "sdd", Model: "slow"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	devices, err := collectDirectDisks(ctx, "/dev", disks, read)
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("returned after %v, want the 100ms deadline", elapsed)
+	}
+	if len(devices) != 1 || devices[0].Name != "/dev/sdc" {
+		t.Fatalf("devices = %+v, want only /dev/sdc", devices)
+	}
+	if err == nil || !strings.Contains(err.Error(), "/dev/sdd: still reading: context deadline exceeded") {
+		t.Fatalf("err = %v", err)
+	}
+
+	// 모든 디스크가 마감 전에 끝나면 디스크 순서를 지키고 오류가 없다.
+	devices, err = collectDirectDisks(context.Background(), "/dev", disks, func(_ context.Context, path string, disk linuxDirectDisk) (checkStorageDevice, error) {
+		return checkStorageDevice{Name: path, Model: disk.Model}, nil
+	})
+	if err != nil || len(devices) != 2 || devices[0].Name != "/dev/sdc" || devices[1].Name != "/dev/sdd" {
+		t.Fatalf("devices = %+v, err %v", devices, err)
 	}
 }

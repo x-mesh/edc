@@ -442,8 +442,10 @@ func TestFileCertBrokenDERWarns(t *testing.T) {
 }
 
 // 끝나지 않은 BEGIN이 반복되면 블록마다 남은 데이터 전체에서 END를 찾기 쉽다. 그러면 입력 크기의 제곱에 비례한다.
-// 절대 시간은 공유 CI runner의 부하에 따라 바뀌므로, 입력을 4배로 늘렸을 때 걸린 시간의 비율을 잰다.
-// 선형이면 약 4배, 제곱이면 약 16배다. 각 크기에서 가장 빠른 실행을 써서 GC와 스케줄링 잡음을 줄인다.
+// 절대 시간은 공유 CI runner의 부하에 따라 바뀌므로, 입력을 8배로 늘렸을 때 걸린 시간의 비율을 잰다.
+// 선형이면 약 8배, 제곱이면 약 64배다. 기준 24배는 둘 사이에 있어, CPU를 나눠 쓰는 호스트에서 잰 선형 15배와 제곱 38배에서도 판정이 맞다.
+// 입력을 4배로 늘리면 선형 4배와 제곱 16배 사이가 좁아, 공유 runner에서 선형이 8배 기준을 넘은 적이 있다.
+// 각 크기에서 가장 빠른 실행을 써서 GC와 스케줄링 잡음을 줄인다.
 func TestFileCertRepeatedBeginWithoutEndIsLinear(t *testing.T) {
 	const line = "-----BEGIN CERTIFICATE-----\n"
 	fastest := func(lines int) time.Duration {
@@ -460,9 +462,9 @@ func TestFileCertRepeatedBeginWithoutEndIsLinear(t *testing.T) {
 		return best
 	}
 	full := checkCertMaxSize / len(line)
-	small, large := fastest(full/4), fastest(full)
-	if ratio := float64(large) / float64(small); ratio > 8 {
-		t.Fatalf("parsing 4x the input took %.1fx as long (%s vs %s)", ratio, large, small)
+	small, large := fastest(full/8), fastest(full)
+	if ratio := float64(large) / float64(small); ratio > 24 {
+		t.Fatalf("parsing 8x the input took %.1fx as long (%s vs %s)", ratio, large, small)
 	}
 }
 

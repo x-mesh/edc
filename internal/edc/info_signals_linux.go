@@ -4,6 +4,7 @@ package edc
 
 import (
 	"bufio"
+	"context"
 	"encoding/hex"
 	"errors"
 	"io/fs"
@@ -315,7 +316,7 @@ func collectPhysicalDisks(disks []diskDetails) []infoPhysicalDisk {
 	})
 	// root가 아니면 ioctl이 거절되므로 건강 값 없이 보여 준다. 이유는 edc check가 알린다.
 	direct := map[string]checkStorageDevice{}
-	devices, _ := readLinuxDirectDisks("/sys/block", "/sys/class/scsi_host", "/dev")
+	devices, _ := readLinuxDirectDisks(context.Background(), "/sys/block", "/sys/class/scsi_host", "/dev")
 	for _, device := range devices {
 		direct[filepath.Base(device.Name)] = device
 	}

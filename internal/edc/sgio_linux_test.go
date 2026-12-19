@@ -3,11 +3,13 @@
 package edc
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -172,7 +174,7 @@ func TestLinuxDirectDisks(t *testing.T) {
 	if disks := linuxDirectDisks(filepath.Join(root, "block"), hosts); disks != nil {
 		t.Fatalf("PERC와 가상 플로피만 있는 호스트에서 고른 디스크 = %+v", disks)
 	}
-	if devices, err := readLinuxDirectDisks(filepath.Join(root, "block"), hosts, filepath.Join(root, "dev")); devices != nil || err != nil {
+	if devices, err := readLinuxDirectDisks(context.Background(), filepath.Join(root, "block"), hosts, filepath.Join(root, "dev")); devices != nil || err != nil {
 		t.Fatalf("devices = %+v, err %v", devices, err)
 	}
 
@@ -197,5 +199,99 @@ func TestLinuxDirectDisks(t *testing.T) {
 	want := "sdc ata SSDSC2KG960G8R, sdd sas ST300MP0026, sde ata ST4000NM0035"
 	if strings.Join(got, ", ") != want {
 		t.Fatalf("got %v, want %s", got, want)
+	}
+}
+
+// check의 마감 시간이 이미 지났으면 장치를 열지도 명령을 보내지도 않는다. 없는 경로를 넘겨도 열기 오류가 아니라 ctx 오류가 나와야 한다.
+func TestReadLinuxDirectDiskSendsNothingAfterTheDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, disk := range []linuxDirectDisk{{Name: "sdc", ATA: true}, {Name: "sdd"}} {
+		if _, err := readLinuxDirectDisk(ctx, filepath.Join(t.TempDir(), disk.Name), disk); !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s err = %v, want context.Canceled", disk.Name, err)
+		}
+	}
+}
+
+// 응답하지 않는 디스크가 있어도 마감 시간에 돌아오고, 그때까지 읽은 디스크는 판정에 쓰고, 끝나지 않은 디스크는 이유와 함께 센다.
+func TestCollectDirectDisksStopsWaitingAtTheDeadline(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	read := func(ctx context.Context, path string, disk linuxDirectDisk) (checkStorageDevice, error) {
+		if disk.Name == "sdd" {
+			<-release
+		}
+		return checkStorageDevice{Name: path, Model: disk.Model}, nil
+	}
+	disks := []linuxDirectDisk{{Name: "sdc", Model: "fast", ATA: true}, {Name: "sdd", Model: "slow"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	devices, err := collectDirectDisks(ctx, "/dev", disks, read)
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("returned after %v, want the 100ms deadline", elapsed)
+	}
+	if len(devices) != 1 || devices[0].Name != "/dev/sdc" {
+		t.Fatalf("devices = %+v, want only /dev/sdc", devices)
+	}
+	if err == nil || !strings.Contains(err.Error(), "/dev/sdd: still reading: context deadline exceeded") {
+		t.Fatalf("err = %v", err)
+	}
+
+	// 모든 디스크가 마감 전에 끝나면 디스크 순서를 지키고 오류가 없다.
+	devices, err = collectDirectDisks(context.Background(), "/dev", disks, func(_ context.Context, path string, disk linuxDirectDisk) (checkStorageDevice, error) {
+		return checkStorageDevice{Name: path, Model: disk.Model}, nil
+	})
+	if err != nil || len(devices) != 2 || devices[0].Name != "/dev/sdc" || devices[1].Name != "/dev/sdd" {
+		t.Fatalf("devices = %+v, err %v", devices, err)
+	}
+}
+
+// 명령 하나를 보내는 동안 마감 시간이 지나면 다음 명령을 보내지 않는다. log page 목록은 읽었더라도 나머지 page가 빠진 값이라 오류다.
+func TestReadDirectDiskHealthStopsBetweenCommands(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	device, err := readDirectDiskHealth(ctx, checkStorageDevice{Name: "/dev/sdd"}, false, func(cdb, data []byte) error {
+		calls++
+		// 지원 page 목록: page 0x00 뒤에 읽기 오류(0x03)와 온도(0x0d) page가 있다.
+		copy(data, []byte{0x00, 0, 0, 3, 0x00, 0x03, 0x0d})
+		cancel()
+		return nil
+	}, nil)
+	if calls != 1 || device.SAS == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("SAS: calls = %d, SAS = %v, err = %v; want 1 command, a partial read and context.Canceled", calls, device.SAS, err)
+	}
+
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	calls = 0
+	_, err = readDirectDiskHealth(ctx, checkStorageDevice{Name: "/dev/sdc"}, true, nil, func(feature, log byte, data []byte) error {
+		calls++
+		cancel()
+		return errors.New("aborted")
+	})
+	if calls != 1 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ATA: calls = %d, err = %v; want 1 command and context.Canceled", calls, err)
+	}
+}
+
+// 마감 시간에 이미 들어와 있던 결과는 읽는 중으로 세지 않는다. 결과와 ctx 종료가 함께 준비된 상태를 여러 번 만들어 select의 선택에 기대지
+// 않는지 본다.
+func TestGatherDirectDisksKeepsResultsThatArrivedByTheDeadline(t *testing.T) {
+	disks := []linuxDirectDisk{{Name: "sdc"}, {Name: "sdd"}, {Name: "sde"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 50 {
+		results := make(chan directDiskResult, len(disks))
+		results <- directDiskResult{index: 0, device: checkStorageDevice{Name: "/dev/sdc"}}
+		results <- directDiskResult{index: 2, device: checkStorageDevice{Name: "/dev/sde"}}
+		devices, err := gatherDirectDisks(ctx, "/dev", disks, results)
+		if len(devices) != 2 || devices[0].Name != "/dev/sdc" || devices[1].Name != "/dev/sde" {
+			t.Fatalf("devices = %+v, want /dev/sdc and /dev/sde", devices)
+		}
+		if err == nil || err.Error() != "/dev/sdd: still reading: context canceled" {
+			t.Fatalf("err = %v", err)
+		}
 	}
 }

@@ -117,29 +117,46 @@ func readLinuxDirectDisks(ctx context.Context, sysBlock, scsiHosts, dev string) 
 // 줄이면 커널이 명령을 끊으면서 링크를 초기화할 수 있다.
 func collectDirectDisks(ctx context.Context, dev string, disks []linuxDirectDisk,
 	readDisk func(context.Context, string, linuxDirectDisk) (checkStorageDevice, error)) ([]checkStorageDevice, error) {
-	type result struct {
-		index  int
-		device checkStorageDevice
-		err    error
-	}
 	// ctx가 끝난 뒤에 읽기를 마친 디스크도 막히지 않고 결과를 넣을 수 있게 디스크 수만큼 버퍼를 둔다.
-	results := make(chan result, len(disks))
+	results := make(chan directDiskResult, len(disks))
 	for index, disk := range disks {
 		go func() {
 			device, err := readDisk(ctx, filepath.Join(dev, disk.Name), disk)
-			results <- result{index, device, err}
+			results <- directDiskResult{index, device, err}
 		}()
 	}
+	return gatherDirectDisks(ctx, dev, disks, results)
+}
+
+type directDiskResult struct {
+	index  int
+	device checkStorageDevice
+	err    error
+}
+
+// gatherDirectDisks는 디스크마다 결과를 받는다. ctx가 끝나면 더 기다리지 않지만, 그때 이미 들어온 결과는 받는다: 결과와 ctx 종료가 함께
+// 준비되면 select는 아무 쪽이나 고르므로, 다 읽은 디스크를 읽는 중으로 잘못 셀 수 있다.
+func gatherDirectDisks(ctx context.Context, dev string, disks []linuxDirectDisk, results <-chan directDiskResult) ([]checkStorageDevice, error) {
 	read := make([]checkStorageDevice, len(disks))
 	errs := make([]error, len(disks))
 	reported := make([]bool, len(disks))
+	record := func(done directDiskResult) {
+		read[done.index], errs[done.index], reported[done.index] = done.device, done.err, true
+	}
 wait:
 	for range disks {
 		select {
 		case done := <-results:
-			read[done.index], errs[done.index], reported[done.index] = done.device, done.err, true
+			record(done)
 		case <-ctx.Done():
-			break wait
+			for {
+				select {
+				case done := <-results:
+					record(done)
+				default:
+					break wait
+				}
+			}
 		}
 	}
 	for index, disk := range disks {
@@ -174,13 +191,21 @@ func readLinuxDirectDisk(ctx context.Context, path string, disk linuxDirectDisk)
 		return device, err
 	}
 	defer unix.Close(fd)
-	if !disk.ATA {
+	return readDirectDiskHealth(ctx, device, disk.ATA, func(cdb, data []byte) error {
+		_, err := sgIOSend(fd, cdb, data)
+		return err
+	}, func(feature, log byte, data []byte) error { return sgIOATASMART(fd, feature, log, data) })
+}
+
+// readDirectDiskHealth는 디스크 하나에 SMART 명령을 보낸다. 명령마다 보내기 전에 ctx를 확인한다.
+func readDirectDiskHealth(ctx context.Context, device checkStorageDevice, ata bool,
+	scsi func(cdb, data []byte) error, ataSMART func(feature, log byte, data []byte) error) (checkStorageDevice, error) {
+	if !ata {
 		device.SAS = readSASHealth(func(cdb, data []byte) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			_, err := sgIOSend(fd, cdb, data)
-			return err
+			return scsi(cdb, data)
 		})
 		if err := ctx.Err(); err != nil {
 			return device, err
@@ -194,7 +219,7 @@ func readLinuxDirectDisk(ctx context.Context, path string, disk linuxDirectDisk)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return sgIOATASMART(fd, feature, log, data)
+		return ataSMART(feature, log, data)
 	})
 	if err := ctx.Err(); err != nil {
 		return device, err

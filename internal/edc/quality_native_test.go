@@ -348,6 +348,18 @@ func newQualityTestEngine(t *testing.T, options qualityTestServerOptions) *respo
 	return engine
 }
 
+// qualityTestContext는 멈춘 실행만 끊는다. ctx에 마감 시간이 있으면 엔진은 MaxRun 대신 마감 시간 직전까지 측정하고, 측정이 안정되지 않은 채
+// 그때까지 가면 정리하는 동안 ctx가 끝나 결과가 partial이 될 수 있다. 마감 시간이 없으면 실행은 MaxRun에서 끝난다.
+func qualityTestContext(t *testing.T) context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	timer := time.AfterFunc(qualityTestRunTimeout, cancel)
+	t.Cleanup(func() {
+		timer.Stop()
+		cancel()
+	})
+	return ctx
+}
+
 func runQualityTestEngine(t *testing.T, engine *responsivenessEngine, ctx context.Context) Result {
 	t.Helper()
 	report, outcome, err := engine.Run(ctx)
@@ -360,9 +372,7 @@ func runQualityTestEngine(t *testing.T, engine *responsivenessEngine, ctx contex
 
 func TestQualityNativeRun(t *testing.T) {
 	engine := newQualityTestEngine(t, qualityTestServerOptions{http2: true, slurpBounded: true})
-	ctx, cancel := context.WithTimeout(context.Background(), qualityTestRunTimeout)
-	defer cancel()
-	result := runQualityTestEngine(t, engine, ctx)
+	result := runQualityTestEngine(t, engine, qualityTestContext(t))
 	if result.Status != StatusPass {
 		t.Fatalf("result = %+v", result)
 	}
@@ -420,9 +430,7 @@ func TestQualityNativeCancel(t *testing.T) {
 
 func TestQualityNativeHTTP1(t *testing.T) {
 	engine := newQualityTestEngine(t, qualityTestServerOptions{})
-	ctx, cancel := context.WithTimeout(context.Background(), qualityTestRunTimeout)
-	defer cancel()
-	result := runQualityTestEngine(t, engine, ctx)
+	result := runQualityTestEngine(t, engine, qualityTestContext(t))
 	if result.Status != StatusPass {
 		t.Fatalf("result = %+v", result)
 	}
@@ -443,9 +451,7 @@ func TestQualityNativeHTTP1(t *testing.T) {
 
 func TestQualityNativeLoadError(t *testing.T) {
 	engine := newQualityTestEngine(t, qualityTestServerOptions{http2: true, abortLarge: true})
-	ctx, cancel := context.WithTimeout(context.Background(), qualityTestRunTimeout)
-	defer cancel()
-	result := runQualityTestEngine(t, engine, ctx)
+	result := runQualityTestEngine(t, engine, qualityTestContext(t))
 	if result.Status != StatusFail || result.Error == nil || result.Error.Kind != "load" {
 		t.Fatalf("result = %+v", result)
 	}

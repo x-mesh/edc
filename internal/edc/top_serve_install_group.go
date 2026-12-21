@@ -88,10 +88,12 @@ type topServeGroupRow struct {
 	version string
 	// configDir는 원격 edc가 token을 기본으로 찾는 디렉터리다. 원격 셸에서 읽은 절대 경로다.
 	configDir string
-	serve     string
-	action    string
-	detail    string
-	result    string
+	// machine은 원격 머신의 식별자다(Linux machine-id, macOS IOPlatformUUID). 읽지 못하면 비어 있다.
+	machine string
+	serve   string
+	action  string
+	detail  string
+	result  string
 }
 
 func (row topServeGroupRow) tokenPath() string {
@@ -263,10 +265,13 @@ func topServeGroupHosts(flags *topServeGroupFlags, stderr io.Writer) (string, []
 // 대화형 셸의 alias나 함수가 아니라 실행 파일을 찾으려고 sh로 PATH를 직접 훑는다. service는 이 절대 경로를 실행한다.
 // 설정 디렉터리는 edc의 configPath와 같은 규칙이다: XDG_CONFIG_HOME, 없으면 ~/.config 아래의 edc.
 // PATH에 없으면 install.sh의 기본 위치인 ~/.local/bin과 /usr/local/bin을 차례로 본다.
+// 마지막 줄의 머신 식별자로 inventory의 두 이름이 같은 머신인지 가린다.
 const topServeGroupProbeScript = `p=; IFS=:; for d in $PATH; do if [ -f "$d/edc" ] && [ -x "$d/edc" ]; then p="$d/edc"; break; fi; done; ` +
 	`if [ -z "$p" ]; then for c in "$HOME/.local/bin/edc" /usr/local/bin/edc; do if [ -f "$c" ] && [ -x "$c" ]; then p="$c"; break; fi; done; fi; ` +
 	`printf 'path=%s\n' "$p"; if [ -n "$p" ]; then printf 'version=%s\n' "$("$p" version 2>/dev/null)"; fi; ` +
-	`printf 'config=%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/edc"`
+	`printf 'config=%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/edc"; ` +
+	`m=$(cat /etc/machine-id 2>/dev/null); [ -n "$m" ] || m=$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | sed -n 's/.*"IOPlatformUUID" = "\(.*\)"/\1/p'); ` +
+	`printf 'machine=%s\n' "$m"`
 
 func topServeGroupTarget(host remoteHost) string {
 	if host.Target != "" {
@@ -303,7 +308,26 @@ func topServeGroupProbe(ctx context.Context, remote topServeGroupRemote, hosts [
 		}
 		rows[index] = row
 	})
+	topServeGroupSkipSameMachine(rows)
 	return rows
+}
+
+// topServeGroupSkipSameMachine은 앞 행과 같은 머신의 같은 설정 디렉터리에 설치할 행을 건너뛴다. 두 설치가 동시에 돌면
+// 같은 token 파일과 service를 서로 덮어쓴다. 머신 식별자를 읽지 못한 행은 같은 머신으로 보지 않는다.
+func topServeGroupSkipSameMachine(rows []topServeGroupRow) {
+	first := map[string]string{}
+	for index := range rows {
+		row := &rows[index]
+		if row.action != topServeGroupActionInstall || row.machine == "" {
+			continue
+		}
+		key := row.machine + "\x00" + row.configDir
+		if name, seen := first[key]; seen {
+			row.action, row.detail = topServeGroupActionSkip, T("topserve.install.group.detail.same_machine", name)
+			continue
+		}
+		first[key] = row.host.Name
+	}
 }
 
 // readProbe는 탐지 결과를 행에 옮긴다. 설치할 수 없으면 action이 blocked이고 detail에 이유가 있다.
@@ -337,6 +361,8 @@ func (row *topServeGroupRow) readProbe(capture remoteCapture) {
 			}
 		case "config":
 			row.configDir = value
+		case "machine":
+			row.machine = value
 		}
 	}
 	switch {

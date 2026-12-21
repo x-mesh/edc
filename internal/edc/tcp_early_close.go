@@ -16,23 +16,29 @@ import (
 // 그 사이에서 정했다. 이보다 늦게 닫거나 뒤쪽이 응답하지 않아 연결을 붙든 proxy는 잡지 못한다.
 const tcpEarlyCloseWindow = 300 * time.Millisecond
 
-// tcpEarlyCloseKind는 상대가 연결을 닫은 방식이다. 빈 값은 닫지 않았다는 뜻이다.
+// tcpEarlyCloseKind는 관찰 결과다. 빈 값은 상대가 연결을 유지했다는 뜻이고, fin과 rst는 상대가 그 방식으로 닫았다는 뜻이다.
+// cut은 window가 끝나기 전에 ctx가 끝나 관찰을 마치지 못했다는 뜻이라, 연결이 유지됐는지 모른다.
 type tcpEarlyCloseKind string
 
 const (
 	tcpEarlyCloseFIN tcpEarlyCloseKind = "fin"
 	tcpEarlyCloseRST tcpEarlyCloseKind = "rst"
+	tcpEarlyCloseCut tcpEarlyCloseKind = "cut"
 )
 
-// tcpEarlyClose는 handshake 뒤 첫 데이터 전에 상대가 연결을 닫은 방식과 그때까지 걸린 시간이다. Kind가 비면 닫지 않았다.
-// Cut은 window가 끝나기 전에 ctx가 끝나 관찰을 마치지 못했다는 뜻이다. 이때는 연결이 유지됐는지 모른다.
+// tcpEarlyClose는 handshake 뒤 첫 데이터 전의 관찰 결과와, 상대가 닫았다면 그때까지 걸린 시간이다.
 type tcpEarlyClose struct {
 	Kind  tcpEarlyCloseKind
 	After time.Duration
-	Cut   bool
 }
 
-func (early tcpEarlyClose) closed() bool { return early.Kind != "" }
+func (early tcpEarlyClose) kept() bool { return early.Kind == "" }
+
+func (early tcpEarlyClose) closed() bool {
+	return early.Kind == tcpEarlyCloseFIN || early.Kind == tcpEarlyCloseRST
+}
+
+func (early tcpEarlyClose) cut() bool { return early.Kind == tcpEarlyCloseCut }
 
 func (early tcpEarlyClose) afterText() string {
 	if early.After < 10*time.Millisecond {
@@ -54,7 +60,7 @@ func (early tcpEarlyClose) kindText() string {
 
 // watchTCPEarlyClose는 아무것도 보내지 않고 window 동안 한 byte를 기다린다. 보내지 않아야 상대 protocol을 건드리지 않고,
 // 요청을 받고서야 닫는 정상 서비스와 섞이지 않는다. byte가 오거나 시간이 다 되면 상대가 연결을 유지한 것이다.
-// ctx가 끝나 멈춘 읽기는 FIN이나 RST가 아니라 timeout을 돌려주므로, 닫힘을 먼저 보고 남은 경우만 Cut으로 둔다.
+// ctx가 끝나 멈춘 읽기는 FIN이나 RST가 아니라 timeout을 돌려주므로, 닫힘을 먼저 보고 남은 경우만 cut으로 둔다.
 func watchTCPEarlyClose(ctx context.Context, connection net.Conn, window time.Duration) tcpEarlyClose {
 	started := time.Now()
 	if err := connection.SetReadDeadline(started.Add(window)); err != nil {
@@ -71,7 +77,7 @@ func watchTCPEarlyClose(ctx context.Context, connection net.Conn, window time.Du
 	case errors.Is(err, syscall.ECONNRESET):
 		return tcpEarlyClose{Kind: tcpEarlyCloseRST, After: time.Since(started)}
 	case ctx.Err() != nil:
-		return tcpEarlyClose{Cut: true}
+		return tcpEarlyClose{Kind: tcpEarlyCloseCut}
 	default:
 		return tcpEarlyClose{}
 	}
@@ -110,7 +116,7 @@ func judgeTCPEarlyClose(result Result, early tcpEarlyClose) Result {
 		return result
 	case early.closed():
 		return withTCPEarlyClose(result, early)
-	case early.Cut:
+	case early.cut():
 		return withTCPWatchCut(result)
 	default:
 		return result

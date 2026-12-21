@@ -87,7 +87,7 @@ func TestWatchTCPEarlyCloseIgnoresACancelledWatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(20*time.Millisecond, cancel)
 	started := time.Now()
-	if early := watchTCPEarlyClose(ctx, connection, time.Minute); early.closed() || !early.Cut {
+	if early := watchTCPEarlyClose(ctx, connection, time.Minute); !early.cut() {
 		t.Fatalf("early = %+v, want a cut watch", early)
 	}
 	if waited := time.Since(started); waited > 5*time.Second {
@@ -215,9 +215,32 @@ func TestWaitTCPDoesNotStopOnAWatchCutByTheLimit(t *testing.T) {
 }
 
 func TestTCPEarlyCloseKindText(t *testing.T) {
-	for kind, want := range map[tcpEarlyCloseKind]string{tcpEarlyCloseFIN: "FIN", tcpEarlyCloseRST: "RST", "": ""} {
+	for kind, want := range map[tcpEarlyCloseKind]string{tcpEarlyCloseFIN: "FIN", tcpEarlyCloseRST: "RST", tcpEarlyCloseCut: "", "": ""} {
 		if got := (tcpEarlyClose{Kind: kind}).kindText(); got != want {
 			t.Errorf("kindText(%q) = %q, want %q", kind, got, want)
 		}
+	}
+}
+
+// cut은 닫힘이 아니므로 조기 종료로 세지 않고, 유지로도 보지 않는다.
+func TestTCPEarlyCloseStatesDoNotOverlap(t *testing.T) {
+	for _, row := range []struct {
+		kind                tcpEarlyCloseKind
+		kept, closed, isCut bool
+	}{
+		{"", true, false, false},
+		{tcpEarlyCloseFIN, false, true, false},
+		{tcpEarlyCloseRST, false, true, false},
+		{tcpEarlyCloseCut, false, false, true},
+	} {
+		early := tcpEarlyClose{Kind: row.kind}
+		if early.kept() != row.kept || early.closed() != row.closed || early.cut() != row.isCut {
+			t.Errorf("%q: kept=%v closed=%v cut=%v", row.kind, early.kept(), early.closed(), early.cut())
+		}
+	}
+	attempt := diagnoseTestAttempt(1, diagnoseOutcomeConnected, 40001)
+	attempt.EarlyClose = tcpEarlyClose{Kind: tcpEarlyCloseCut}
+	if totals := (diagnoseFacts{attempts: []diagnoseAttempt{attempt}}).totals(); totals.closedEarly() != 0 {
+		t.Fatalf("a cut watch counted as closed early: %+v", totals)
 	}
 }

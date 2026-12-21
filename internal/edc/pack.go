@@ -193,7 +193,7 @@ func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		done++
 		if line != "" {
 			if rows {
-				line = packAlignRow(line, width)
+				line = packAlignRow(line, packRowName(path), width)
 			}
 			fmt.Fprintln(stderr, line)
 		}
@@ -241,13 +241,14 @@ func packRowWidth(paths []string) int {
 	return min(width, packRowMaxWidth)
 }
 
-// packAlignRow는 결과 줄의 첫 " → " 앞 입력 이름을 width 칸으로 채운다. 결과 줄은 모든 언어에서 "입력 → 출력"으로 시작한다.
-func packAlignRow(line string, width int) string {
-	name, rest, ok := strings.Cut(line, " → ")
+// packAlignRow는 결과 줄 앞의 입력 이름 name을 width 칸으로 채운다. 결과 줄은 모든 언어에서 "입력 → 출력"으로 시작한다.
+// 이름 안에도 " → "가 있을 수 있으므로 구분자를 찾지 않고 알고 있는 이름으로 자른다.
+func packAlignRow(line, name string, width int) string {
+	rest, ok := strings.CutPrefix(line, name)
 	if !ok {
 		return line
 	}
-	return padRight(name, width) + " → " + rest
+	return padRight(name, width) + rest
 }
 
 // packPairedInput은 출력 이름이 겹친 원인이 받은 경로 가운데 하나인지 보고 그 경로를 돌려준다. edc pack *가 app.log와

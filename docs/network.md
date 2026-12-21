@@ -285,7 +285,7 @@ edc tcp check --diagnose example.internal:443
 sudo edc tcp check --diagnose --count 10 --interval 2s --timeout 5s 10.0.0.9:5432
 ```
 
-The command shows the route first: the interface, the gateway, and the source address. Then it connects `--count` times (default 5, or until Ctrl-C with `-i` and no `-c`). It prints one line for each attempt.
+The command shows the route first: the interface, the gateway, and the source address. Then it connects `--count` times (default 5, also with `--diagnose -i` and no `-c`). It prints one line for each attempt.
 
 `--timeout` limits each connect attempt. `--interval` sets the wait after each attempt (default 1s). The total time is at most count × timeout plus the intervals and about 2s to start the trace.
 

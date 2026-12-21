@@ -271,7 +271,7 @@ edc tcp check --diagnose example.internal:443
 sudo edc tcp check --diagnose --count 10 --interval 2s --timeout 5s 10.0.0.9:5432
 ```
 
-먼저 경로(interface, gateway, source 주소)를 보여 주고, 연결을 `--count`번(기본 5, `-c` 없이 `-i`만 주면 Ctrl-C까지) 시도하며 시도마다 한 줄을 출력합니다. `--timeout`은 시도 하나의 connect 제한이고, `--interval`은 시도가 끝난 뒤 기다리는 시간(기본 1s)입니다. 전체 시간은 count×timeout에 간격과 추적 시작 시간(약 2초)을 더한 값을 넘지 않습니다.
+먼저 경로(interface, gateway, source 주소)를 보여 주고, 연결을 `--count`번(기본 5, `--diagnose -i`에 `-c`가 없어도 5) 시도하며 시도마다 한 줄을 출력합니다. `--timeout`은 시도 하나의 connect 제한이고, `--interval`은 시도가 끝난 뒤 기다리는 시간(기본 1s)입니다. 전체 시간은 count×timeout에 간격과 추적 시작 시간(약 2초)을 더한 값을 넘지 않습니다.
 
 Linux에서 root로 실행하면 이 흐름의 TCP 이벤트와 kernel drop을 함께 추적합니다. 시도마다 SYN 재전송, RST, RTT, drop을 세고, 추적 중에는 시도마다 300ms를 더 기다립니다. macOS이거나 root가 아니면 추적을 건너뛰고 연결 phase만으로 판정하며, 경고로 그 사실을 알립니다.
 

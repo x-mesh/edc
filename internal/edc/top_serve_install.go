@@ -45,6 +45,8 @@ type topServeInstallHost struct {
 	dial                           func(address string) error
 	sleep                          func(time.Duration)
 	stdout, stderr                 io.Writer
+	// remote는 --group이 원격 호스트에 닿는 동작이다.
+	remote topServeGroupRemote
 }
 
 func newTopServeInstallHost() (topServeInstallHost, error) {
@@ -54,7 +56,7 @@ func newTopServeInstallHost() (topServeInstallHost, error) {
 	}
 	home, _ := os.UserHomeDir()
 	host := topServeInstallHost{goos: runtime.GOOS, euid: os.Geteuid(), uid: os.Getuid(), executable: executable, systemd: topServeSystemd(),
-		run: commandOutput, confirm: topServeTerminalConfirm, sleep: time.Sleep, stdout: os.Stdout, stderr: os.Stderr,
+		run: commandOutput, confirm: topServeTerminalConfirm, sleep: time.Sleep, stdout: os.Stdout, stderr: os.Stderr, remote: newTopServeGroupRemote(),
 		dial: func(address string) error {
 			connection, err := net.DialTimeout("tcp", address, time.Second)
 			if err == nil {
@@ -309,12 +311,21 @@ func runTopServeInstall(args []string, host topServeInstallHost) int {
 	set, options := newTopServeFlagSet()
 	set.SetOutput(host.stderr)
 	dryRun, yes := topServeServiceFlags(set)
+	groupFlags := addTopServeGroupFlags(set)
 	args, defaultWrite := normalizeTopWriteArgs(args, set)
 	if err := set.Parse(args); err != nil {
 		return 2
 	}
 	if set.NArg() != 0 {
 		fmt.Fprintln(host.stderr, T("topserve.install.usage"))
+		return 2
+	}
+	// --group은 이 머신이 아니라 원격 호스트에 설치하므로 이 머신의 OS와 권한 검사보다 먼저 가른다.
+	if groupFlags.group != "" {
+		return runTopServeInstallGroup(set, options, groupFlags, *dryRun, *yes, host)
+	}
+	if groupFlags.hosts != "" || groupFlags.inventory != "" {
+		fmt.Fprintln(host.stderr, T("topserve.install.group.error.needs_group"))
 		return 2
 	}
 	if code := host.check(*dryRun); code != 0 {

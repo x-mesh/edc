@@ -224,6 +224,7 @@ command:
       - "--local은 이 머신을 edc 프로세스 안에서 측정하므로 serve가 필요 없습니다. inventory의 group_options.<group>.local: true는 그 그룹에 이 행을 늘 붙입니다. --since와 함께 쓰면 serve install의 top.db나 serve -w의 기본 DB를 읽습니다."
       - "serve -w는 10초마다 표본 하나와 CPU와 메모리 순위에서 각각 상위 프로세스 20개를 기록하고, 기록한 run을 7일 뒤에 지웁니다."
       - "edc top serve install은 serve를 Linux에서는 systemd unit(root)으로, macOS에서는 LaunchAgent로 등록하고 top.db에 기록합니다. uninstall은 등록을 지웁니다."
+      - "edc top serve install --group <그룹>은 그룹의 호스트마다 SSH로 serve를 설치합니다. 각 호스트의 edc를 찾고, 이 머신의 token을 복사하고, 그곳에서 install을 실행한 뒤 /v1/sample을 읽어 확인합니다. serve가 이미 이 token으로 답하는 호스트는 건너뛰며, --host나 serve 옵션을 주면 다시 설치합니다."
   watch:
     summary: "HTTP·파일 변경 관측과 조건별 action 실행"
     sub:

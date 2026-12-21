@@ -396,7 +396,7 @@ edc top serve uninstall              # macOS는 sudo 없이 사용자로 실행
 - install은 service 파일을 보여 주고 바꾸기 전에 묻습니다. `--yes`는 묻지 않고, `-n`은 아무것도 바꾸지 않습니다.
 - install은 늘 기록합니다. 다른 DB를 쓰려면 `-w <경로>`를 줍니다. service는 셸의 작업 디렉터리와 `HOME`을 모르므로 unit에는 절대 경로를 씁니다.
 - token 파일이 없으면 install이 권한 0600으로 무작위 token을 새로 쓰고, 값은 보이지 않습니다. 이미 있는 token 파일은 그대로 씁니다.
-- `edc top --group`은 token 파일 하나로 모든 호스트를 읽습니다. 여러 호스트를 함께 읽으려면 install 전에 각 호스트에 같은 token을 둡니다.
+- `edc top --group`은 token 파일 하나로 모든 호스트를 읽습니다. 여러 호스트를 함께 읽으려면 install 전에 각 호스트에 같은 token을 두거나 `edc top serve install --group`을 씁니다.
 - `--listen`에는 정해진 port를 줍니다. install은 port 0을 거절합니다.
 - install은 service가 돌고 port가 열릴 때까지 기다립니다. serve가 멈추면 install은 종료 코드 1로 끝나고 log 위치를 알려 줍니다.
 - install을 다시 실행하면 새 파일을 쓰고 service를 다시 시작합니다.
@@ -404,6 +404,33 @@ edc top serve uninstall              # macOS는 sudo 없이 사용자로 실행
 - Linux에서는 옵션이나 token 오류로 종료 코드 2가 나면 다시 시작하지 않습니다. macOS에서는 launchd가 10초 뒤에 다시 시작합니다.
 - macOS의 agent는 사용자가 로그인해 있는 동안 돕니다. 로그인 세션 없이 SSH로만 들어왔으면 install은 파일을 쓰기 전에 멈춥니다.
 - uninstall은 service를 멈추고 파일을 지웁니다. token 파일과 기록은 남깁니다.
+
+### 그룹에 serve 설치
+
+`edc top serve install --group <그룹>`을 내 머신에서 실행하면 inventory 그룹의 호스트마다 serve를 설치합니다. `edc remote`의 inventory와 OpenSSH 설정을 씁니다. 각 호스트에는 edc 0.109.0 이상이 있어야 합니다.
+
+```bash
+edc top serve install --group lab -n             # 계획만 보이고 아무것도 바꾸지 않음
+edc top serve install --group lab                # 묻고 나서 설치
+edc top serve install --group lab --host web-3   # 이 호스트만
+```
+
+edc는 호스트마다 다음 순서로 진행합니다.
+
+1. 원격 셸의 `PATH`에서 `edc`를 찾고, 그 버전과 설정 디렉터리를 읽습니다. service는 이 절대 경로를 실행합니다.
+2. 내 token으로 `/v1/sample`을 읽습니다. serve가 답하면 그 호스트는 건너뜁니다.
+3. 설정 디렉터리가 없으면 권한 0700으로 만들고, 내 token 파일을 그 안의 `top-serve.token`에 권한 0600으로 복사합니다.
+4. 호스트에서 `edc top serve install --yes`를 실행합니다. systemd와 launchd 중 무엇을 쓸지는 원격 edc가 정합니다.
+5. `/v1/sample`을 다시 읽고 호스트마다 한 줄로 결과를 보여 줍니다.
+
+- 계획 표에는 호스트마다 edc 경로와 버전, serve 상태, 할 일이 나옵니다. 답하기 전에는 아무것도 바꾸지 않습니다. `--yes`를 주면 묻지 않습니다.
+- `--token-file`은 내 머신의 token 파일입니다. 기본값은 `edc top --group`이 읽는 파일과 같습니다.
+- serve가 이미 내 token으로 답하는 호스트는 건너뜁니다. `--host`나 serve 옵션을 주면 고른 호스트에 다시 설치합니다.
+- serve가 `unauthorized`로 답하면 다른 token으로 돌고 있는 것이므로 token을 바꿉니다.
+- `--listen`, `--interval`, `--record-interval`, `--record-top`, `--retain`은 원격 install에 넘깁니다. `--name`은 호스트가 하나일 때만 씁니다.
+- `--tls-cert`, `--tls-key`, `-w <경로>`는 원격 호스트의 파일을 가리키므로 `--group`과 함께 쓸 수 없습니다.
+- Linux에서는 SSH 사용자가 root여야 하고, macOS에서는 사용자가 로그인해 있어야 합니다.
+- edc가 없거나, 오래된 edc이거나, SSH로 닿지 않는 호스트는 할 일이 `불가`로 나오고 명령은 종료 코드 1로 끝납니다.
 
 ## Top process 필터
 

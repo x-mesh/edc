@@ -51,7 +51,7 @@ func TestWatchTCPEarlyCloseTellsAClosedConnectionFromALiveOne(t *testing.T) {
 	for _, row := range []struct {
 		name  string
 		serve func(*net.TCPConn)
-		kind  string
+		kind  tcpEarlyCloseKind
 	}{
 		{"FIN before any data", closeAtOnce, tcpEarlyCloseFIN},
 		{"RST before any data", resetAtOnce, tcpEarlyCloseRST},
@@ -87,8 +87,8 @@ func TestWatchTCPEarlyCloseIgnoresACancelledWatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(20*time.Millisecond, cancel)
 	started := time.Now()
-	if early := watchTCPEarlyClose(ctx, connection, time.Minute); early.closed() {
-		t.Fatalf("early = %+v, want none", early)
+	if early := watchTCPEarlyClose(ctx, connection, time.Minute); early.closed() || !early.Cut {
+		t.Fatalf("early = %+v, want a cut watch", early)
 	}
 	if waited := time.Since(started); waited > 5*time.Second {
 		t.Fatalf("the watch waited %s after the cancel", waited)
@@ -100,7 +100,7 @@ func TestTCPCheckFailsAConnectionClosedBeforeAnyData(t *testing.T) {
 	if closed.Status != StatusFail || closed.Error == nil || closed.Error.Kind != "closed_early" {
 		t.Fatalf("closed result = %+v", closed)
 	}
-	if closed.Metrics["closed_early"] != tcpEarlyCloseFIN || len(closed.Warnings) == 0 {
+	if closed.Metrics["closed_early"] != string(tcpEarlyCloseFIN) || len(closed.Warnings) == 0 {
 		t.Fatalf("closed metrics = %v, warnings = %v", closed.Metrics, closed.Warnings)
 	}
 	live := checkTCPWithProtocol(context.Background(), earlyCloseServer(t, stayQuiet), identifyFlag{}, debugFlag{}, false)
@@ -178,5 +178,46 @@ func TestWaitTCPKeepsWaitingWhileConnectionsCloseAtOnce(t *testing.T) {
 	}
 	if attempts < 2 {
 		t.Fatalf("attempts = %d, want the wait to go on", attempts)
+	}
+}
+
+// 시간 제한이 관찰을 끊으면 연결이 유지됐는지 모르므로 통과시키지 않는다.
+func TestTCPCheckFailsWhenTheTimeLimitCutsTheWatch(t *testing.T) {
+	address := earlyCloseServer(t, stayQuiet)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	result := checkTCPWithProtocol(ctx, address, identifyFlag{}, debugFlag{}, false)
+	if result.Status != StatusFail || result.Error == nil || result.Error.Kind != "timeout" {
+		t.Fatalf("result = %s %+v", result.Status, result.Error)
+	}
+}
+
+// -w의 시도 제한은 connect만 제한한다. 그보다 긴 관찰을 마친 조용한 서버는 연결된 것이다.
+func TestWaitTCPWatchesPastTheAttemptLimit(t *testing.T) {
+	address := earlyCloseServer(t, stayQuiet)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	result := waitTCP(ctx, address, 100*time.Millisecond, 50*time.Millisecond, func(int, Result) {})
+	if result.Status == StatusFail {
+		t.Fatalf("result = %s %+v, want connected", result.Status, result.Error)
+	}
+}
+
+// -w 전체 제한이 관찰을 끊으면 연결로 치지 않는다.
+func TestWaitTCPDoesNotStopOnAWatchCutByTheLimit(t *testing.T) {
+	address := earlyCloseServer(t, stayQuiet)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	result := waitTCP(ctx, address, time.Second, 50*time.Millisecond, func(int, Result) {})
+	if result.Status != StatusFail {
+		t.Fatalf("result = %s, want a failure when the limit cuts the watch", result.Status)
+	}
+}
+
+func TestTCPEarlyCloseKindText(t *testing.T) {
+	for kind, want := range map[tcpEarlyCloseKind]string{tcpEarlyCloseFIN: "FIN", tcpEarlyCloseRST: "RST", "": ""} {
+		if got := (tcpEarlyClose{Kind: kind}).kindText(); got != want {
+			t.Errorf("kindText(%q) = %q, want %q", kind, got, want)
+		}
 	}
 }

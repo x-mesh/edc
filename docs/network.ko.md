@@ -43,7 +43,7 @@ edc report diff before.json after.json
 
 실패한 probe는 phase와 cause를 ERROR 블록으로 보여 주고 exit code `1`을 돌려줍니다.
 
-handshake 뒤에 edc는 데이터를 보내지 않고 최대 300ms를 기다립니다. 그 안에 상대가 아무것도 보내지 않고 연결을 닫으면(FIN 또는 RST) `closed_early`로 실패합니다. 투명 proxy, VPN, SSH redirector는 어느 port든 handshake를 대신 받고, 자기 뒤쪽 connect가 실패하면 그제야 연결을 닫습니다. 그래서 handshake만으로는 port가 열렸다고 할 수 없습니다. SSH처럼 먼저 말하는 서버나 조용히 기다리는 서버는 통과합니다. SYN을 버리는 port 앞처럼 proxy가 300ms보다 늦게 포기하면 여전히 통과합니다. `-w`는 이렇게 닫힌 연결을 아직 준비되지 않은 것으로 보고 계속 기다립니다. `edc doctor`와 `edc tcp scan`은 이 확인을 하지 않습니다.
+handshake 뒤에 edc는 데이터를 보내지 않고 최대 300ms를 기다립니다. 그 안에 상대가 아무것도 보내지 않고 연결을 닫으면(FIN 또는 RST) `closed_early`로 실패합니다. 투명 proxy, VPN, SSH redirector는 어느 port든 handshake를 대신 받고, 자기 뒤쪽 connect가 실패하면 그제야 연결을 닫습니다. 그래서 handshake만으로는 port가 열렸다고 할 수 없습니다. SSH처럼 먼저 말하는 서버나 조용히 기다리는 서버는 통과합니다. SYN을 버리는 port 앞처럼 proxy가 300ms보다 늦게 포기하면 여전히 통과합니다. 300ms가 지나기 전에 시간 제한이 끝나면 연결이 유지되는지 알 수 없으므로 `timeout` phase로 실패합니다. `-w`는 이렇게 닫힌 연결을 아직 준비되지 않은 것으로 보고 계속 기다립니다. `-w`에서 `--timeout`은 connect만 제한하므로, `--timeout`이 더 짧아도 300ms 관찰은 끝까지 합니다. `edc doctor`와 `edc tcp scan`은 이 확인을 하지 않습니다.
 
 서버가 뜨는 동안처럼 포트가 연결을 받을 때까지 기다리려면 `-w`를 씁니다:
 
@@ -203,6 +203,8 @@ tunnel이나 firewall 너머로 TCP 연결이 안 될 때는 명령 두 개를 �
 | `local_drop` | 무엇이든 | client host: 자기 firewall |
 | `degraded` | `completed` | 경로 품질: `edc net mtu`로 확인 |
 | `connected` | `completed` | 경로는 동작합니다. 다음은 TLS와 애플리케이션입니다 |
+
+`closed_early`일 때는 다른 출발지의 `completed`를 쓰지 않습니다. 대상이 client 출발지를 보지 못하고 다른 출발지만 완료됐다면, 그 handshake는 다른 client나 proxy의 것일 수 있어 `report join`은 구간을 정하지 않습니다. 다른 출발지의 `rst`는 어느 출발지에도 listener가 답하지 않는다는 뜻이라 그대로 대상 host를 가리킵니다.
 
 두 결과를 `--json`으로 저장해 네트워크 장비 담당자에게 넘기면, 장비 설정 전체 대신 판정된 구간의 policy, selector, NAT 규칙만 보면 됩니다.
 

@@ -51,6 +51,7 @@ join:
     closed_by_target: "対象は handshake を完了しましたが、データの前に接続が閉じられました。サービスまたはそのアクセス規則が client を切断しました"
     rst_behind_proxy: "対象は RST を送りましたが、client は handshake を受け取り、その後閉じられました。経路上の proxy または redirector が対象の代わりに応答しました"
     answered_on_path: "client は handshake を受け取りましたが、対象には SYN が届いていません。経路上の proxy または redirector が対象の代わりに応答しました"
+    closed_unmatched: "client の接続はデータなしで閉じられ、対象は client の送信元を見ていません。完了した handshake は別の client や proxy など他の送信元のもので、この接続が対象に届いた証拠にはなりません"
     reply_hidden: "対象の応答は IPsec policy を通って ESP として出るため、edc は送られたかどうかを見られません。両端の IPsec SA カウンタを比較してください"
     intermittent: "一部の試行だけが接続しました。両側の試行数を比べて SYN が失われたかを確認してください"
     mismatch: "2 つの report は同じフローを記録していません: port、時間枠、送信元アドレスを確認してください"

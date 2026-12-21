@@ -288,8 +288,8 @@ func checkTCPWithProtocol(ctx context.Context, target string, identify identifyF
 		}
 		return result
 	}
-	if early.closed() {
-		result = withTCPEarlyClose(result, early)
+	if early.closed() || early.Cut {
+		result = judgeTCPEarlyClose(result, early)
 		if debug.on {
 			result.Debug = tcpDebugLines(connect, nil, nil, port, identifyOptions{}, debug.raw)
 		}

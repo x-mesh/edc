@@ -223,6 +223,12 @@ func joinReports(clientSaved, targetSaved savedReport) reportJoin {
 		join.Warnings = append(join.Warnings, T("join.warning.source_missing", client.Source, strings.Join(joinSourceAddresses(sources), ", ")))
 	}
 	segment, reasonKey := joinSegment(client.Verdict, client.Basis, target.Verdict)
+	// closed_early인 client의 출발지를 대상이 못 봤으면, 다른 출발지의 completed는 이 client의 연결이 대상에 닿았다는 증거가
+	// 아니다. 다른 client일 수도, 경로의 proxy일 수도 있다. rst는 listener가 없다는 대상의 성질이라 출발지와 관계없이 쓴다.
+	if client.Verdict == diagnoseVerdictClosedEarly && client.Source != "" && !target.SourceMatched && len(sources) > 0 &&
+		target.Verdict == expectVerdictCompleted {
+		segment, reasonKey = joinSegmentUndetermined, "join.reason.closed_unmatched"
+	}
 	// --from이 client 출발지를 걸러 냈으면 대상은 그 SYN을 볼 수 없었으므로 no_syn은 증거가 아니다.
 	if fromExcludes {
 		segment, reasonKey = joinSegmentInconsistent, "join.reason.from_excludes"

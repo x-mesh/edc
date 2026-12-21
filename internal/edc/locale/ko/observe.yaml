@@ -245,6 +245,7 @@ observe:
     tcp_connected: "%s 연결 성공 (%s)"
     tcp_closed_early: "handshake %[2]s 뒤 데이터 없이 상대가 닫음 (%[1]s)"
     tcp_closed_early_causes: "무언가가 handshake만 받고 연결을 유지하지 않았습니다: 대상에 닿지 못한 투명 proxy, VPN, SSH redirector, 정상 backend가 없는 LB, 또는 이 client를 끊는 서비스입니다"
+    tcp_watch_cut: "상대가 연결을 유지하는지 보기 전에 시간 제한이 끝났습니다"
     peer_ip: "연결 IP %s"
     proxy_peer_ip: "proxy 연결 IP %s"
     protocol_facts: "프로토콜 상세"

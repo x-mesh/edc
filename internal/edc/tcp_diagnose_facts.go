@@ -673,7 +673,7 @@ func diagnoseMetrics(facts diagnoseFacts, totals diagnoseTotals) ([]map[string]i
 			item["phase"], item["cause"] = attempt.Phase, attempt.Cause
 		}
 		if attempt.EarlyClose.closed() {
-			item["closed_early"], item["closed_after_ms"] = attempt.EarlyClose.Kind, attempt.EarlyClose.After.Milliseconds()
+			item["closed_early"], item["closed_after_ms"] = string(attempt.EarlyClose.Kind), attempt.EarlyClose.After.Milliseconds()
 		}
 		if facts.tcpTraced {
 			item["syn_retransmits"], item["retransmits"] = attempt.SYNRetransmits, attempt.Retransmits

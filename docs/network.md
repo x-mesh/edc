@@ -43,7 +43,7 @@ Terminal and JSON output show actual IP addresses by default. Add `--redact` to 
 
 A failed probe shows the phase and the cause in an ERROR block. It returns exit code `1`.
 
-After the handshake, edc waits up to 300ms without sending data. If the far side closes the connection in that time (FIN or RST) before it sends anything, the check fails with `closed_early`. A transparent proxy, a VPN, or an SSH redirector can take the handshake for any port and then close the connection when its own connect to the target fails. So a handshake alone does not prove that the port is open. A server that speaks first, such as SSH, or one that stays silent, passes. A proxy that takes longer than 300ms to give up, for example in front of a port that drops SYNs, still passes. `-w` treats such a close as not ready yet and keeps waiting. `edc doctor` and `edc tcp scan` do not wait for it.
+After the handshake, edc waits up to 300ms without sending data. If the far side closes the connection in that time (FIN or RST) before it sends anything, the check fails with `closed_early`. A transparent proxy, a VPN, or an SSH redirector can take the handshake for any port and then close the connection when its own connect to the target fails. So a handshake alone does not prove that the port is open. A server that speaks first, such as SSH, or one that stays silent, passes. A proxy that takes longer than 300ms to give up, for example in front of a port that drops SYNs, still passes. If the time limit ends before the 300ms are over, edc cannot tell whether the connection stays open, so the check fails with the `timeout` phase. `-w` treats such a close as not ready yet and keeps waiting. With `-w`, `--timeout` limits only the connect, so the 300ms watch still runs when `--timeout` is shorter. `edc doctor` and `edc tcp scan` do not wait for it.
 
 Use `-w` to wait until a port accepts a connection, for example while a server starts:
 
@@ -217,6 +217,8 @@ When a TCP connection fails across a tunnel or a firewall, run two commands. Run
 | `local_drop` | any | The client host: its own firewall |
 | `degraded` | `completed` | Path quality: run `edc net mtu` |
 | `connected` | `completed` | The path works. Check TLS and the application next. |
+
+For `closed_early`, a `completed` from another source does not count. If the target did not see the client source and only other sources completed, `report join` leaves the segment undetermined, because those handshakes can come from another client or a proxy. An `rst` from another source still points at the target host, because no listener answers any source.
 
 Save both results with `--json` and give them to the network engineer. The reports name the segment, so the engineer can read one policy, selector, or NAT rule instead of the whole device configuration.
 

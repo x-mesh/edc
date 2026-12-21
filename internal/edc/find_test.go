@@ -328,8 +328,9 @@ func TestRunFindHonorsTheTimeoutOption(t *testing.T) {
 		}
 	}
 	started := time.Now()
-	code := runFindWith([]string{"--timeout", "100ms", "-E", "."}, env)
-	if code != 0 || !strings.Contains(stdout.String(), "fast.txt") || !strings.Contains(stderr.String(), T("find.note.partial", 100*time.Millisecond)) || time.Since(started) > 3*time.Second {
+	// 제한은 루트를 읽고 fast.txt를 넘길 만큼 여유가 있어야 한다. 100ms는 바쁜 CI runner에서 루트를 읽기 전에 끝나 결과가 비었다.
+	code := runFindWith([]string{"--timeout", "1s", "-E", "."}, env)
+	if code != 0 || !strings.Contains(stdout.String(), "fast.txt") || !strings.Contains(stderr.String(), T("find.note.partial", time.Second)) || time.Since(started) > 4*time.Second {
 		t.Errorf("code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }

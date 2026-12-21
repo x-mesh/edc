@@ -430,7 +430,7 @@ edc top serve uninstall              # macOS: run as the user, not with sudo
 - install shows the service file and asks before the change. `--yes` does not ask. `-n` changes nothing.
 - install always records. Give `-w <path>` to use another database. The unit holds absolute paths, because the service does not know the shell directory or `HOME`.
 - If the token file is not there, install writes a new random token with mode 0600 and does not show the value. An existing token file stays.
-- `edc top --group` reads all hosts with one token file. If you read hosts together, put the same token on each host before install.
+- `edc top --group` reads all hosts with one token file. If you read hosts together, put the same token on each host before install, or use `edc top serve install --group`.
 - `--listen` must name a fixed port. install refuses port 0.
 - install waits until the service runs and the port is open. If serve stops, install exits 1 and names the log.
 - If you run install again, it writes the new file and restarts the service.
@@ -438,6 +438,35 @@ edc top serve uninstall              # macOS: run as the user, not with sudo
 - On Linux, serve does not restart after exit status 2, the status of an option or token error. On macOS, launchd starts it again after 10 seconds.
 - On macOS, the agent runs while the user is logged in. Over SSH with no login session, install stops before it writes a file.
 - uninstall stops the service and removes the file. The token file and the records stay.
+
+### Install serve on a group
+
+Use `edc top serve install --group <group>` on your machine to install serve on each host of an inventory group. It uses the inventory and the OpenSSH setup of `edc remote`. Each host must have edc 0.109.0 or newer.
+
+```bash
+edc top serve install --group lab -n             # show the plan, change nothing
+edc top serve install --group lab                # ask, then install
+edc top serve install --group lab --host web-3   # only this host
+```
+
+For each host, edc does these steps:
+
+1. It finds `edc` in the `PATH` of the remote shell, then in `~/.local/bin` and `/usr/local/bin`. It reads the version and the config directory of that edc. The service runs this absolute path.
+2. It reads `/v1/sample` with your token. If serve answers `ok`, edc skips the host.
+3. It creates the config directory with mode 0700 if it is not there. Then it copies your token file to a temporary name in that directory with mode 0600.
+4. It moves the token to `top-serve.token` and runs `edc top serve install --yes` on the host. The remote edc selects systemd or launchd. If install fails, edc puts the previous token file back.
+5. It reads `/v1/sample` again and shows one row for each host.
+
+- The plan shows the edc path, the edc version, the serve state, and the action of each host. edc changes nothing before you answer. `--yes` does not ask.
+- `--token-file` names the token file on your machine. The default is the same file that `edc top --group` reads.
+- edc skips a host whose serve answers with your token. If you give `--host` or a serve option, edc installs on the selected hosts again.
+- If serve answers `unauthorized`, it uses another token. edc replaces that token.
+- If serve answers `invalid` or `schema_mismatch`, it can run with TLS or another edc. edc does not replace it, and the action is `blocked`. Select the host with `--host` to install again. The new service file then replaces the old one.
+- If the remote install succeeds but your machine cannot read `/v1/sample`, the result row says so. Check the address in the inventory, `--listen`, and the firewall. Each run installs on such a host again.
+- `--listen`, `--interval`, `--record-interval`, `--record-top`, and `--retain` go to the remote install. `--name` needs exactly one host.
+- `--tls-cert`, `--tls-key`, and `-w <path>` name files on the remote host, so `--group` refuses them.
+- On Linux, the SSH user must be root. On macOS, the user must be logged in.
+- If a host has no edc, an older edc, or no SSH connection, its action is `blocked` and the command exits 1.
 
 ## Filter processes in top
 

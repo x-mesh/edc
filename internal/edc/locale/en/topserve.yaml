@@ -21,10 +21,13 @@ topserve:
   listening: "listening on %s"
   plaintext: "no TLS: the token and the data are sent without encryption"
   install:
-    usage: "usage: edc top serve install [serve options] [-n] [--yes]"
+    usage: "usage: edc top serve install [serve options] [-n] [--yes] | edc top serve install --group <group> [--host <name,...>] [--inventory <file>] [--token-file <path>] [-n] [--yes]"
     option:
       dry_run: "show the service file and the steps, and change nothing"
       yes: "do not ask before the change"
+      group: "install serve on every host of this inventory group over SSH"
+      host: "with --group, only these hosts, comma-separated"
+      inventory: "with --group, the inventory file"
     detail:
       binary: "binary: %s"
       file: "file: %s"
@@ -32,7 +35,7 @@ topserve:
       token_keep: "token: %s is kept"
       records: "records: %s"
       steps: "steps: %s"
-      group: "edc top --group reads all hosts with one token file. To read this host with others, put the same token here before install."
+      group: "edc top --group reads all hosts with one token file. edc top serve install --group <group> copies this machine's token to each host and installs serve there."
     question: "Install and start %s?"
     cancelled: "cancelled, nothing changed"
     token_created: "new token in %s"
@@ -49,6 +52,38 @@ topserve:
       step: "%s failed: %s"
       unload: "launchd did not remove %s in time"
       start: "%s did not start. Read %s"
+    group:
+      plan: "plan  group %s  ·  inventory %s"
+      token: "token: %s is copied to each host that installs, with mode 0600. The value is not shown."
+      nothing: "nothing to install"
+      question: "Install serve on %d hosts?"
+      col:
+        host: "HOST"
+        edc: "EDC"
+        serve: "SERVE"
+        action: "ACTION"
+        result: "RESULT"
+        detail: "DETAIL"
+      action:
+        install: "install"
+        skip: "skip"
+        blocked: "blocked"
+      detail:
+        token_replace: "serve runs with another token; the token is replaced"
+        no_version: "%s did not print its version"
+        old: "edc %s does not know install; edc %s or newer is needed"
+        config: "the config directory is not an absolute path: %q"
+        mkdir: "could not create %s: %s"
+        upload: "token upload failed: %s"
+        install: "install failed: %s"
+        rewrite: "the existing service file is written again with these options"
+        differs: "serve answers as %s, so it may run with TLS or another edc. Select the host with --host to install again."
+        unverified: "installed, but this machine could not read it: %s"
+      error:
+        option: "%s takes a path on this machine, so --group does not accept it"
+        name: "--name with --group needs exactly one host; select it with --host"
+        host: "host %s is not in group %s"
+        needs_group: "--host and --inventory need --group"
   uninstall:
     usage: "usage: edc top serve uninstall [-n] [--yes]"
     question: "Stop and remove %s?"

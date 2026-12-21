@@ -224,6 +224,7 @@ command:
       - "--local measures this machine inside the edc process, so it needs no serve. group_options.<group>.local: true in the inventory adds the row for that group. With --since, it reads the top.db of serve install or the default DB of serve -w."
       - "serve -w records one sample each 10s with the top 20 processes by CPU and by memory, and deletes its runs after 7 days."
       - "edc top serve install registers serve as a systemd unit on Linux (root) or a LaunchAgent on macOS, and records to top.db. uninstall removes it."
+      - "edc top serve install --group <group> installs serve on the hosts of the group over SSH. It finds the edc of each host, copies this machine's token, runs install there, and reads /v1/sample. It skips a host whose serve already answers with this token, unless you give --host or a serve option."
   watch:
     summary: "Observe HTTP or file changes and run explicit file actions"
     sub:

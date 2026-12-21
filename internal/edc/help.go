@@ -355,7 +355,7 @@ var commandDocs = []commandDoc{
 	},
 	{
 		name: "top", group: "observe",
-		usage: []string{"edc top [--interval 1s] [--count N] [--json <path|->]", "edc top --process <filter> [--full] [-d] [--interval 1s] [--json <path|->]", "edc top setup", "edc top serve [--listen :9797] [--token-file <path>] [--name <name>] [-w [DB]]", "edc top --group <group> [--local] [--count N] [--json <path|->]", "edc top --local [--count N] [--json <path|->]", "edc top --group <group> --since 1h | --from <time> [--to <time>] [--limit N] [--step 5m] [--json <path|->]"},
+		usage: []string{"edc top [--interval 1s] [--count N] [--json <path|->]", "edc top --process <filter> [--full] [-d] [--interval 1s] [--json <path|->]", "edc top setup", "edc top serve [--listen :9797] [--token-file <path>] [--name <name>] [-w [DB]]", "edc top serve install --group <group> [--host <name,...>] [-n] [--yes]", "edc top --group <group> [--local] [--count N] [--json <path|->]", "edc top --local [--count N] [--json <path|->]", "edc top --group <group> --since 1h | --from <time> [--to <time>] [--limit N] [--step 5m] [--json <path|->]"},
 		options: []optionDoc{
 			{"--interactive", "topnav.option"},
 			{"--interval 1s", "command.top.option.interval"},
@@ -391,6 +391,7 @@ var commandDocs = []commandDoc{
 		examples: []string{
 			"edc top",
 			"edc top serve --token-file ~/.config/edc/top-serve.token",
+			"edc top serve install --group web -n",
 			"edc top --group web --count 1",
 			"edc top --group web --local --count 1",
 			"edc top --group web --since 6h",

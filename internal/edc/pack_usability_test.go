@@ -335,3 +335,28 @@ func TestPackSeveralPathsWriteRows(t *testing.T) {
 		t.Fatalf("--force does not skip a pair: %d\n%s", code, stderr)
 	}
 }
+
+// 입력 이름에 " → "가 있어도 이름 전체를 한 칸으로 맞춘다. 결과 줄에서 구분자를 찾으면 이름 안의 " → "에서 잘린다.
+func TestPackSeveralPathsAlignANameWithTheArrow(t *testing.T) {
+	dir := t.TempDir()
+	packWrite(t, filepath.Join(dir, "a → b.log"), strings.Repeat("a\n", 600))
+	packWrite(t, filepath.Join(dir, "long-name.log"), strings.Repeat("b\n", 600))
+	code, _, stderr := packTest(t, dir, "a → b.log", "long-name.log")
+	if code != 0 || !strings.Contains(stderr, "a → b.log     → a → b.log.gz  ") || !strings.Contains(stderr, "long-name.log → long-name.log.gz  ") {
+		t.Fatalf("%d\n%s", code, stderr)
+	}
+}
+
+// 여러 경로를 처리할 때 풀 디렉터리가 이미 있으면 --force를 권하지 않는다. --force는 디렉터리를 바꾸지 않는다.
+func TestPackSeveralPathsDoNotSuggestForceForADirectory(t *testing.T) {
+	dir := t.TempDir()
+	packWrite(t, filepath.Join(dir, "logs", "a.txt"), "a")
+	if code, _, stderr := packTest(t, dir, "logs"); code != 0 {
+		t.Fatalf("setup: %d %s", code, stderr)
+	}
+	packWrite(t, filepath.Join(dir, "b.txt"), "b")
+	code, _, stderr := packTest(t, dir, "logs.tar.gz", "b.txt")
+	if code != 1 || !strings.Contains(stderr, "logs.tar.gz ✗ logs exists; edc does not replace a directory\n") || strings.Contains(stderr, "--force") {
+		t.Fatalf("%d\n%s", code, stderr)
+	}
+}

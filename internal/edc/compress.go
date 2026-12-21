@@ -183,7 +183,12 @@ func runCodec(paths []string, options codecOptions, usage string) int {
 	for _, path := range paths {
 		result, err := codecPath(path, options, toStdout)
 		if err != nil {
-			fmt.Fprintln(options.stderr, T("compress.failed", options.command, codecName(path), codecErrorText(err)))
+			text := codecErrorText(err)
+			// 여러 입력에는 -o를 줄 수 없으므로 -o를 권하지 않는다.
+			if len(paths) > 1 && errors.Is(err, errCodecExists) {
+				text = T("compress.error.exists_several")
+			}
+			fmt.Fprintln(options.stderr, T("compress.failed", options.command, codecName(path), text))
 			failed = true
 			continue
 		}

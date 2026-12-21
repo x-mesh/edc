@@ -231,6 +231,13 @@ func TestCompressRefusesToOverwriteOrRecompress(t *testing.T) {
 	if kept, _ := os.ReadFile(path + ".gz"); code != 1 || string(kept) != "keep" || !strings.Contains(stderr, T("compress.error.exists")) {
 		t.Fatalf("code %d kept %q stderr %q", code, kept, stderr)
 	}
+	// 여러 입력에는 -o를 줄 수 없으므로 출력이 있어도 -o를 권하지 않는다.
+	other := filepath.Join(dir, "b.log")
+	codecWrite(t, other, []byte("line\n"), 0o644, time.Now())
+	code, _, stderr = codecCommand(t, compressRun, nil, path, other)
+	if code != 1 || !strings.Contains(stderr, T("compress.error.exists_several")) || strings.Contains(stderr, T("compress.error.exists")) {
+		t.Fatalf("several: code %d stderr %q", code, stderr)
+	}
 	code, _, stderr = codecCommand(t, compressRun, nil, path+".gz")
 	if code != 1 || !strings.Contains(stderr, T("compress.error.suffix")) {
 		t.Fatalf("recompress: code %d stderr %q", code, stderr)

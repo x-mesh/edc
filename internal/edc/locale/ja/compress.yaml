@@ -7,6 +7,7 @@ compress:
     jobs: "edc compress: -j には 1 以上を渡します: %d"
     terminal: "edc compress: 圧縮したバイトは端末に書きません。ファイル、-o、または pipe を渡してください"
     exists: "出力ファイルが既にあります。消すか -o を渡してください"
+    exists_several: "出力ファイルが既にあります。消すか移動してください"
     suffix: "既に圧縮されたファイルです。edc decompress で読みます"
     not_regular: "通常のファイルではありません"
     unknown_format: "gzip か zstd のデータではありません"

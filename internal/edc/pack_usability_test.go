@@ -285,3 +285,53 @@ func TestPackGitignoreKeepsAnchoredDeepRulesInsideANamedIgnoredDirectory(t *test
 		t.Fatalf("names %v", names)
 	}
 }
+
+// 경로를 여럿 따로 처리하면 입력 이름 칸을 맞추고, 실패도 같은 칸에 적고, 건너뛰거나 실패한 경로가 있으면 끝에 수를 적는다.
+// 출력 이름이 다른 입력과 겹치면(edc pack *가 a.log와 a.log.gz를 함께 받은 경우) 실패가 아니라 건너뛴다. 그 밖에 출력이 있으면
+// -o를 권하지 않는다. 여러 경로의 -o는 묶음을 만든다.
+func TestPackSeveralPathsWriteRows(t *testing.T) {
+	dir := t.TempDir()
+	packWrite(t, filepath.Join(dir, "a.log"), strings.Repeat("a\n", 600))
+	if code, _, stderr := packTest(t, dir, "a.log"); code != 0 {
+		t.Fatalf("setup: %d %s", code, stderr)
+	}
+	packWrite(t, filepath.Join(dir, "b.log"), strings.Repeat("b\n", 600))
+	packWrite(t, filepath.Join(dir, "sub", "c.txt"), "c")
+	code, _, stderr := packTest(t, dir, "a.log", "a.log.gz", "b.log", "sub")
+	for _, want := range []string{
+		"a.log    – skipped: a.log.gz is also one of the paths\n",
+		"a.log.gz – skipped: a.log is also one of the paths\n",
+		"b.log    → b.log.gz  ",
+		"sub/     → sub.tar.gz  ",
+		"2 done, 2 skipped, 0 failed\nto make one archive: edc pack -o NAME.tar.gz <paths>\n",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("want %q: %d\n%s", want, code, stderr)
+		}
+	}
+	if code != 0 || strings.Contains(stderr, "edc pack:") || strings.Contains(stderr, "-o a") {
+		t.Fatalf("rows: %d\n%s", code, stderr)
+	}
+	packWrite(t, filepath.Join(dir, "d.log"), "d")
+	code, _, stderr = packTest(t, dir, "b.log", "sub", "d.log")
+	for _, want := range []string{
+		"b.log ✗ b.log.gz exists; give --force to replace it\n",
+		"sub/  ✗ sub.tar.gz exists; give --force to replace it\n",
+		"d.log → d.log.gz  ",
+		"1 done, 2 failed\n",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("want %q: %d\n%s", want, code, stderr)
+		}
+	}
+	if code != 1 {
+		t.Fatalf("a failure exits 1: %d", code)
+	}
+	if code, _, stderr := packTest(t, dir, "--force", "b.log", "sub"); code != 0 || strings.Contains(stderr, "done,") {
+		t.Fatalf("no summary without a failure: %d\n%s", code, stderr)
+	}
+	// --force면 겹친 출력을 바꾸므로 짝이 있는 경로도 건너뛰지 않는다.
+	if code, _, stderr := packTest(t, dir, "--force", "a.log", "a.log.gz"); code != 0 || strings.Contains(stderr, "skipped") {
+		t.Fatalf("--force does not skip a pair: %d\n%s", code, stderr)
+	}
+}

@@ -66,12 +66,13 @@ command:
       parallel: "scan: 동시에 여는 연결 수 (기본 32, 최대 256)"
     notes:
       - "연결하지 못하면 phase와 cause를 남기고 exit code 1을 돌려줍니다."
+      - "연결 뒤 데이터를 보내지 않고 최대 300ms 기다립니다. 그 사이 상대가 먼저 닫으면 closed_early로 실패합니다: proxy, VPN, SSH redirector는 어느 port든 handshake를 대신 받을 수 있습니다."
       - "--diagnose의 이벤트 추적은 Linux에서 root로 실행할 때만 합니다. 그 밖에는 연결만 반복하고 추적은 skip입니다."
       - "expect는 모든 interface에서 이 host에 도착한 SYN과, host가 돌려보낸 SYN-ACK나 RST를 셉니다 (Linux, root)."
       - "expect는 packet header만 읽고 payload는 남기지 않습니다."
       - "scan은 port마다 한 번 연결합니다. open은 handshake 성공, refused는 RST, no reply는 2s 안에 응답 없음이며 닫힘과 같지 않습니다."
       - "scan은 --timeout을 scan 전체의 예산으로 씁니다 (기본 60s). 확인하지 못한 port는 not scanned로 남깁니다."
-      - "--diagnose는 추적하는 동안 시도마다 300ms를 기다리므로 시도 간격이 그보다 짧아지지 않습니다."
+      - "연결된 시도는 상대가 닫는지 최대 300ms 지켜보고, --diagnose는 추적하는 동안 300ms를 더 기다리므로 시도 간격이 그보다 짧아지지 않습니다."
       - "IPsec transport mode에서는 expect가 복호화한 SYN을 보지 못하고 kernel drop 이유로 판정합니다."
       - "-w는 포트가 연결을 받을 때까지 기다린 뒤 check 결과를 출력합니다. 시간 제한은 -w=5m처럼 =로 붙여 씁니다. Ctrl-C로 멈추면 종료 코드 4입니다."
   tls:

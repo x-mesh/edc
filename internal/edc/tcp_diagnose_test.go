@@ -27,6 +27,8 @@ func TestDiagnoseVerdictFollowsTheObservationTable(t *testing.T) {
 	retransmitted.SYNRetransmits = 1
 	slow := connected
 	slow.ConnectMS = 1500
+	closedEarly := connected
+	closedEarly.EarlyClose = tcpEarlyClose{Kind: tcpEarlyCloseFIN, After: 7 * time.Millisecond}
 	tests := []struct {
 		name     string
 		attempts []diagnoseAttempt
@@ -39,6 +41,10 @@ func TestDiagnoseVerdictFollowsTheObservationTable(t *testing.T) {
 		{"local drop while some attempts connect", []diagnoseAttempt{connected, dropped}, diagnoseVerdictLocalDrop, StatusWarn},
 		{"connects but retransmits", []diagnoseAttempt{connected, retransmitted}, diagnoseVerdictDegraded, StatusWarn},
 		{"connects but latency is high", []diagnoseAttempt{slow, connected}, diagnoseVerdictDegraded, StatusWarn},
+		{"every connection closes before any data", []diagnoseAttempt{closedEarly, closedEarly}, diagnoseVerdictClosedEarly, StatusFail},
+		{"some connections close before any data", []diagnoseAttempt{connected, closedEarly}, diagnoseVerdictClosedEarly, StatusWarn},
+		{"closed early beats retransmits", []diagnoseAttempt{closedEarly, retransmitted}, diagnoseVerdictClosedEarly, StatusWarn},
+		{"closed early and refused, none kept", []diagnoseAttempt{closedEarly, refused}, diagnoseVerdictClosedEarly, StatusFail},
 		{"all connect", []diagnoseAttempt{connected, connected}, diagnoseVerdictConnected, StatusPass},
 		{"some connect and some fail", []diagnoseAttempt{connected, timeout}, diagnoseVerdictIntermittent, StatusWarn},
 		{"refused beats no answer when none connect", []diagnoseAttempt{refused, timeout}, diagnoseVerdictRefused, StatusFail},
@@ -383,7 +389,7 @@ func TestTCPDiagnoseWithoutCountRepeatsUntilCancelled(t *testing.T) {
 			if err != nil {
 				return
 			}
-			connection.Close()
+			go sendBanner(connection.(*net.TCPConn))
 		}
 	}()
 	address := listener.Addr().String()

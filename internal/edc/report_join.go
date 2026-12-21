@@ -223,6 +223,11 @@ func joinReports(clientSaved, targetSaved savedReport) reportJoin {
 		join.Warnings = append(join.Warnings, T("join.warning.source_missing", client.Source, strings.Join(joinSourceAddresses(sources), ", ")))
 	}
 	segment, reasonKey := joinSegment(client.Verdict, client.Basis, target.Verdict)
+	// closed_early인 client의 출발지를 대상이 못 봤으면, 대상이 본 다른 출발지의 결과는 이 client의 연결에 대한 증거가
+	// 아니다. 다른 client일 수도, 경로의 proxy일 수도 있고, host firewall은 출발지마다 다르게 거부할 수 있다.
+	if client.Verdict == diagnoseVerdictClosedEarly && client.Source != "" && !target.SourceMatched && len(sources) > 0 {
+		segment, reasonKey = joinSegmentUndetermined, "join.reason.closed_unmatched"
+	}
 	// --from이 client 출발지를 걸러 냈으면 대상은 그 SYN을 볼 수 없었으므로 no_syn은 증거가 아니다.
 	if fromExcludes {
 		segment, reasonKey = joinSegmentInconsistent, "join.reason.from_excludes"
@@ -283,6 +288,18 @@ func joinSegment(clientVerdict, clientBasis, targetVerdict string) (segment, rea
 		case expectVerdictNoSYN:
 			// SYN이 대상에 닿지 않았는데 RST가 왔으면 경로 위의 장비가 거부한 것이다.
 			return joinSegmentBetweenHosts, "join.reason.rst_from_path"
+		default:
+			return joinSegmentInconsistent, "join.reason.mismatch"
+		}
+	case diagnoseVerdictClosedEarly:
+		switch targetVerdict {
+		case expectVerdictCompleted:
+			return joinSegmentTargetHost, "join.reason.closed_by_target"
+		case expectVerdictRST:
+			// 대상은 거부했는데 client는 handshake를 받았다. 경로 위의 proxy가 대신 받고 뒤쪽 실패를 FIN이나 RST로만 알렸다.
+			return joinSegmentTargetHost, "join.reason.rst_behind_proxy"
+		case expectVerdictNoSYN:
+			return joinSegmentBetweenHosts, "join.reason.answered_on_path"
 		default:
 			return joinSegmentInconsistent, "join.reason.mismatch"
 		}
@@ -587,7 +604,8 @@ func extractJoinTarget(metrics map[string]interface{}) (joinTarget, []expectSour
 // joinClientReached는 client가 한 번이라도 연결된 판정이다. 이때 대상이 client 출발지를 못 봤다면 SYN이 안 온 것이 아니라
 // 경로의 NAT가 출발지를 바꾼 것이므로, 다른 출발지의 결과를 그대로 쓰고 경고만 남긴다.
 func joinClientReached(verdict string) bool {
-	return verdict == diagnoseVerdictConnected || verdict == diagnoseVerdictDegraded || verdict == diagnoseVerdictIntermittent
+	return verdict == diagnoseVerdictConnected || verdict == diagnoseVerdictDegraded || verdict == diagnoseVerdictIntermittent ||
+		verdict == diagnoseVerdictClosedEarly
 }
 
 func joinMatchSource(target joinTarget, sources []expectSource, clientSource string, clientReached bool) joinTarget {

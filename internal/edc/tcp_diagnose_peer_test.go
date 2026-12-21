@@ -17,9 +17,9 @@ import (
 
 func TestPeerExpectDurationCoversEveryWaitAndIsCapped(t *testing.T) {
 	options := tcpDiagnoseOptions{common: commonOptions{timeout: 5 * time.Second}, count: 5, interval: time.Second}
-	// 5×(5s+0.3s) + 4×1s + 경로 5s + header 15s + trace 15s + 여유 5s = 70.5s, 초로 올려 71s.
-	if got := peerExpectDuration(options); got != 71*time.Second {
-		t.Fatalf("duration = %s, want 71s", got)
+	// 5×(5s+조기 종료 관찰 0.3s+settle 0.3s) + 4×1s + 경로 5s + header 15s + trace 15s + 여유 5s = 72s.
+	if got := peerExpectDuration(options); got != 72*time.Second {
+		t.Fatalf("duration = %s, want 72s", got)
 	}
 	options = tcpDiagnoseOptions{common: commonOptions{timeout: time.Minute}, count: tcpDiagnoseMaxCount, interval: time.Minute}
 	if got := peerExpectDuration(options); got != expectMaxDuration {

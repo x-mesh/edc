@@ -243,6 +243,9 @@ observe:
   probe:
     cancelled: "probe を中断しました"
     tcp_connected: "%s に接続しました (%s)"
+    tcp_closed_early: "handshake の %[2]s 後にデータなしで相手が閉じた (%[1]s)"
+    tcp_closed_early_causes: "何かが handshake だけを受けて接続を保持しませんでした: 対象に届かなかった透過 proxy、VPN、SSH redirector、正常な backend のない LB、またはこの client を切断するサービスです"
+    tcp_watch_cut: "相手が接続を保つかを確認する前に時間制限が切れました"
     peer_ip: "接続先 IP %s"
     proxy_peer_ip: "proxy 接続先 IP %s"
     protocol_facts: "プロトコルの詳細"

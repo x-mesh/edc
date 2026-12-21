@@ -49,8 +49,9 @@ command:
     summary: "TCP connection check"
     option:
       diagnose: "repeat the check while tracing TCP events and kernel drops, then name the likely segment"
-      count: "number of attempts (default 5); implies --diagnose"
-      interval: "time between attempts (default 1s); implies --diagnose"
+      count: "number of attempts; without it, -i repeats until Ctrl-C, and --diagnose, --peer, or --json make 5; implies --diagnose"
+      interval: "time between attempts (default 1s); a number without a unit is seconds; implies --diagnose"
+      timeout: "with -c or -i, the limit of each connect attempt (default 15s); with -w, of each attempt (default 3s); otherwise, the run time limit"
       peer: "run tcp expect on this host over ssh at the same time and join both results; implies --diagnose"
       wait: "try again every second until it connects (attempt timeout --timeout, default 3s); -w=5m stops after 5 minutes"
       identify: "on by default: after the connect, send a few probes to name the protocol (banners such as SSH, MySQL and NATS, Redis, Memcached, PostgreSQL, TLS and the protocol inside it, MongoDB, HTTP and ClickHouse, goloop P2P, h2c and gRPC, AMQP, Kafka, MQTT, Cassandra; a usual port tries its protocol first), and show the detail with -v; it stops after 3s, and --identify=10s waits longer and gives each probe 1s; the target sees short connections that end before any login; --identify=false skips it"
@@ -65,12 +66,13 @@ command:
       parallel: "scan: connects at one time (default 32, max 256)"
     notes:
       - "A failure keeps the phase and the cause, and returns exit code 1."
+      - "After the connect, check waits up to 300ms without sending data. If the far side closes the connection first, the check fails with closed_early: a proxy, VPN, or SSH redirector can take the handshake for any port."
       - "--diagnose traces events only on Linux as root. Elsewhere it repeats the check and skips the trace."
       - "expect counts SYNs that reach this host on every interface, and the SYN-ACK or RST that it sends back (Linux, root)."
       - "expect reads packet headers only. It does not keep payload."
       - "scan connects once to each port: open is a handshake, refused is an RST, and no reply is no answer in 2s, which is not the same as closed."
       - "scan uses --timeout as the budget of the whole scan (default 60s). A port that it did not reach shows as not scanned."
-      - "--diagnose waits 300ms after each attempt while it traces, so the attempts are at least that far apart."
+      - "A connected attempt waits up to 300ms to see whether the far side closes it, and --diagnose waits 300ms more while it traces, so the attempts are at least that far apart."
       - "In IPsec transport mode, expect cannot see the decrypted SYN. It uses kernel drop reasons."
       - "-w waits until the port accepts a connection, then prints the check. Write a time limit with =, for example -w=5m. Ctrl-C stops it with exit code 4."
   tls:
@@ -224,6 +226,7 @@ command:
       - "--local measures this machine inside the edc process, so it needs no serve. group_options.<group>.local: true in the inventory adds the row for that group. With --since, it reads the top.db of serve install or the default DB of serve -w."
       - "serve -w records one sample each 10s with the top 20 processes by CPU and by memory, and deletes its runs after 7 days."
       - "edc top serve install registers serve as a systemd unit on Linux (root) or a LaunchAgent on macOS, and records to top.db. uninstall removes it."
+      - "edc top serve install --group <group> installs serve on the hosts of the group over SSH. It finds the edc of each host, copies this machine's token, runs install there, and reads /v1/sample. It skips a host whose serve already answers with this token, unless you give --host or a serve option."
   watch:
     summary: "Observe HTTP or file changes and run explicit file actions"
     sub:
@@ -1023,9 +1026,9 @@ command:
       - "It refuses an entry or a link that points outside the output directory. It drops setuid and setgid. As root, it keeps the owner."
       - "A directory keeps symlinks as links. Sockets, devices, and FIFOs are skipped and counted."
       - "It does not overwrite a file or a directory that exists. --rm does not delete a directory, and it keeps an archive whose entries were skipped."
-      - "Without -o, it handles each path on its own, so edc pack * writes one .gz for each file."
+      - "Without -o, it handles each path on its own, so edc pack * writes one .gz for each file. It skips a path whose output is another of the paths, such as app.log beside app.log.gz, and prints a count at the end."
       - "-o with several paths packs them into one .tar.gz. Each path is a top-level entry with its base name, and archives go in as they are. It refuses two paths with the same name. -x and --rm do not work with this."
-      - "--force replaces an output file that exists, but not the input itself. It never replaces a directory. When an output file exists, edc suggests a free name for -o."
+      - "--force replaces an output file that exists, but not the input itself. It never replaces a directory. When an output file exists and edc handles one path, edc suggests a free name for -o."
       - "--exclude and --gitignore apply inside the directories that edc packs, and a path that you name is always packed. --gitignore also reads the .gitignore files above the directory up to the top of the git work tree."
       - "Use edc compress and edc decompress for stdin, stdout, and -j N."
   decompress:

@@ -49,8 +49,9 @@ command:
     summary: "TCP 接続の確認"
     option:
       diagnose: "接続を繰り返しながら TCP イベントと kernel drop を追跡し、疑わしい区間を示します"
-      count: "試行回数 (既定 5)、指定すると --diagnose で実行"
-      interval: "試行間隔 (既定 1s)、指定すると --diagnose で実行"
+      count: "試行回数。省略すると -i は Ctrl-C まで繰り返し、--diagnose・--peer・--json は 5 回。指定すると --diagnose で実行"
+      interval: "試行間隔 (既定 1s)、単位のない数値は秒。指定すると --diagnose で実行"
+      timeout: "-c や -i と使うと接続試行 1 回の制限 (既定 15s)、-w と使うと試行 1 回の制限 (既定 3s)、それ以外は実行時間の制限"
       peer: "この host で ssh 経由で tcp expect を同時に実行し、両方の結果を結合します。指定すると --diagnose で実行"
       wait: "接続できるまで 1 秒ごとに再試行 (1 回の試行は --timeout、既定 3s)。-w=5m なら 5 分後に停止"
       identify: "既定で有効: 接続後にいくつかの probe を送ってプロトコルを判別 (SSH・MySQL・NATS などのバナー、Redis、Memcached、PostgreSQL、TLS とその内側のプロトコル、MongoDB、HTTP と ClickHouse、goloop P2P、h2c と gRPC、AMQP、Kafka、MQTT、Cassandra。よく使う port はそのプロトコルから試す)、詳細は -v で表示。3 秒で止まり、--identify=10s なら長く待って probe ごとに 1 秒待つ。相手にはログイン前に終わる短い接続が残る。--identify=false でスキップ"
@@ -65,12 +66,13 @@ command:
       parallel: "scan: 同時に開く接続数 (既定 32、最大 256)"
     notes:
       - "接続できないと phase と cause を残し、exit code 1 を返します。"
+      - "接続後、データを送らずに最大 300ms 待ちます。その間に相手が先に閉じると closed_early で失敗します: proxy、VPN、SSH redirector はどの port でも handshake を代わりに受けられます。"
       - "--diagnose のイベント追跡は Linux で root として実行したときだけ行います。それ以外は接続だけを繰り返し、追跡は skip です。"
       - "expect はすべての interface でこのホストに届いた SYN と、ホストが返した SYN-ACK や RST を数えます (Linux, root)。"
       - "expect は packet header だけを読み、payload は残しません。"
       - "scan は port ごとに 1 回接続します。open は handshake 成功、refused は RST、no reply は 2s 以内に応答なしで、closed と同じではありません。"
       - "scan は --timeout を scan 全体の予算として使います (既定 60s)。確認できなかった port は not scanned として残します。"
-      - "--diagnose は追跡中、試行ごとに 300ms 待つため、試行間隔はそれより短くなりません。"
+      - "接続した試行は相手が閉じるかを最大 300ms 見守り、--diagnose は追跡中さらに 300ms 待つため、試行間隔はそれより短くなりません。"
       - "IPsec transport mode では expect は復号した SYN を見られず、kernel の drop 理由で判定します。"
       - "-w はポートが接続を受け付けるまで待ってから check の結果を出力します。時間制限は -w=5m のように = で付けて書きます。Ctrl-C で止めると終了コード 4 です。"
   tls:
@@ -224,6 +226,7 @@ command:
       - "--local はこのマシンを edc プロセス内で計測するため serve は不要です。inventory の group_options.<group>.local: true はそのグループに常にこの行を加えます。--since と使うと serve install の top.db か serve -w の既定 DB を読みます。"
       - "serve -wは10秒ごとにサンプル1件とCPUとメモリの順位からそれぞれ上位プロセス20件を記録し、記録したrunを7日後に削除します。"
       - "edc top serve install は serve を Linux では systemd unit (root)、macOS では LaunchAgent として登録し、top.db に記録します。uninstall は登録を削除します。"
+      - "edc top serve install --group <グループ> はグループの各ホストに SSH で serve をインストールします。各ホストの edc を探し、このマシンの token をコピーし、そこで install を実行してから /v1/sample を読んで確認します。serve がすでにこの token で応答するホストはスキップし、--host か serve オプションを指定すると再インストールします。"
   watch:
     summary: "HTTP・ファイル変更の観測と条件付きaction実行"
     sub:
@@ -1023,9 +1026,9 @@ command:
       - "出力ディレクトリの外を指す項目やリンクは拒否します。setuid と setgid は残さず、root なら所有者を保ちます。"
       - "ディレクトリをまとめるとき、symlink はリンクのまま入れます。ソケット、デバイス、FIFO はスキップし、数を知らせます。"
       - "既存のファイルやディレクトリは上書きしません。--rm はディレクトリを削除せず、項目をスキップしたアーカイブは残します。"
-      - "-o がなければパスごとに別々に処理します。そのため edc pack * はファイルごとに .gz を 1 つずつ書きます。"
+      - "-o がなければパスごとに別々に処理します。そのため edc pack * はファイルごとに .gz を 1 つずつ書きます。app.log.gz の隣の app.log のように出力がほかのパスと重なるパスはスキップし、最後に件数を知らせます。"
       - "-o と複数のパスを指定すると、1 つの .tar.gz にまとめます。各パスはベース名で最上位に入り、アーカイブも展開せずそのまま入れます。同じ名前のパスが 2 つあるとまとめません。このとき -x と --rm は使えません。"
-      - "--force は既存の出力ファイルを置き換えますが、入力そのものは置き換えません。ディレクトリは置き換えません。出力ファイルがすでにあるときは、-o に使える空いている名前を知らせます。"
+      - "--force は既存の出力ファイルを置き換えますが、入力そのものは置き換えません。ディレクトリは置き換えません。パスを 1 つ処理するときに出力ファイルがすでにあれば、-o に使える空いている名前を知らせます。"
       - "--exclude と --gitignore はまとめるディレクトリの中に適用し、直接指定したパスは必ずまとめます。--gitignore は git 作業ツリーの最上位まで、そのディレクトリより上の .gitignore も読みます。"
       - "stdin、stdout、-j N が必要なら edc compress と edc decompress を使います。"
   decompress:

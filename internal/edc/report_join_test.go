@@ -37,6 +37,10 @@ func TestJoinSegmentFollowsTheDocumentedTable(t *testing.T) {
 		{diagnoseVerdictIntermittent, diagnoseBasisTrace, expectVerdictNoSYN, joinSegmentInconsistent, "join.reason.mismatch"},
 		{diagnoseVerdictDegraded, diagnoseBasisTrace, expectVerdictRST, joinSegmentInconsistent, "join.reason.mismatch"},
 		{diagnoseVerdictConnected, diagnoseBasisPhases, expectVerdictNoSYN, joinSegmentInconsistent, "join.reason.mismatch"},
+		{diagnoseVerdictClosedEarly, diagnoseBasisPhases, expectVerdictCompleted, joinSegmentTargetHost, "join.reason.closed_by_target"},
+		{diagnoseVerdictClosedEarly, diagnoseBasisPhases, expectVerdictRST, joinSegmentTargetHost, "join.reason.rst_behind_proxy"},
+		{diagnoseVerdictClosedEarly, diagnoseBasisTrace, expectVerdictNoSYN, joinSegmentBetweenHosts, "join.reason.answered_on_path"},
+		{diagnoseVerdictClosedEarly, diagnoseBasisTrace, expectVerdictNoACK, joinSegmentInconsistent, "join.reason.mismatch"},
 		{diagnoseVerdictDNS, "", expectVerdictNoSYN, joinSegmentUndetermined, "join.reason.dns_failed"},
 		{diagnoseVerdictNoAttempt, diagnoseBasisPhases, expectVerdictNoSYN, joinSegmentUndetermined, "join.reason.no_attempt"},
 		{diagnoseVerdictUnreachable, diagnoseBasisTrace, expectVerdictNoSYN, joinSegmentUndetermined, "join.reason.unreachable"},
@@ -207,6 +211,32 @@ func TestJoinReportsWarnsOnPortSourceAndFromMismatch(t *testing.T) {
 	join = joinReports(connected, joinTestSaved("t.json", started, 30000, "target-host", natted))
 	if join.Segment != joinSegmentWorks || join.Target.Verdict != expectVerdictCompleted || len(join.Warnings) != 1 || !strings.Contains(join.Warnings[0], "NAT") {
 		t.Fatalf("natted segment = %q target = %#v warnings = %v", join.Segment, join.Target, join.Warnings)
+	}
+
+	// closed_early인 client의 출발지가 대상에 없으면, 다른 출발지의 completed로 대상 탓을 하지 않는다.
+	closedEarly := joinTestSaved("c.json", started, 12000, "client-host", joinTestClient(diagnoseVerdictClosedEarly, diagnoseBasisPhases, started))
+	others := joinTestTarget(expectVerdictCompleted, started, []expectSource{joinTestSource("10.8.0.9", expectVerdictCompleted)})
+	join = joinReports(closedEarly, joinTestSaved("t.json", started, 30000, "target-host", others))
+	if join.Segment != joinSegmentUndetermined || join.Warnings[len(join.Warnings)-1] != T("join.reason.closed_unmatched") {
+		t.Fatalf("closed_early unmatched segment = %q warnings = %v", join.Segment, join.Warnings)
+	}
+	// host firewall은 출발지마다 다르게 거부할 수 있으므로, 다른 출발지의 rst도 이 client의 증거가 아니다.
+	refusing := joinTestTarget(expectVerdictRST, started, []expectSource{joinTestSource("10.8.0.9", expectVerdictRST)})
+	join = joinReports(closedEarly, joinTestSaved("t.json", started, 30000, "target-host", refusing))
+	if join.Segment != joinSegmentUndetermined || join.Warnings[len(join.Warnings)-1] != T("join.reason.closed_unmatched") {
+		t.Fatalf("closed_early with another source refused segment = %q warnings = %v", join.Segment, join.Warnings)
+	}
+	// 출발지가 맞는 rst는 이 client의 SYN을 대상이 거부한 것이다.
+	refused := joinTestTarget(expectVerdictRST, started, []expectSource{joinTestSource("10.8.0.2", expectVerdictRST)})
+	join = joinReports(closedEarly, joinTestSaved("t.json", started, 30000, "target-host", refused))
+	if join.Segment != joinSegmentTargetHost {
+		t.Fatalf("closed_early with the client refused segment = %q warnings = %v", join.Segment, join.Warnings)
+	}
+	// 출발지가 맞으면 completed는 이 client의 연결이므로 대상 host로 판정한다.
+	matched := joinTestTarget(expectVerdictCompleted, started, []expectSource{joinTestSource("10.8.0.2", expectVerdictCompleted)})
+	join = joinReports(closedEarly, joinTestSaved("t.json", started, 30000, "target-host", matched))
+	if join.Segment != joinSegmentTargetHost {
+		t.Fatalf("closed_early matched segment = %q warnings = %v", join.Segment, join.Warnings)
 	}
 
 	filtered := joinTestTarget(expectVerdictNoSYN, started, nil)

@@ -43,6 +43,8 @@ edc report diff before.json after.json
 
 실패한 probe는 phase와 cause를 ERROR 블록으로 보여 주고 exit code `1`을 돌려줍니다.
 
+handshake 뒤에 edc는 데이터를 보내지 않고 최대 300ms를 기다립니다. 그 안에 상대가 아무것도 보내지 않고 연결을 닫으면(FIN 또는 RST) `closed_early`로 실패합니다. 투명 proxy, VPN, SSH redirector는 어느 port든 handshake를 대신 받고, 자기 뒤쪽 connect가 실패하면 그제야 연결을 닫습니다. 그래서 handshake만으로는 port가 열렸다고 할 수 없습니다. SSH처럼 먼저 말하는 서버나 조용히 기다리는 서버는 통과합니다. SYN을 버리는 port 앞처럼 proxy가 300ms보다 늦게 포기하면 여전히 통과합니다. `--timeout`은 connect를 제한하고 300ms 관찰은 항상 끝까지 하므로, 확인이 `--timeout`보다 최대 300ms 길어질 수 있습니다. `-w`는 이렇게 닫힌 연결을 아직 준비되지 않은 것으로 보고 계속 기다립니다. 관찰 도중 `-w` 제한이 끝나면 그 시도는 연결로 치지 않습니다. `edc doctor`와 `edc tcp scan`은 이 확인을 하지 않습니다.
+
 서버가 뜨는 동안처럼 포트가 연결을 받을 때까지 기다리려면 `-w`를 씁니다:
 
 ```bash
@@ -51,6 +53,15 @@ edc tcp check -w=5m 10.0.0.9:5432   # 5분 뒤 멈춤
 ```
 
 `-w`는 1초마다 다시 시도하고, 시도 한 번은 `--timeout`(기본 3s)까지만 기다립니다. 그래서 SYN을 버리는 대상도 15초에 한 번이 아니라 3초마다 시도합니다. 터미널에서는 한 줄에 기다린 시간, 시도 번호, 마지막 원인을 고쳐 씁니다. pipe나 `--json`에서는 원인이 바뀔 때만 stderr에 한 줄 씁니다. 끝나면 마지막 시도를 보통 check처럼 출력하고, 기다린 시간과 시도 번호를 붙입니다. 종료 코드는 연결되면 `0`, 시간이 지나면 `1`, Ctrl-C면 `4`입니다. 시간 제한은 `=`로 붙여 씁니다. `-w 5m`으로 띄어 쓰면 `5m`이 두 번째 대상으로 읽히므로 edc가 `-w=5m`로 쓰라고 알립니다. `edc alias`는 `edc tcp check -w`를 `etw`로 줄여 줍니다.
+
+`ping`처럼 port를 계속 지켜보려면 `-i`를 씁니다:
+
+```bash
+edc tcp check -i 1 10.0.0.9:80          # Ctrl-C를 누를 때까지 1초마다 연결
+edc tcp check -i 1 -c 60 -t 2 10.0.0.9:80   # 60번 시도, 시도마다 2초 제한
+```
+
+`-i`, `-c`, `-t`는 `--interval`, `--count`, `--timeout`의 짧은 이름입니다. 단위 없는 숫자는 초로 읽으므로 `-i 1`은 1초입니다. `-c` 없이 `-i`만 주면 Ctrl-C를 누를 때까지 연결합니다. 그때 edc는 판정을 출력하고, 종료 코드는 `4`가 아니라 판정에 따릅니다. `--diagnose`, `--peer`, `--json`은 `-c`가 없으면 5번 시도하므로 실행이 항상 끝납니다. `-i`와 `-c`는 check를 다음 절의 `--diagnose`로 실행합니다. `-c`가 없는 실행은 시도마다 한 줄을 출력하고 live 화면을 쓰지 않습니다.
 
 `tcp check`는 연결한 뒤 그 port의 프로토콜도 판별해 probe 이름 다음 열에 보여 줍니다.
 
@@ -186,9 +197,14 @@ tunnel이나 firewall 너머로 TCP 연결이 안 될 때는 명령 두 개를 �
 | `no_reply` | `synack_no_ack` | 돌아오는 경로: 역방향 route, 역방향 selector, client 쪽 rp_filter |
 | `no_reply` | `syn_no_reply` 또는 `dropped_unseen` | 대상 host: host firewall, rp_filter, 가득 찬 listen queue |
 | `refused` | `rst` | 대상 host: listener가 없거나 host firewall이 port를 거부 |
+| `closed_early` | `completed` | 대상 host: 서비스나 그 접근 규칙이 연결을 끊음 |
+| `closed_early` | `rst` | 대상 host가 이 client 출발지를 거부함. 경로 위의 proxy가 handshake를 대신 받고 RST를 가림 |
+| `closed_early` | `no_syn` | 두 host 사이의 경로: proxy나 redirector가 대상 대신 답함 |
 | `local_drop` | 무엇이든 | client host: 자기 firewall |
 | `degraded` | `completed` | 경로 품질: `edc net mtu`로 확인 |
 | `connected` | `completed` | 경로는 동작합니다. 다음은 TLS와 애플리케이션입니다 |
+
+`closed_early`일 때는 다른 출발지의 결과를 쓰지 않습니다. 대상이 client 출발지를 보지 못했다면, 다른 출발지가 완료됐든 RST를 받았든 `report join`은 구간을 정하지 않습니다. 그 handshake는 다른 client나 proxy의 것일 수 있고, host firewall은 출발지마다 다르게 거부할 수 있습니다. 대상이 이 client를 보는 주소를 `--from`으로 주고 `tcp expect`를 다시 실행합니다.
 
 두 결과를 `--json`으로 저장해 네트워크 장비 담당자에게 넘기면, 장비 설정 전체 대신 판정된 구간의 policy, selector, NAT 규칙만 보면 됩니다.
 
@@ -262,7 +278,7 @@ edc tcp check --diagnose example.internal:443
 sudo edc tcp check --diagnose --count 10 --interval 2s --timeout 5s 10.0.0.9:5432
 ```
 
-먼저 경로(interface, gateway, source 주소)를 보여 주고, 연결을 `--count`번(기본 5) 시도하며 시도마다 한 줄을 출력합니다. `--timeout`은 시도 하나의 connect 제한이고, `--interval`은 시도가 끝난 뒤 기다리는 시간(기본 1s)입니다. 전체 시간은 count×timeout에 간격과 추적 시작 시간(약 2초)을 더한 값을 넘지 않습니다.
+먼저 경로(interface, gateway, source 주소)를 보여 주고, 연결을 `--count`번(기본 5, `--diagnose -i`에 `-c`가 없어도 5) 시도하며 시도마다 한 줄을 출력합니다. `--timeout`은 시도 하나의 connect 제한입니다. 연결되면 한 번 확인할 때처럼 상대가 닫는지 최대 300ms 지켜봅니다. `--interval`은 시도가 끝난 뒤 기다리는 시간(기본 1s)이고, 이 300ms를 포함합니다. 전체 시간은 count×(timeout+300ms)에 간격과 추적 시작 시간(약 2초)을 더한 값을 넘지 않습니다. 추적할 때는 시도마다 300ms가 더 붙습니다.
 
 Linux에서 root로 실행하면 이 흐름의 TCP 이벤트와 kernel drop을 함께 추적합니다. 시도마다 SYN 재전송, RST, RTT, drop을 세고, 추적 중에는 시도마다 300ms를 더 기다립니다. macOS이거나 root가 아니면 추적을 건너뛰고 연결 phase만으로 판정하며, 경고로 그 사실을 알립니다.
 
@@ -271,13 +287,14 @@ Linux에서 root로 실행하면 이 흐름의 TCP 이벤트와 kernel drop을 �
 | `local_drop` | 이 host가 이 흐름의 packet을 버렸습니다 | `sudo nft list ruleset` |
 | `refused` | 바로 RST를 받았습니다 | 대상에서 `edc listen --tcp` |
 | `no_reply` | SYN에 응답이 없고 이 host의 drop도 없습니다 | 대상에서 `edc tcp expect --from <source> <port>` |
+| `closed_early` | handshake 뒤 300ms 안에 상대가 데이터 없이 연결을 닫았습니다. proxy, VPN, SSH redirector가 handshake를 대신 받았을 수 있습니다. 유지된 연결이 하나도 없으면 fail, 있으면 warn입니다 | 대상에서 `edc listen --tcp` |
 | `intermittent` | 일부만 연결됐습니다 | 대상에서 `edc tcp expect --from <source> <port>` |
 | `degraded` | 연결은 됐지만 재전송이 있거나 느립니다 | `edc net mtu <host>` |
 | `connected` | 모두 정상으로 연결됐습니다. 다음은 TLS와 애플리케이션입니다 | 443 같은 TLS port는 `edc tls check <host:port>`, 80과 8080은 `edc http check http://<host:port>`, 그 밖의 port는 없음 |
 
 경로 중간의 firewall도 RST를 보낼 수 있습니다. 판정에는 `NETFILTER_DROP`, `XFRM_POLICY`처럼 흐름을 막는 drop 이유만 쓰고, 나머지는 `other_drops`로 남깁니다.
 
-`--json`은 `tcp.diagnose` 결과 하나를 씁니다. metrics에는 `attempts`, `totals`, `drops`, `trace`, `verdict`, `basis`가 있고, 추적하지 않은 값은 key가 빠집니다.
+`--json`은 `tcp.diagnose` 결과 하나를 씁니다. metrics에는 `attempts`, `totals`, `drops`, `trace`, `verdict`, `basis`가 있고, 추적하지 않은 값은 key가 빠집니다. 일찍 닫힌 시도에는 `closed_early`(`fin` 또는 `rst`)와 `closed_after_ms`가 붙고, `totals.closed_early`가 그 수를 셉니다.
 
 network namespace에서 시험할 때는 `nsenter --net=/run/netns/<이름>`을 씁니다. `ip netns exec`를 쓰면 tracefs가 가려져 추적을 건너뜁니다.
 

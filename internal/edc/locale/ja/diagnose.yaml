@@ -8,6 +8,7 @@ diagnose:
     failed: "経路を調べられませんでした: %s"
   attempt:
     connected: "%s で接続"
+    closed_early: "%[2]s 後にデータなしで相手が閉じた (%[1]s)"
     refused: "%s で拒否 (RST)"
     timeout: "%s 応答なし"
     other: "%s: %s"
@@ -39,6 +40,7 @@ diagnose:
     partial: "イベント追跡の一部だけで判定しました: %s"
   verdict:
     connected: "%d 回すべて再送や遅延なしで接続しました。TCP 経路は正常です。次はサービス、アプリケーション、LB backend を確認します"
+    closed_early: "%d/%d 回は handshake 直後に相手がデータなしで閉じました (%s、handshake 後最大 %s)。何かが handshake だけを受けて接続を保持しませんでした: 対象に届かなかった透過 proxy、VPN、SSH redirector、正常な backend のない LB、またはこの client を切断するサービスです"
     degraded: "%d 回すべて接続しましたが、問題がありました (%s)。tunnel の品質、MTU/MSS、非対称経路を疑います"
     intermittent: "%d/%d 回だけ接続しました (%s)。失敗する LB backend か、試行ごとに変わる経路を疑います"
     local_drop: "この host がこのフローの packet を破棄しました (%s)。まずこの host を疑います: NETFILTER_DROP なら firewall、それ以外は理由名が示す kernel の処理です"

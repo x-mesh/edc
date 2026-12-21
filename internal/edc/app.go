@@ -312,6 +312,9 @@ func runTCP(args []string, version string) int {
 		args = []string{choice}
 	}
 	// --wait=false는 기다리지 않는 보통 check다. 그 flag를 빼야 보통 check와 diagnose의 parse가 받는다.
+	if args[0] == "check" {
+		args = append([]string{"check"}, tcpCheckLongFlags(args[1:])...)
+	}
 	if args[0] == "check" && !tcpWaitRequested(args[1:]) {
 		args = append([]string{"check"}, tcpWithoutWait(args[1:])...)
 	}
@@ -328,10 +331,10 @@ func runTCP(args []string, version string) int {
 		(tcpWaitRequested(args[1:]) || hasBoolFlag(args[1:], "diagnose") || hasValueFlag(args[1:], "count") || hasValueFlag(args[1:], "interval") || hasValueFlag(args[1:], "peer")):
 		fmt.Fprintln(os.Stderr, T("cli.error.tcp_identify_conflict"))
 		return 2
-	// -w는 연결될 때까지 기다린다. --count, --interval과 함께 쓰면 그 flag를 모르는 wait 쪽 parse가 오류를 낸다.
+	// -w는 연결될 때까지 기다린다. -c, -i와 함께 쓰면 그 flag를 모르는 wait 쪽 parse가 오류를 낸다.
 	case tcpWaitRequested(args[1:]):
 		return runTCPWait(args[1:], version)
-	// --count, --interval, --peer는 diagnose에만 있는 값이다. 주면 반복하거나 양쪽을 함께 보라는 뜻이므로 diagnose로 실행한다.
+	// -c, -i, --peer는 diagnose에만 있는 값이다. 주면 반복하거나 양쪽을 함께 보라는 뜻이므로 diagnose로 실행한다.
 	case hasBoolFlag(args[1:], "diagnose") || hasValueFlag(args[1:], "count") || hasValueFlag(args[1:], "interval") || hasValueFlag(args[1:], "peer"):
 		return runTCPDiagnose(args[1:], version)
 	}
@@ -361,6 +364,32 @@ func runTCP(args []string, version string) int {
 }
 
 const tcpUsage = "edc tcp <check|expect|scan>"
+
+// tcpCheckShortFlags는 tcp check가 받는 짧은 이름과 그 긴 이름이다.
+var tcpCheckShortFlags = map[string]string{"c": "count", "i": "interval", "t": "timeout"}
+
+// tcpCheckLongFlags는 -c, -i, -t를 긴 이름으로 바꾼다. 반복 여부를 긴 이름으로 판단하고 보통 check, -w, diagnose가
+// 같은 이름을 parse하므로, 갈래를 나누기 전에 한 번 바꾼다.
+func tcpCheckLongFlags(args []string) []string {
+	converted := make([]string, 0, len(args))
+	for index, arg := range args {
+		if arg == "--" {
+			return append(converted, args[index:]...)
+		}
+		trimmed := strings.TrimLeft(arg, "-")
+		if dashes := len(arg) - len(trimmed); dashes == 1 || dashes == 2 {
+			name, value, hasValue := strings.Cut(trimmed, "=")
+			if long, ok := tcpCheckShortFlags[name]; ok {
+				arg = "--" + long
+				if hasValue {
+					arg += "=" + value
+				}
+			}
+		}
+		converted = append(converted, arg)
+	}
+	return converted
+}
 
 // hasBoolFlag는 flag 해석 전에 bool flag가 켜졌는지 본다. 켜지면 flag 묶음이 다른 명령으로 넘기기 때문이다.
 func hasBoolFlag(args []string, name string) bool {

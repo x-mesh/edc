@@ -7,6 +7,7 @@ compress:
     jobs: "edc compress: -j takes 1 or more: %d"
     terminal: "edc compress: compressed data is not written to a terminal; give a file, -o, or a pipe"
     exists: "the output exists; delete it or give -o"
+    exists_several: "the output exists; delete or move it"
     suffix: "already compressed; edc decompress reads it"
     not_regular: "not a regular file"
     unknown_format: "not gzip or zstd data"

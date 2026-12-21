@@ -43,3 +43,7 @@ func (*duWalker) orphans([]duInode) []*duNode { return nil }
 func (*duWalker) reown(_, _ *duNode) {}
 
 func (*duWalker) floor() uint64 { return 0 }
+
+func duReadOthers(*duWalker, *duNode, string, map[string]bool) ([]*duNode, error) {
+	return nil, errors.ErrUnsupported
+}

@@ -173,7 +173,8 @@ func waitTCP(ctx context.Context, address string, attemptTimeout, interval time.
 	for attempt := 1; ; attempt++ {
 		attemptStarted := time.Now()
 		dial, cancel := context.WithTimeout(ctx, attemptTimeout)
-		result := probeTCP(dial, address)
+		// proxy가 대신 받은 handshake에서 멈추지 않도록, 연결 직후 닫히면 아직 열리지 않은 것으로 보고 계속 기다린다.
+		result := probeTCPKept(dial, ctx, address)
 		cancel()
 		if result.Status != StatusFail {
 			attempted(attempt, result)

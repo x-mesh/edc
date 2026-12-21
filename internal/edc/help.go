@@ -153,7 +153,8 @@ var commandDocs = []commandDoc{
 		usage: []string{
 			"edc tcp check [--identify[=10s|false]] [--debug[=raw]] [options] <host:port>",
 			"edc tcp check -w[=5m] [options] <host:port>",
-			"edc tcp check --diagnose [--count N] [--interval 1s] [--peer <ssh-host>] [options] <host:port>",
+			"edc tcp check -i 1 [-c N] [-t 2] [options] <host:port>",
+			"edc tcp check --diagnose [-c N] [-i 1] [--peer <ssh-host>] [options] <host:port>",
 			"edc tcp expect [--from <ip|cidr>] [--duration 30s] [--until syn|handshake] [--stop-after N] [--listen] [options] <port>",
 			"edc tcp scan [--ports 22,80,443,8000-8100] [--parallel 32] [options] <host>",
 		},
@@ -163,8 +164,9 @@ var commandDocs = []commandDoc{
 			{"--debug, -vv", "command.tcp.option.debug"},
 			{"--debug=raw, -vvv", "command.tcp.option.debug_raw"},
 			{"--diagnose", "command.tcp.option.diagnose"},
-			{"--count N", "command.tcp.option.count"},
-			{"--interval 1s", "command.tcp.option.interval"},
+			{"-c, --count N", "command.tcp.option.count"},
+			{"-i, --interval 1", "command.tcp.option.interval"},
+			{"-t, --timeout 15s", "command.tcp.option.timeout"},
 			{"--peer <ssh-host>", "command.tcp.option.peer"},
 			{"--from <ip|cidr>", "command.tcp.option.from"},
 			{"--duration 30s", "command.tcp.option.duration"},
@@ -178,6 +180,7 @@ var commandDocs = []commandDoc{
 		examples: []string{
 			"edc tcp check example.com:443",
 			"edc tcp check -w=5m 192.0.2.10:5432",
+			"edc tcp check -i 1 192.0.2.10:80",
 			"edc tcp check --diagnose example.com:443",
 			"edc tcp scan --ports 22,80,443 example.com",
 			"edc tcp expect --from 192.0.2.0/24 --duration 30s 8080",
@@ -355,7 +358,7 @@ var commandDocs = []commandDoc{
 	},
 	{
 		name: "top", group: "observe",
-		usage: []string{"edc top [--interval 1s] [--count N] [--json <path|->]", "edc top --process <filter> [--full] [-d] [--interval 1s] [--json <path|->]", "edc top setup", "edc top serve [--listen :9797] [--token-file <path>] [--name <name>] [-w [DB]]", "edc top --group <group> [--local] [--count N] [--json <path|->]", "edc top --local [--count N] [--json <path|->]", "edc top --group <group> --since 1h | --from <time> [--to <time>] [--limit N] [--step 5m] [--json <path|->]"},
+		usage: []string{"edc top [--interval 1s] [--count N] [--json <path|->]", "edc top --process <filter> [--full] [-d] [--interval 1s] [--json <path|->]", "edc top setup", "edc top serve [--listen :9797] [--token-file <path>] [--name <name>] [-w [DB]]", "edc top serve install --group <group> [--host <name,...>] [-n] [--yes]", "edc top --group <group> [--local] [--count N] [--json <path|->]", "edc top --local [--count N] [--json <path|->]", "edc top --group <group> --since 1h | --from <time> [--to <time>] [--limit N] [--step 5m] [--json <path|->]"},
 		options: []optionDoc{
 			{"--interactive", "topnav.option"},
 			{"--interval 1s", "command.top.option.interval"},
@@ -391,6 +394,7 @@ var commandDocs = []commandDoc{
 		examples: []string{
 			"edc top",
 			"edc top serve --token-file ~/.config/edc/top-serve.token",
+			"edc top serve install --group web -n",
 			"edc top --group web --count 1",
 			"edc top --group web --local --count 1",
 			"edc top --group web --since 6h",

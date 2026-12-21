@@ -3,6 +3,7 @@ package edc
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -28,9 +29,23 @@ const (
 )
 
 type tcpDiagnoseOptions struct {
-	common   commonOptions
+	common commonOptions
+	// count가 0이면 Ctrl-C까지 반복한다. --count 없이 --interval만 준 경우에만 0이 된다.
 	count    int
 	interval time.Duration
+}
+
+// tcpDiagnoseRepeatsForever는 --count 없이 --interval만 준 실행인지 본다. --diagnose, --peer, --json은 끝나는 실행을 기대하는
+// caller(next 제안, 원격 expect의 시간 계산, agent)가 쓰므로 기본 횟수를 지킨다.
+func tcpDiagnoseRepeatsForever(given map[string]bool, peer, jsonPath string) bool {
+	return given["interval"] && !given["count"] && !given["diagnose"] && peer == "" && jsonPath == ""
+}
+
+func (options tcpDiagnoseOptions) unlimited() bool { return options.count == 0 }
+
+// more는 index번째 시도 뒤에 시도가 더 남았는지 본다.
+func (options tcpDiagnoseOptions) more(index int) bool {
+	return options.unlimited() || index < options.count
 }
 
 func (options tcpDiagnoseOptions) check() error {
@@ -46,8 +61,9 @@ func (options tcpDiagnoseOptions) check() error {
 	return nil
 }
 
-// runTCPDiagnose는 tcp check --diagnose다. --timeout은 시도 하나의 connect 제한이다. 전체 시간은
-// count×timeout + (count-1)×interval에 trace를 붙이는 시간을 더한 값을 넘지 않는다.
+// runTCPDiagnose는 tcp check --diagnose다. --timeout은 시도 하나의 connect 제한이다. 횟수가 정해지면 전체 시간은
+// count×(timeout+조기 종료 관찰) + (count-1)×interval에 trace를 붙이는 시간을 더한 값을 넘지 않는다. --count 없이 --interval만 주면 ping처럼
+// Ctrl-C까지 반복한다.
 func runTCPDiagnose(args []string, version string) int {
 	options := tcpDiagnoseOptions{common: configuredCommon(15 * time.Second), count: tcpDiagnoseDefaultCount, interval: tcpDiagnoseDefaultInterval}
 	set := newFlagSet("tcp check")
@@ -65,6 +81,11 @@ func runTCPDiagnose(args []string, version string) int {
 	if err := options.check(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
+	}
+	given := map[string]bool{}
+	set.Visit(func(visited *flag.Flag) { given[visited.Name] = true })
+	if tcpDiagnoseRepeatsForever(given, *peer, options.common.jsonPath) {
+		options.count = 0
 	}
 	input := ""
 	switch {
@@ -94,7 +115,8 @@ func runTCPDiagnose(args []string, version string) int {
 	if *peer != "" {
 		return runTCPDiagnosePeer(ctx, target, options, *peer, version, started, targetInfo)
 	}
-	if options.common.jsonPath == "" && liveTerminal() {
+	// live 화면은 시도 줄을 미리 만들어 두므로 횟수가 정해진 실행에만 쓴다.
+	if options.common.jsonPath == "" && liveTerminal() && !options.unlimited() {
 		if code, ok := runTCPDiagnoseLive(ctx, cancel, target, options, version, started, targetInfo); ok {
 			return code
 		}
@@ -153,7 +175,8 @@ func finishTCPDiagnose(ctx context.Context, options tcpDiagnoseOptions, report R
 		fmt.Fprint(os.Stdout, formatResultLine(results[0], color))
 		printResultTail(os.Stdout, results, options.common.verbose, color)
 	}
-	if ctx.Err() != nil {
+	// 횟수 없는 반복은 Ctrl-C가 정상적인 끝이므로 결과로 끝낸다. 끝난 시도가 없으면 판정도 없으므로 취소로 끝낸다.
+	if ctx.Err() != nil && (!options.unlimited() || report.Results[0].Metrics["verdict"] == diagnoseVerdictNoAttempt) {
 		fmt.Fprintln(os.Stderr, errProbeCancelled)
 		return 4
 	}
@@ -174,6 +197,9 @@ func diagnoseRowLine(row Result, color, redact bool) string {
 }
 
 func diagnoseAttemptLabel(index, count int) string {
+	if count == 0 {
+		return fmt.Sprintf("attempt %d", index)
+	}
 	return fmt.Sprintf("attempt %d/%d", index, count)
 }
 
@@ -208,21 +234,21 @@ func diagnoseTCP(ctx context.Context, target diagnoseTarget, options tcpDiagnose
 	defer trace.finish()
 	traced := trace.tcpTraced() || trace.dropTraced()
 	var attempts []diagnoseAttempt
-	for index := 1; index <= options.count && ctx.Err() == nil; index++ {
+	for index := 1; (options.unlimited() || index <= options.count) && ctx.Err() == nil; index++ {
 		attempt := diagnoseDial(ctx, target.address, options.common.timeout, index, trace)
 		// Ctrl-C로 끊긴 시도는 대상의 응답이 아니므로 세지 않는다.
 		if ctx.Err() != nil && attempt.Outcome != diagnoseOutcomeConnected {
 			break
 		}
 		attempts = append(attempts, attempt)
-		waited := time.Duration(0)
+		waited := attempt.held
 		if traced {
-			waited = tcpDiagnoseSettle
-			sleepContext(ctx, waited)
+			sleepContext(ctx, tcpDiagnoseSettle)
+			waited += tcpDiagnoseSettle
 		}
 		current := correlateDiagnoseEvents(attempts, trace.snapshot(), target.address)
 		show(diagnoseAttemptRow(current[len(current)-1], options, trace.tcpTraced()))
-		if index < options.count && options.interval > waited {
+		if options.more(index) && options.interval > waited {
 			sleepContext(ctx, options.interval-waited)
 		}
 	}
@@ -302,6 +328,7 @@ func diagnoseSource(address string) string {
 // diagnoseDial은 tcp check와 같은 dialer로 한 번 연결한다. connect 전에 port 0으로 bind해 local port를 먼저 정하므로,
 // 응답이 없거나 거부된 시도의 SYN, RST, drop event도 port로 이 시도에 붙일 수 있다. port는 connect 전에 trace에 등록해 첫
 // SYN event부터 남긴다.
+// 연결되면 데이터 없이 바로 닫히는지 tcpEarlyCloseWindow 동안 지켜본 뒤 닫는다.
 func diagnoseDial(ctx context.Context, address string, timeout time.Duration, index int, trace *diagnoseTraceRun) diagnoseAttempt {
 	attempt := diagnoseAttempt{Index: index}
 	dialer := &net.Dialer{Control: func(network, _ string, raw syscall.RawConn) error {
@@ -320,6 +347,9 @@ func diagnoseDial(ctx context.Context, address string, timeout time.Duration, in
 		attempt.Phase = classifyNetworkError(err)
 		attempt.Cause = err.Error()
 	} else {
+		watched := time.Now()
+		attempt.EarlyClose = watchTCPEarlyClose(ctx, connection, tcpEarlyCloseWindow)
+		attempt.held = time.Since(watched)
 		connection.Close()
 	}
 	attempt.Outcome = diagnoseOutcome(attempt.Phase)

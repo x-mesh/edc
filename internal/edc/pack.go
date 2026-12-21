@@ -157,7 +157,13 @@ func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if bundle {
 		return packRunBundle(ctx, paths, options)
 	}
-	failed := false
+	// 경로가 여럿이면 결과를 표처럼 쓴다. 입력 이름 칸을 맞추고, 실패도 같은 칸에 적고, 끝에 성공과 실패 수를 적는다.
+	rows := len(paths) > 1 && !options.list
+	width := 0
+	if rows {
+		width = packRowWidth(paths)
+	}
+	done, skipped, failed := 0, 0, 0
 	compressed := 0
 	for _, path := range paths {
 		if ctx.Err() != nil {
@@ -171,17 +177,36 @@ func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			if ctx.Err() != nil {
 				break
 			}
+			if other, ok := packPairedInput(err, paths); rows && ok {
+				skipped++
+				fmt.Fprintln(stderr, T("pack.row_skipped", padRight(packRowName(path), width), T("pack.skipped_pair", viewSanitize(other))))
+				continue
+			}
+			failed++
+			if rows {
+				fmt.Fprintln(stderr, T("pack.row_failed", padRight(packRowName(path), width), packRowErrorText(err)))
+				continue
+			}
 			fmt.Fprintln(stderr, T("compress.failed", "pack", viewSanitize(path), packErrorText(err)))
-			failed = true
 			continue
 		}
+		done++
 		if line != "" {
+			if rows {
+				line = packAlignRow(line, width)
+			}
 			fmt.Fprintln(stderr, line)
 		}
 	}
 	if ctx.Err() != nil {
 		fmt.Fprintln(stderr, T("pack.cancelled"))
 		return 4
+	}
+	switch {
+	case rows && skipped > 0:
+		fmt.Fprintln(stderr, T("pack.summary_skipped", done, skipped, failed))
+	case rows && failed > 0:
+		fmt.Fprintln(stderr, T("pack.summary", done, failed))
 	}
 	// 셸이 *를 펼치면 경로마다 따로 압축된다. 묶음 하나를 바랐을 사용자에게 -o로 묶는 방법을 알린다.
 	if len(paths) > 1 && compressed > 0 {
@@ -191,10 +216,67 @@ func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stderr, T("pack.hint_bundle", hint))
 	}
-	if failed {
+	if failed > 0 {
 		return 1
 	}
 	return 0
+}
+
+// packRowMaxWidth를 넘는 이름은 칸을 넓히지 않고 넘친다. 긴 이름 하나 때문에 모든 줄이 밀리지 않게 한다.
+const packRowMaxWidth = 40
+
+// packRowName은 결과 줄의 입력 칸에 쓰는 이름이다. 디렉터리는 packDirectory의 결과 줄처럼 /로 끝난다.
+func packRowName(path string) string {
+	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+		return viewSanitize(strings.TrimSuffix(path, "/")) + "/"
+	}
+	return viewSanitize(path)
+}
+
+func packRowWidth(paths []string) int {
+	width := 0
+	for _, path := range paths {
+		width = max(width, liveWidth(packRowName(path)))
+	}
+	return min(width, packRowMaxWidth)
+}
+
+// packAlignRow는 결과 줄의 첫 " → " 앞 입력 이름을 width 칸으로 채운다. 결과 줄은 모든 언어에서 "입력 → 출력"으로 시작한다.
+func packAlignRow(line string, width int) string {
+	name, rest, ok := strings.Cut(line, " → ")
+	if !ok {
+		return line
+	}
+	return padRight(name, width) + " → " + rest
+}
+
+// packPairedInput은 출력 이름이 겹친 원인이 받은 경로 가운데 하나인지 보고 그 경로를 돌려준다. edc pack *가 app.log와
+// app.log.gz를 함께 받으면 서로의 출력이 이미 있어 둘 다 처리하지 못한다. 실패가 아니라 이미 짝이 있는 경로로 보고 건너뛴다.
+// --force면 겹쳐도 바꾸므로 이 오류가 나지 않는다.
+func packPairedInput(err error, paths []string) (string, bool) {
+	name, ok := strings.CutSuffix(err.Error(), ": "+errCodecExists.Error())
+	if !errors.Is(err, errCodecExists) || !ok {
+		return "", false
+	}
+	for _, path := range paths {
+		if filepath.Clean(path) == filepath.Clean(name) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// packRowErrorText는 경로가 여럿일 때의 오류 문구다. 출력 이름이 겹친 경우에 한 경로용 안내를 쓰지 않는다. 여러 경로에 -o를
+// 주면 묶음 하나를 만들기 때문이다.
+func packRowErrorText(err error) string {
+	name, ok := strings.CutSuffix(err.Error(), ": "+errCodecExists.Error())
+	if !errors.Is(err, errCodecExists) || !ok {
+		return packErrorText(err)
+	}
+	if info, statErr := os.Lstat(name); statErr == nil && info.IsDir() {
+		return T("pack.error.exists_directory", viewSanitize(name))
+	}
+	return T("pack.error.exists_force", viewSanitize(name))
 }
 
 func packRunBundle(ctx context.Context, paths []string, options packOptions) int {

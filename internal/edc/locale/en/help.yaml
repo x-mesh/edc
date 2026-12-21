@@ -1024,9 +1024,9 @@ command:
       - "It refuses an entry or a link that points outside the output directory. It drops setuid and setgid. As root, it keeps the owner."
       - "A directory keeps symlinks as links. Sockets, devices, and FIFOs are skipped and counted."
       - "It does not overwrite a file or a directory that exists. --rm does not delete a directory, and it keeps an archive whose entries were skipped."
-      - "Without -o, it handles each path on its own, so edc pack * writes one .gz for each file."
+      - "Without -o, it handles each path on its own, so edc pack * writes one .gz for each file. It skips a path whose output is another of the paths, such as app.log beside app.log.gz, and prints a count at the end."
       - "-o with several paths packs them into one .tar.gz. Each path is a top-level entry with its base name, and archives go in as they are. It refuses two paths with the same name. -x and --rm do not work with this."
-      - "--force replaces an output file that exists, but not the input itself. It never replaces a directory. When an output file exists, edc suggests a free name for -o."
+      - "--force replaces an output file that exists, but not the input itself. It never replaces a directory. When an output file exists and edc handles one path, edc suggests a free name for -o."
       - "--exclude and --gitignore apply inside the directories that edc packs, and a path that you name is always packed. --gitignore also reads the .gitignore files above the directory up to the top of the git work tree."
       - "Use edc compress and edc decompress for stdin, stdout, and -j N."
   decompress:

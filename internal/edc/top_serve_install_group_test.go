@@ -454,3 +454,33 @@ func TestTopServeGroupInstallCommandRestoresTheToken(t *testing.T) {
 		})
 	}
 }
+
+// inventory의 두 이름이 같은 머신을 가리키면 같은 설정 디렉터리에 동시에 설치하게 된다. 두 번째 이름은 건너뛴다.
+func TestTopServeInstallGroupInstallsOneMachineOnce(t *testing.T) {
+	fake := newTopServeGroupFake()
+	same := topServeGroupProbeOutput("/root/.local/bin/edc", "0.114.2", "/root/.config/edc")
+	same.Stdout += "machine=4c4c4544-0042\n"
+	fake.probe["root@alpha"] = same
+	fake.probe["beta"] = same
+	other := topServeGroupProbeOutput("/root/.local/bin/edc", "0.114.2", "/root/.config/edc")
+	other.Stdout += "machine=9f1e-other\n"
+	fake.probe["gamma"] = other
+	// 머신을 알 수 없으면 같은 머신이라고 보지 않는다.
+	fake.probe["delta"] = topServeGroupProbeOutput("/root/.local/bin/edc", "0.114.2", "/root/.config/edc")
+	fake.serve["alpha"] = []string{topGroupStateDown, topGroupStateOK}
+	fake.serve["gamma"] = []string{topGroupStateDown, topGroupStateOK}
+	fake.serve["delta"] = []string{topGroupStateDown, topGroupStateOK}
+	host, stdout, _ := (&topServeFakeHost{}).host(t, "darwin")
+	host.remote = fake.remote()
+	_, args := topServeGroupSetup(t, topServeGroupInventory)
+
+	if code := runTopServeInstall(append(args, "--yes"), host); code != 0 {
+		t.Fatalf("code = %d\n%s", code, stdout)
+	}
+	if len(fake.uploads["root@alpha"]) != 1 || len(fake.uploads["beta"]) != 0 || len(fake.uploads["gamma"]) != 1 || len(fake.uploads["delta"]) != 1 {
+		t.Fatalf("uploads = %v", fake.uploads)
+	}
+	if !strings.Contains(stdout.String(), T("topserve.install.group.detail.same_machine", "alpha")) {
+		t.Fatalf("output does not name the first host:\n%s", stdout)
+	}
+}

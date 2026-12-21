@@ -429,3 +429,42 @@ func TestTCPDiagnoseWithoutCountRepeatsUntilCancelled(t *testing.T) {
 		t.Fatalf("Ctrl-C before any attempt finished exited %d", code)
 	}
 }
+
+// Ctrl-C가 조기 종료 감시 도중에 오면 상대가 연결을 유지했는지 모른다. 그 시도는 연결로 세지 않는다.
+func TestTCPDiagnoseDropsAnAttemptCutByCtrlC(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		connection, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer connection.Close()
+		// 아무것도 보내지 않아 감시가 window 끝까지 기다리게 하고, 그 사이에 취소한다.
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		time.Sleep(tcpEarlyCloseWindow)
+	}()
+	address := listener.Addr().String()
+	host, port, _ := net.SplitHostPort(address)
+	target := diagnoseTarget{input: address, host: host, port: port, address: address}
+	options := tcpDiagnoseOptions{common: commonOptions{timeout: time.Second}, interval: time.Millisecond}
+	var labels []string
+	result := diagnoseTCP(ctx, target, options, func(row Result) {
+		if strings.HasPrefix(row.Probe, "attempt") {
+			labels = append(labels, row.Probe)
+		}
+	})
+	if len(labels) != 0 {
+		t.Fatalf("a cut attempt was shown: %v (%s)", labels, result.Summary)
+	}
+	options.common.jsonPath = filepath.Join(t.TempDir(), "report.json")
+	if code := finishTCPDiagnose(ctx, options, buildReport("test", time.Now(), nil, []Result{result}, false), false, nil); code != 4 {
+		t.Fatalf("Ctrl-C during the only watch exited %d: %s", code, result.Summary)
+	}
+}

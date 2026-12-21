@@ -70,6 +70,7 @@ topserve:
         blocked: "不可"
       detail:
         token_replace: "serve が別の token で動いているため token を置き換えます"
+        same_machine: "%s と同じマシン"
         no_version: "%s がバージョンを出力しませんでした"
         old: "edc %s は install を知りません。edc %s 以降が必要です"
         config: "設定ディレクトリが絶対パスではありません: %q"

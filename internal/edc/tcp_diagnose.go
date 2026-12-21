@@ -236,8 +236,8 @@ func diagnoseTCP(ctx context.Context, target diagnoseTarget, options tcpDiagnose
 	var attempts []diagnoseAttempt
 	for index := 1; (options.unlimited() || index <= options.count) && ctx.Err() == nil; index++ {
 		attempt := diagnoseDial(ctx, target.address, options.common.timeout, index, trace)
-		// Ctrl-C로 끊긴 시도는 대상의 응답이 아니므로 세지 않는다.
-		if ctx.Err() != nil && attempt.Outcome != diagnoseOutcomeConnected {
+		// Ctrl-C로 끊긴 시도는 대상의 응답이 아니므로 세지 않는다. 연결 뒤 감시가 끊긴 시도도 연결이 유지됐는지 모른다.
+		if ctx.Err() != nil && (attempt.Outcome != diagnoseOutcomeConnected || attempt.EarlyClose.cut()) {
 			break
 		}
 		attempts = append(attempts, attempt)

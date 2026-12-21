@@ -256,7 +256,9 @@ func topServeGroupHosts(flags *topServeGroupFlags, stderr io.Writer) (string, []
 // topServeGroupProbeScript는 원격 셸의 PATH에서 edc를 찾고 그 버전과 설정 디렉터리를 줄마다 하나씩 낸다.
 // 대화형 셸의 alias나 함수가 아니라 실행 파일을 찾으려고 sh로 PATH를 직접 훑는다. service는 이 절대 경로를 실행한다.
 // 설정 디렉터리는 edc의 configPath와 같은 규칙이다: XDG_CONFIG_HOME, 없으면 ~/.config 아래의 edc.
+// PATH에 없으면 install.sh의 기본 위치인 ~/.local/bin과 /usr/local/bin을 차례로 본다.
 const topServeGroupProbeScript = `p=; IFS=:; for d in $PATH; do if [ -f "$d/edc" ] && [ -x "$d/edc" ]; then p="$d/edc"; break; fi; done; ` +
+	`if [ -z "$p" ]; then for c in "$HOME/.local/bin/edc" /usr/local/bin/edc; do if [ -f "$c" ] && [ -x "$c" ]; then p="$c"; break; fi; done; fi; ` +
 	`printf 'path=%s\n' "$p"; if [ -n "$p" ]; then printf 'version=%s\n' "$("$p" version 2>/dev/null)"; fi; ` +
 	`printf 'config=%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/edc"`
 
@@ -284,6 +286,13 @@ func topServeGroupProbe(ctx context.Context, remote topServeGroupRemote, hosts [
 				row.action = topServeGroupActionSkip
 			case result.State == topGroupStateAuth:
 				row.detail = T("topserve.install.group.detail.token_replace")
+			// TLS로 돌거나 다른 판의 serve는 http 요청에 400이나 다른 schema로 답한다. 묻지 않고 기본 옵션으로 덮어쓰지 않는다.
+			case result.State == topGroupStateInvalid || result.State == topGroupStateSchema:
+				if reinstall {
+					row.detail = T("topserve.install.group.detail.rewrite")
+				} else {
+					row.action, row.detail = topServeGroupActionBlocked, T("topserve.install.group.detail.differs", result.State)
+				}
 			}
 		}
 		rows[index] = row
@@ -374,13 +383,20 @@ func topServeGroupInstall(ctx context.Context, remote topServeGroupRemote, rows 
 			row.result, row.detail = topServeGroupFailed, T("topserve.install.group.detail.mkdir", row.configDir, topServeGroupCaptureDetail(mkdir))
 			return
 		}
-		upload := remote.upload(ctx, row.target, options.tokenFile, row.tokenPath(), "0600", topServeGroupUploadTimeout)
+		// 임시 이름으로 올린 뒤 바꾼다. 이 머신이 그룹에 들어 있으면 원본과 대상이 같은 파일이라, 바로 덮어쓰면 token이 잘릴 수 있다.
+		temporary := row.tokenPath() + ".upload"
+		upload := remote.upload(ctx, row.target, options.tokenFile, temporary, "0600", topServeGroupUploadTimeout)
 		if upload.Err != nil {
 			detail := cleanFirstLine(upload.Output)
 			if detail == "" {
 				detail = upload.Err.Error()
 			}
 			row.result, row.detail = topServeGroupFailed, T("topserve.install.group.detail.upload", detail)
+			return
+		}
+		move := remote.capture(ctx, row.target, "mv -f "+quoteRemoteShell(temporary)+" "+quoteRemoteShell(row.tokenPath()), topServeGroupProbeTimeout)
+		if move.Err != nil {
+			row.result, row.detail = topServeGroupFailed, T("topserve.install.group.detail.upload", topServeGroupCaptureDetail(move))
 			return
 		}
 		command := quoteRemoteShell(row.edcPath) + " top serve install --yes --token-file " + quoteRemoteShell(row.tokenPath()) + forwarded.String()
@@ -395,6 +411,10 @@ func topServeGroupInstall(ctx context.Context, remote topServeGroupRemote, rows 
 			result = remote.fetch(ctx, row.host, token, port)
 		}
 		row.result, row.detail = result.State, result.Detail
+		// install은 service가 돌고 port가 열린 것을 확인하고 끝났다. 여기서 못 읽으면 이 머신에서 그 주소에 닿지 않는 것이다.
+		if result.State != topGroupStateOK {
+			row.detail = T("topserve.install.group.detail.unverified", strings.TrimSpace(result.State+" "+result.Detail))
+		}
 	})
 }
 

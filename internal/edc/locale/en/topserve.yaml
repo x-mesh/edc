@@ -76,6 +76,9 @@ topserve:
         mkdir: "could not create %s: %s"
         upload: "token upload failed: %s"
         install: "install failed: %s"
+        rewrite: "the existing service file is written again with these options"
+        differs: "serve answers as %s, so it may run with TLS or another edc. Select the host with --host to install again."
+        unverified: "installed, but this machine could not read it: %s"
       error:
         option: "%s takes a path on this machine, so --group does not accept it"
         name: "--name with --group needs exactly one host; select it with --host"

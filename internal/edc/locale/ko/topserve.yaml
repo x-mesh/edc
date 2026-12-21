@@ -76,6 +76,9 @@ topserve:
         mkdir: "%s를 만들지 못했습니다: %s"
         upload: "token 업로드 실패: %s"
         install: "install 실패: %s"
+        rewrite: "기존 service 파일을 이 옵션으로 다시 씁니다"
+        differs: "serve가 %s로 답합니다. TLS나 다른 edc로 돌 수 있습니다. 다시 설치하려면 --host로 고르세요."
+        unverified: "설치했지만 이 머신에서 읽지 못했습니다: %s"
       error:
         option: "%s는 이 머신의 경로를 받으므로 --group과 함께 쓸 수 없습니다"
         name: "--group과 --name을 함께 쓰려면 호스트가 하나여야 합니다. --host로 고르세요"

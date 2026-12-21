@@ -182,16 +182,17 @@ func TestTopServeInstallGroupUploadsInstallsAndVerifies(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code = %d\n%s", code, stdout)
 	}
-	if got := fake.uploads["root@alpha"]; len(got) != 1 || got[0] != tokenPath+" -> /root/.config/edc/top-serve.token 0600" {
+	if got := fake.uploads["root@alpha"]; len(got) != 1 || got[0] != tokenPath+" -> /root/.config/edc/top-serve.token.upload 0600" {
 		t.Fatalf("uploads = %v", got)
 	}
 	commands := fake.commands["root@alpha"]
-	if len(commands) != 3 || commands[1] != "(umask 077 && mkdir -p '/root/.config/edc')" {
+	if len(commands) != 4 || commands[1] != "(umask 077 && mkdir -p '/root/.config/edc')" ||
+		commands[2] != "mv -f '/root/.config/edc/top-serve.token.upload' '/root/.config/edc/top-serve.token'" {
 		t.Fatalf("commands = %q", commands)
 	}
 	want := "'/root/.local/bin/edc' top serve install --yes --token-file '/root/.config/edc/top-serve.token' --retain '3d'"
-	if commands[2] != want {
-		t.Fatalf("install = %q, want %q", commands[2], want)
+	if commands[3] != want {
+		t.Fatalf("install = %q, want %q", commands[3], want)
 	}
 	// --retain을 주면 다시 설치하려는 뜻이므로 이미 답하는 beta에도 설치한다.
 	if len(fake.uploads["beta"]) != 1 {
@@ -293,5 +294,43 @@ func TestTopServeInstallGroupNameWithOneHost(t *testing.T) {
 	commands := fake.commands["root@alpha"]
 	if !strings.HasSuffix(commands[len(commands)-1], " --name 'web 1'") {
 		t.Fatalf("install = %q", commands[len(commands)-1])
+	}
+}
+
+func TestTopServeGroupProbeKeepsAServeThatAnswersDifferently(t *testing.T) {
+	fake := newTopServeGroupFake()
+	fake.probe["beta"] = topServeGroupProbeOutput("/b/edc", "0.114.2", "/b/.config/edc")
+	hosts := []remoteHost{{Name: "beta"}}
+	for _, state := range []string{topGroupStateInvalid, topGroupStateSchema} {
+		fake.serve["beta"] = []string{state}
+		if rows := topServeGroupProbe(context.Background(), fake.remote(), hosts, 1, "token", 9797, false); rows[0].action != topServeGroupActionBlocked {
+			t.Fatalf("%s action = %q, want blocked", state, rows[0].action)
+		}
+		fake.serve["beta"] = []string{state}
+		if rows := topServeGroupProbe(context.Background(), fake.remote(), hosts, 1, "token", 9797, true); rows[0].action != topServeGroupActionInstall {
+			t.Fatalf("%s with reinstall action = %q, want install", state, rows[0].action)
+		}
+	}
+}
+
+func TestTopServeInstallGroupSeparatesAnUnverifiedInstall(t *testing.T) {
+	fake := newTopServeGroupFake()
+	fake.probe["root@alpha"] = topServeGroupProbeOutput("/root/.local/bin/edc", "0.114.2", "/root/.config/edc")
+	host, stdout, _ := (&topServeFakeHost{}).host(t, "darwin")
+	host.remote = fake.remote()
+	_, args := topServeGroupSetup(t, "hosts:\n  - name: alpha\n    target: root@alpha\ngroups:\n  lab: [alpha]\n")
+
+	if code := runTopServeInstall(append(args, "--yes"), host); code != 1 {
+		t.Fatalf("code = %d, want 1\n%s", code, stdout)
+	}
+	if !strings.Contains(stdout.String(), T("topserve.install.group.detail.unverified", topGroupStateDown)) {
+		t.Fatalf("result does not separate the unverified install:\n%s", stdout)
+	}
+}
+
+func TestTopServeGroupFlagsStayOnInstall(t *testing.T) {
+	host, _, _ := (&topServeFakeHost{}).host(t, "darwin")
+	if code := runTopServeUninstall([]string{"--group", "lab"}, host); code != 2 {
+		t.Fatalf("uninstall --group code = %d, want 2", code)
 	}
 }

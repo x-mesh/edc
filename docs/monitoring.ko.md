@@ -417,9 +417,9 @@ edc top serve install --group lab --host web-3   # 이 호스트만
 
 edc는 호스트마다 다음 순서로 진행합니다.
 
-1. 원격 셸의 `PATH`에서 `edc`를 찾고, 그 버전과 설정 디렉터리를 읽습니다. service는 이 절대 경로를 실행합니다.
+1. 원격 셸의 `PATH`에서 `edc`를 찾고, 없으면 `~/.local/bin`과 `/usr/local/bin`을 봅니다. 찾은 edc의 버전과 설정 디렉터리를 읽습니다. service는 이 절대 경로를 실행합니다.
 2. 내 token으로 `/v1/sample`을 읽습니다. serve가 답하면 그 호스트는 건너뜁니다.
-3. 설정 디렉터리가 없으면 권한 0700으로 만들고, 내 token 파일을 그 안의 `top-serve.token`에 권한 0600으로 복사합니다.
+3. 설정 디렉터리가 없으면 권한 0700으로 만들고, 내 token 파일을 권한 0600의 임시 이름으로 복사한 뒤 그 안의 `top-serve.token`으로 옮깁니다.
 4. 호스트에서 `edc top serve install --yes`를 실행합니다. systemd와 launchd 중 무엇을 쓸지는 원격 edc가 정합니다.
 5. `/v1/sample`을 다시 읽고 호스트마다 한 줄로 결과를 보여 줍니다.
 
@@ -427,6 +427,8 @@ edc는 호스트마다 다음 순서로 진행합니다.
 - `--token-file`은 내 머신의 token 파일입니다. 기본값은 `edc top --group`이 읽는 파일과 같습니다.
 - serve가 이미 내 token으로 답하는 호스트는 건너뜁니다. `--host`나 serve 옵션을 주면 고른 호스트에 다시 설치합니다.
 - serve가 `unauthorized`로 답하면 다른 token으로 돌고 있는 것이므로 token을 바꿉니다.
+- serve가 `invalid`나 `schema_mismatch`로 답하면 TLS나 다른 edc로 돌고 있을 수 있습니다. 이 serve는 바꾸지 않고 할 일을 `불가`로 둡니다. 다시 설치하려면 `--host`로 고르세요. 그러면 새 service 파일이 기존 파일을 대신합니다.
+- 원격 install은 성공했지만 내 머신에서 `/v1/sample`을 읽지 못하면 결과 줄에 그렇게 나옵니다. inventory의 주소, `--listen`, 방화벽을 확인하세요. 이런 호스트에는 실행할 때마다 다시 설치합니다.
 - `--listen`, `--interval`, `--record-interval`, `--record-top`, `--retain`은 원격 install에 넘깁니다. `--name`은 호스트가 하나일 때만 씁니다.
 - `--tls-cert`, `--tls-key`, `-w <경로>`는 원격 호스트의 파일을 가리키므로 `--group`과 함께 쓸 수 없습니다.
 - Linux에서는 SSH 사용자가 root여야 하고, macOS에서는 사용자가 로그인해 있어야 합니다.

@@ -76,6 +76,9 @@ topserve:
         mkdir: "%s を作成できませんでした: %s"
         upload: "token のアップロードに失敗しました: %s"
         install: "install に失敗しました: %s"
+        rewrite: "既存の service ファイルをこのオプションで書き直します"
+        differs: "serve が %s で応答します。TLS や別の edc で動いている可能性があります。再インストールするには --host で選んでください。"
+        unverified: "インストールしましたが、このマシンから読めませんでした: %s"
       error:
         option: "%s はこのマシンのパスを受け取るため、--group と一緒に使えません"
         name: "--group と --name を一緒に使うにはホストが 1 台である必要があります。--host で選んでください"

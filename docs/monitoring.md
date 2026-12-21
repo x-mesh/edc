@@ -451,9 +451,9 @@ edc top serve install --group lab --host web-3   # only this host
 
 For each host, edc does these steps:
 
-1. It finds `edc` in the `PATH` of the remote shell and reads its version and its config directory. The service runs this absolute path.
+1. It finds `edc` in the `PATH` of the remote shell, then in `~/.local/bin` and `/usr/local/bin`. It reads the version and the config directory of that edc. The service runs this absolute path.
 2. It reads `/v1/sample` with your token. If serve answers, edc skips the host.
-3. It creates the config directory with mode 0700 if it is not there. Then it copies your token file to `top-serve.token` in that directory with mode 0600.
+3. It creates the config directory with mode 0700 if it is not there. Then it copies your token file to a temporary name with mode 0600 and moves it to `top-serve.token` in that directory.
 4. It runs `edc top serve install --yes` on the host. The remote edc selects systemd or launchd.
 5. It reads `/v1/sample` again and shows one row for each host.
 
@@ -461,6 +461,8 @@ For each host, edc does these steps:
 - `--token-file` names the token file on your machine. The default is the same file that `edc top --group` reads.
 - edc skips a host whose serve answers with your token. If you give `--host` or a serve option, edc installs on the selected hosts again.
 - If serve answers `unauthorized`, it uses another token. edc replaces that token.
+- If serve answers `invalid` or `schema_mismatch`, it can run with TLS or another edc. edc does not replace it, and the action is `blocked`. Select the host with `--host` to install again. The new service file then replaces the old one.
+- If the remote install succeeds but your machine cannot read `/v1/sample`, the result row says so. Check the address in the inventory, `--listen`, and the firewall. Each run installs on such a host again.
 - `--listen`, `--interval`, `--record-interval`, `--record-top`, and `--retain` go to the remote install. `--name` needs exactly one host.
 - `--tls-cert`, `--tls-key`, and `-w <path>` name files on the remote host, so `--group` refuses them.
 - On Linux, the SSH user must be root. On macOS, the user must be logged in.

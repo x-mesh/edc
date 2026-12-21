@@ -3,6 +3,7 @@ package edc
 import (
 	"context"
 	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -333,5 +334,92 @@ func TestTCPCheckCountOrIntervalImpliesDiagnose(t *testing.T) {
 		if hasValueFlag(args, "count") {
 			t.Errorf("%v: detected", args)
 		}
+	}
+}
+
+func TestTCPCheckShortFlagsBecomeLongNames(t *testing.T) {
+	got := tcpCheckLongFlags([]string{"-c", "3", "-i=1", "--t", "2", "-v", "--count=4", "host:80", "--", "-c"})
+	want := []string{"--count", "3", "--interval=1", "--timeout", "2", "-v", "--count=4", "host:80", "--", "-c"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestTCPDiagnoseRepeatsForeverOnlyForAnIntervalWithoutCount(t *testing.T) {
+	for _, test := range []struct {
+		given      []string
+		peer, json string
+		forever    bool
+	}{
+		{given: []string{"interval"}, forever: true},
+		{given: []string{"interval", "timeout"}, forever: true},
+		{given: []string{"interval", "count"}},
+		{given: []string{"count"}},
+		{given: []string{"diagnose"}},
+		{given: []string{"interval", "diagnose"}},
+		{given: []string{"interval"}, peer: "host"},
+		{given: []string{"interval"}, json: "-"},
+	} {
+		given := map[string]bool{}
+		for _, name := range test.given {
+			given[name] = true
+		}
+		if got := tcpDiagnoseRepeatsForever(given, test.peer, test.json); got != test.forever {
+			t.Errorf("%v peer=%q json=%q: got %v", test.given, test.peer, test.json, got)
+		}
+	}
+}
+
+// 횟수 없는 반복은 기본 횟수를 넘겨 계속 시도하고, Ctrl-C로 끝나도 취소(4)가 아니라 결과로 끝난다.
+func TestTCPDiagnoseWithoutCountRepeatsUntilCancelled(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			connection.Close()
+		}
+	}()
+	address := listener.Addr().String()
+	host, port, _ := net.SplitHostPort(address)
+	target := diagnoseTarget{input: address, host: host, port: port, address: address}
+	options := tcpDiagnoseOptions{common: commonOptions{timeout: time.Second}, interval: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var labels []string
+	result := diagnoseTCP(ctx, target, options, func(row Result) {
+		if strings.HasPrefix(row.Probe, "attempt") {
+			labels = append(labels, row.Probe)
+			if len(labels) == tcpDiagnoseDefaultCount+2 {
+				cancel()
+			}
+		}
+	})
+	if len(labels) != tcpDiagnoseDefaultCount+2 || labels[0] != "attempt 1" || labels[len(labels)-1] != "attempt 7" {
+		t.Fatalf("labels = %v", labels)
+	}
+	if result.Status != StatusPass {
+		t.Fatalf("status = %s: %s", result.Status, result.Summary)
+	}
+	output := filepath.Join(t.TempDir(), "report.json")
+	options.common.jsonPath = output
+	report := buildReport("test", time.Now(), nil, []Result{result}, false)
+	if code := finishTCPDiagnose(ctx, options, report, false, nil); code != 0 {
+		t.Fatalf("exit %d after Ctrl-C", code)
+	}
+	options.count = tcpDiagnoseDefaultCount
+	if code := finishTCPDiagnose(ctx, options, report, false, nil); code != 4 {
+		t.Fatalf("a counted run cancelled by Ctrl-C exited %d", code)
+	}
+	options.count = 0
+	none := diagnoseTCP(ctx, target, options, func(Result) {})
+	if code := finishTCPDiagnose(ctx, options, buildReport("test", time.Now(), nil, []Result{none}, false), false, nil); code != 4 {
+		t.Fatalf("Ctrl-C before any attempt finished exited %d", code)
 	}
 }

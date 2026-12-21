@@ -52,6 +52,15 @@ edc tcp check -w=5m 10.0.0.9:5432   # 5분 뒤 멈춤
 
 `-w`는 1초마다 다시 시도하고, 시도 한 번은 `--timeout`(기본 3s)까지만 기다립니다. 그래서 SYN을 버리는 대상도 15초에 한 번이 아니라 3초마다 시도합니다. 터미널에서는 한 줄에 기다린 시간, 시도 번호, 마지막 원인을 고쳐 씁니다. pipe나 `--json`에서는 원인이 바뀔 때만 stderr에 한 줄 씁니다. 끝나면 마지막 시도를 보통 check처럼 출력하고, 기다린 시간과 시도 번호를 붙입니다. 종료 코드는 연결되면 `0`, 시간이 지나면 `1`, Ctrl-C면 `4`입니다. 시간 제한은 `=`로 붙여 씁니다. `-w 5m`으로 띄어 쓰면 `5m`이 두 번째 대상으로 읽히므로 edc가 `-w=5m`로 쓰라고 알립니다. `edc alias`는 `edc tcp check -w`를 `etw`로 줄여 줍니다.
 
+`ping`처럼 port를 계속 지켜보려면 `-i`를 씁니다:
+
+```bash
+edc tcp check -i 1 10.0.0.9:80          # Ctrl-C를 누를 때까지 1초마다 연결
+edc tcp check -i 1 -c 60 -t 2 10.0.0.9:80   # 60번 시도, 시도마다 2초 제한
+```
+
+`-i`, `-c`, `-t`는 `--interval`, `--count`, `--timeout`의 짧은 이름입니다. 단위 없는 숫자는 초로 읽으므로 `-i 1`은 1초입니다. `-c` 없이 `-i`만 주면 Ctrl-C를 누를 때까지 연결합니다. 그때 edc는 판정을 출력하고, 종료 코드는 `4`가 아니라 판정에 따릅니다. `--diagnose`, `--peer`, `--json`은 `-c`가 없으면 5번 시도하므로 실행이 항상 끝납니다. `-i`와 `-c`는 check를 다음 절의 `--diagnose`로 실행합니다. `-c`가 없는 실행은 시도마다 한 줄을 출력하고 live 화면을 쓰지 않습니다.
+
 `tcp check`는 연결한 뒤 그 port의 프로토콜도 판별해 probe 이름 다음 열에 보여 줍니다.
 
 ```text
@@ -262,7 +271,7 @@ edc tcp check --diagnose example.internal:443
 sudo edc tcp check --diagnose --count 10 --interval 2s --timeout 5s 10.0.0.9:5432
 ```
 
-먼저 경로(interface, gateway, source 주소)를 보여 주고, 연결을 `--count`번(기본 5) 시도하며 시도마다 한 줄을 출력합니다. `--timeout`은 시도 하나의 connect 제한이고, `--interval`은 시도가 끝난 뒤 기다리는 시간(기본 1s)입니다. 전체 시간은 count×timeout에 간격과 추적 시작 시간(약 2초)을 더한 값을 넘지 않습니다.
+먼저 경로(interface, gateway, source 주소)를 보여 주고, 연결을 `--count`번(기본 5, `--diagnose -i`에 `-c`가 없어도 5) 시도하며 시도마다 한 줄을 출력합니다. `--timeout`은 시도 하나의 connect 제한이고, `--interval`은 시도가 끝난 뒤 기다리는 시간(기본 1s)입니다. 전체 시간은 count×timeout에 간격과 추적 시작 시간(약 2초)을 더한 값을 넘지 않습니다.
 
 Linux에서 root로 실행하면 이 흐름의 TCP 이벤트와 kernel drop을 함께 추적합니다. 시도마다 SYN 재전송, RST, RTT, drop을 세고, 추적 중에는 시도마다 300ms를 더 기다립니다. macOS이거나 root가 아니면 추적을 건너뛰고 연결 phase만으로 판정하며, 경고로 그 사실을 알립니다.
 

@@ -504,14 +504,16 @@ func TestQualityNativeDeadlinePartial(t *testing.T) {
 func TestQualityNativeTimeoutSetsRunLength(t *testing.T) {
 	engine := newQualityTestEngine(t, qualityTestServerOptions{http2: true, slurpBounded: true})
 	engine.params.MaxRun, engine.params.SDT = qualityTestShortMaxRun, 0
-	// 기본값처럼 작업자를 기다리는 시간을 마무리 여유보다 짧게 둔다. 길면 바쁜 runner에서 작업자가 늦게 멈출 때
-	// 바깥 제한을 넘겨, 끝까지 잰 실행이 일찍 멈춘 것(warn)으로 판정된다.
-	engine.params.ShutdownGrace = qualityTestReserve / 2
+	// 바깥 제한을 넘기면 끝까지 잰 실행도 일찍 멈춘 것(warn)이 된다. 바쁜 macOS runner에서는 마지막 interval의 연결 추가와
+	// 작업자 정리가 100ms 여유를 넘겼으므로, 기본값(여유 2s, 정리 1s)처럼 정리 시간을 여유보다 짧게 두고 여유를 넉넉히 준다.
+	// 실행은 여전히 MaxRun(100ms)보다 훨씬 길어서, MaxRun이 제한 있는 실행을 자르지 않는지 확인할 수 있다.
+	reserve := 3 * qualityTestReserve
+	engine.params.FinalizeReserve, engine.params.ShutdownGrace = reserve, qualityTestReserve/2
 	ctx, cancel := context.WithTimeout(context.Background(), qualityTestLongDeadline)
 	defer cancel()
 	started := time.Now()
 	result := runQualityTestEngine(t, engine, ctx)
-	if elapsed := time.Since(started); elapsed < qualityTestLongDeadline-qualityTestReserve-qualityTestInterval {
+	if elapsed := time.Since(started); elapsed < qualityTestLongDeadline-reserve-qualityTestInterval {
 		t.Fatalf("Run stopped after %s; MaxRun capped a run that had a deadline", elapsed)
 	}
 	if result.Status != StatusPass {

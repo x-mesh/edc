@@ -66,12 +66,13 @@ command:
       parallel: "scan: 同時に開く接続数 (既定 32、最大 256)"
     notes:
       - "接続できないと phase と cause を残し、exit code 1 を返します。"
+      - "接続後、データを送らずに最大 300ms 待ちます。その間に相手が先に閉じると closed_early で失敗します: proxy、VPN、SSH redirector はどの port でも handshake を代わりに受けられます。"
       - "--diagnose のイベント追跡は Linux で root として実行したときだけ行います。それ以外は接続だけを繰り返し、追跡は skip です。"
       - "expect はすべての interface でこのホストに届いた SYN と、ホストが返した SYN-ACK や RST を数えます (Linux, root)。"
       - "expect は packet header だけを読み、payload は残しません。"
       - "scan は port ごとに 1 回接続します。open は handshake 成功、refused は RST、no reply は 2s 以内に応答なしで、closed と同じではありません。"
       - "scan は --timeout を scan 全体の予算として使います (既定 60s)。確認できなかった port は not scanned として残します。"
-      - "--diagnose は追跡中、試行ごとに 300ms 待つため、試行間隔はそれより短くなりません。"
+      - "接続した試行は相手が閉じるかを最大 300ms 見守り、--diagnose は追跡中さらに 300ms 待つため、試行間隔はそれより短くなりません。"
       - "IPsec transport mode では expect は復号した SYN を見られず、kernel の drop 理由で判定します。"
       - "-w はポートが接続を受け付けるまで待ってから check の結果を出力します。時間制限は -w=5m のように = で付けて書きます。Ctrl-C で止めると終了コード 4 です。"
   tls:

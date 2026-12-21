@@ -225,11 +225,11 @@ func peerSSHHost(name string) string {
 }
 
 // peerExpectDuration은 원격 expect의 --duration이다. 보통은 입력을 닫아 먼저 끝내므로 이 값은 연결이 끊긴 채 남은
-// 원격 process를 끝내는 안전장치다. header 대기, 경로 조회, trace 시작, 시도마다의 connect 제한과 settle, 시도 사이
+// 원격 process를 끝내는 안전장치다. header 대기, 경로 조회, trace 시작, 시도마다의 connect 제한과 조기 종료 관찰, settle, 시도 사이
 // 간격을 모두 담고 초 단위로 올린다.
 func peerExpectDuration(options tcpDiagnoseOptions) time.Duration {
 	count := time.Duration(options.count)
-	total := count*(options.common.timeout+tcpDiagnoseSettle) + (count-1)*options.interval +
+	total := count*(options.common.timeout+tcpEarlyCloseWindow+tcpDiagnoseSettle) + (count-1)*options.interval +
 		options.common.timeout + peerHeaderWait + peerTraceAllowance + peerDurationMargin
 	total = (total + time.Second - 1).Truncate(time.Second)
 	return min(total, expectMaxDuration)

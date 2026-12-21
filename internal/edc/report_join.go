@@ -286,6 +286,18 @@ func joinSegment(clientVerdict, clientBasis, targetVerdict string) (segment, rea
 		default:
 			return joinSegmentInconsistent, "join.reason.mismatch"
 		}
+	case diagnoseVerdictClosedEarly:
+		switch targetVerdict {
+		case expectVerdictCompleted:
+			return joinSegmentTargetHost, "join.reason.closed_by_target"
+		case expectVerdictRST:
+			// 대상은 거부했는데 client는 handshake를 받았다. 경로 위의 proxy가 대신 받고 뒤쪽 실패를 FIN이나 RST로만 알렸다.
+			return joinSegmentTargetHost, "join.reason.rst_behind_proxy"
+		case expectVerdictNoSYN:
+			return joinSegmentBetweenHosts, "join.reason.answered_on_path"
+		default:
+			return joinSegmentInconsistent, "join.reason.mismatch"
+		}
 	case diagnoseVerdictDegraded:
 		if targetVerdict == expectVerdictCompleted {
 			return joinSegmentPathQuality, ""
@@ -587,7 +599,8 @@ func extractJoinTarget(metrics map[string]interface{}) (joinTarget, []expectSour
 // joinClientReached는 client가 한 번이라도 연결된 판정이다. 이때 대상이 client 출발지를 못 봤다면 SYN이 안 온 것이 아니라
 // 경로의 NAT가 출발지를 바꾼 것이므로, 다른 출발지의 결과를 그대로 쓰고 경고만 남긴다.
 func joinClientReached(verdict string) bool {
-	return verdict == diagnoseVerdictConnected || verdict == diagnoseVerdictDegraded || verdict == diagnoseVerdictIntermittent
+	return verdict == diagnoseVerdictConnected || verdict == diagnoseVerdictDegraded || verdict == diagnoseVerdictIntermittent ||
+		verdict == diagnoseVerdictClosedEarly
 }
 
 func joinMatchSource(target joinTarget, sources []expectSource, clientSource string, clientReached bool) joinTarget {

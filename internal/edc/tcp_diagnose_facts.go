@@ -21,6 +21,7 @@ const (
 	diagnoseOutcomeOther     = "other"
 
 	diagnoseVerdictConnected    = "connected"
+	diagnoseVerdictClosedEarly  = "closed_early"
 	diagnoseVerdictDegraded     = "degraded"
 	diagnoseVerdictIntermittent = "intermittent"
 	diagnoseVerdictLocalDrop    = "local_drop"
@@ -56,8 +57,12 @@ type diagnoseAttempt struct {
 	Drops          map[string]int
 	// OtherDrops는 흐름을 막지 않는 drop이다. 판정에는 쓰지 않고 JSON에만 남긴다.
 	OtherDrops map[string]int
+	// EarlyClose는 연결된 시도를 상대가 데이터 없이 바로 닫았는지다. 연결이 실패한 시도는 비어 있다.
+	EarlyClose tcpEarlyClose
 	// elapsed는 화면에 쓰는 connect 시간이다. loopback과 LAN은 1ms보다 짧아 ConnectMS로는 0으로 보인다.
 	elapsed time.Duration
+	// held는 연결 뒤 조기 종료를 지켜본 시간이다. 시도 간격에서 뺀다.
+	held time.Duration
 }
 
 func (attempt diagnoseAttempt) dropCount() int {
@@ -331,6 +336,10 @@ type diagnoseTotals struct {
 	Drops          map[string]int
 	OtherDrops     map[string]int
 	SlowConnects   int
+	ClosedFIN      int
+	ClosedRST      int
+	// ClosedAfter는 조기 종료된 시도 중 가장 늦게 닫힌 시간이다.
+	ClosedAfter time.Duration
 }
 
 func (facts diagnoseFacts) totals() diagnoseTotals {
@@ -341,6 +350,15 @@ func (facts diagnoseFacts) totals() diagnoseTotals {
 			totals.Connected++
 			if time.Duration(attempt.ConnectMS)*time.Millisecond > diagnoseSlowConnect {
 				totals.SlowConnects++
+			}
+			switch attempt.EarlyClose.Kind {
+			case tcpEarlyCloseFIN:
+				totals.ClosedFIN++
+			case tcpEarlyCloseRST:
+				totals.ClosedRST++
+			}
+			if attempt.EarlyClose.After > totals.ClosedAfter {
+				totals.ClosedAfter = attempt.EarlyClose.After
 			}
 		case diagnoseOutcomeRefused:
 			totals.Refused++
@@ -362,6 +380,8 @@ func (facts diagnoseFacts) totals() diagnoseTotals {
 	}
 	return totals
 }
+
+func (totals diagnoseTotals) closedEarly() int { return totals.ClosedFIN + totals.ClosedRST }
 
 func (totals diagnoseTotals) dropCount() int {
 	total := 0
@@ -390,8 +410,9 @@ func (facts diagnoseFacts) basis() string {
 	}
 }
 
-// diagnoseVerdict는 관찰 표를 순서대로 적용한다. 이 host의 drop이 가장 구체적인 원인이라 먼저 보고, 모두 연결된 경우,
-// 일부만 연결된 경우, 하나도 연결되지 않은 경우의 RST, 무응답, 그 밖의 오류 순으로 본다.
+// diagnoseVerdict는 관찰 표를 순서대로 적용한다. 이 host의 drop이 가장 구체적인 원인이라 먼저 보고, 연결 직후 닫힌 경우,
+// 모두 연결된 경우, 일부만 연결된 경우, 하나도 연결되지 않은 경우의 RST, 무응답, 그 밖의 오류 순으로 본다. 연결 직후 닫힌
+// 시도는 handshake를 다른 무언가가 받았을 수 있어 연결로 믿지 않으므로, 연결 판정보다 먼저 본다.
 func diagnoseVerdict(facts diagnoseFacts) (string, Status) {
 	totals := facts.totals()
 	attempts := len(facts.attempts)
@@ -406,6 +427,11 @@ func diagnoseVerdict(facts diagnoseFacts) (string, Status) {
 		return diagnoseVerdictNoAttempt, StatusSkip
 	case totals.dropCount() > 0:
 		return failed(diagnoseVerdictLocalDrop)
+	case totals.closedEarly() > 0:
+		if totals.Connected > totals.closedEarly() {
+			return diagnoseVerdictClosedEarly, StatusWarn
+		}
+		return diagnoseVerdictClosedEarly, StatusFail
 	case totals.Connected == attempts:
 		if totals.SYNRetransmits > 0 || totals.Retransmits > 0 || totals.SlowConnects > 0 {
 			return diagnoseVerdictDegraded, StatusWarn
@@ -472,7 +498,7 @@ func diagnoseNext(code string, target diagnoseTarget, totals diagnoseTotals) str
 			return "sudo nft list ruleset"
 		}
 		return "sudo edc trace drop --reason " + reason
-	case diagnoseVerdictRefused:
+	case diagnoseVerdictRefused, diagnoseVerdictClosedEarly:
 		return onTarget("edc listen --tcp")
 	case diagnoseVerdictUnreachable:
 		return "edc net trace " + target.host
@@ -505,6 +531,9 @@ func diagnoseVerdictMessage(code string, facts diagnoseFacts, totals diagnoseTot
 		return T("diagnose.verdict.intermittent", totals.Connected, attempts, diagnoseFailureText(totals))
 	case diagnoseVerdictLocalDrop:
 		return T("diagnose.verdict.local_drop", diagnoseDropText(totals.Drops))
+	case diagnoseVerdictClosedEarly:
+		after := tcpEarlyClose{After: totals.ClosedAfter}.afterText()
+		return T("diagnose.verdict.closed_early", totals.closedEarly(), attempts, tcpEarlyCloseCounts(totals.ClosedFIN, totals.ClosedRST), after)
 	case diagnoseVerdictRefused:
 		return T("diagnose.verdict.refused", totals.Refused, attempts)
 	case diagnoseVerdictNoReply:
@@ -574,6 +603,9 @@ func diagnoseAttemptSummary(attempt diagnoseAttempt, timeout time.Duration, trac
 	switch attempt.Outcome {
 	case diagnoseOutcomeConnected:
 		parts = append(parts, T("diagnose.attempt.connected", elapsed))
+		if attempt.EarlyClose.closed() {
+			parts = append(parts, T("diagnose.attempt.closed_early", attempt.EarlyClose.kindText(), attempt.EarlyClose.afterText()))
+		}
 	case diagnoseOutcomeRefused:
 		parts = append(parts, T("diagnose.attempt.refused", elapsed))
 	case diagnoseOutcomeTimeout:
@@ -619,7 +651,7 @@ func diagnoseAttemptStatus(attempt diagnoseAttempt) Status {
 	switch {
 	case attempt.Outcome != diagnoseOutcomeConnected:
 		return StatusFail
-	case attempt.SYNRetransmits > 0 || attempt.Retransmits > 0 || attempt.dropCount() > 0 ||
+	case attempt.EarlyClose.closed() || attempt.SYNRetransmits > 0 || attempt.Retransmits > 0 || attempt.dropCount() > 0 ||
 		time.Duration(attempt.ConnectMS)*time.Millisecond > diagnoseSlowConnect:
 		return StatusWarn
 	default:
@@ -639,6 +671,9 @@ func diagnoseMetrics(facts diagnoseFacts, totals diagnoseTotals) ([]map[string]i
 		item := map[string]interface{}{"index": attempt.Index, "outcome": attempt.Outcome, "connect_ms": attempt.ConnectMS, "local_port": attempt.LocalPort}
 		if attempt.Phase != "" {
 			item["phase"], item["cause"] = attempt.Phase, attempt.Cause
+		}
+		if attempt.EarlyClose.closed() {
+			item["closed_early"], item["closed_after_ms"] = attempt.EarlyClose.Kind, attempt.EarlyClose.After.Milliseconds()
 		}
 		if facts.tcpTraced {
 			item["syn_retransmits"], item["retransmits"] = attempt.SYNRetransmits, attempt.Retransmits
@@ -661,6 +696,7 @@ func diagnoseMetrics(facts diagnoseFacts, totals diagnoseTotals) ([]map[string]i
 	}
 	sums := map[string]interface{}{
 		"connected": totals.Connected, "refused": totals.Refused, "timeouts": totals.Timeouts, "other": totals.Other, "slow_connects": totals.SlowConnects,
+		"closed_early": totals.closedEarly(),
 	}
 	if facts.tcpTraced {
 		sums["syn_retransmits"], sums["retransmits"] = totals.SYNRetransmits, totals.Retransmits

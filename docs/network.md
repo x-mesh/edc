@@ -43,6 +43,8 @@ Terminal and JSON output show actual IP addresses by default. Add `--redact` to 
 
 A failed probe shows the phase and the cause in an ERROR block. It returns exit code `1`.
 
+After the handshake, edc waits up to 300ms without sending data. If the far side closes the connection in that time (FIN or RST) before it sends anything, the check fails with `closed_early`. A transparent proxy, a VPN, or an SSH redirector can take the handshake for any port and then close the connection when its own connect to the target fails. So a handshake alone does not prove that the port is open. A server that speaks first, such as SSH, or one that stays silent, passes. A proxy that takes longer than 300ms to give up, for example in front of a port that drops SYNs, still passes. `-w` treats such a close as not ready yet and keeps waiting. `edc doctor` and `edc tcp scan` do not wait for it.
+
 Use `-w` to wait until a port accepts a connection, for example while a server starts:
 
 ```bash
@@ -209,6 +211,9 @@ When a TCP connection fails across a tunnel or a firewall, run two commands. Run
 | `no_reply` | `synack_no_ack` | The return path: reverse route, reverse selector, or rp_filter on the client side |
 | `no_reply` | `syn_no_reply` or `dropped_unseen` | The target host: host firewall, rp_filter, or a full listen queue |
 | `refused` | `rst` | The target host: no listener, or the host firewall rejects the port |
+| `closed_early` | `completed` | The target host: the service or its access rules close the connection |
+| `closed_early` | `rst` | The target host: no listener. A proxy on the path took the handshake and hid the RST |
+| `closed_early` | `no_syn` | The path between the hosts: a proxy or redirector answered for the target |
 | `local_drop` | any | The client host: its own firewall |
 | `degraded` | `completed` | Path quality: run `edc net mtu` |
 | `connected` | `completed` | The path works. Check TLS and the application next. |
@@ -287,7 +292,7 @@ sudo edc tcp check --diagnose --count 10 --interval 2s --timeout 5s 10.0.0.9:543
 
 The command shows the route first: the interface, the gateway, and the source address. Then it connects `--count` times (default 5, also with `--diagnose -i` and no `-c`). It prints one line for each attempt.
 
-`--timeout` limits each connect attempt. `--interval` sets the wait after each attempt (default 1s). The total time is at most count × timeout plus the intervals and about 2s to start the trace.
+`--timeout` limits each connect attempt. After each connect, edc waits up to 300ms to see whether the far side closes it, as in a single check. `--interval` sets the wait after each attempt (default 1s), and includes this wait. The total time is at most count × (timeout + 300ms) plus the intervals and about 2s to start the trace.
 
 On Linux as root, edc also traces TCP events and kernel drops for this flow. It counts SYN retransmits, resets, RTT, and drops for each attempt. This trace adds a 300ms wait after each attempt. On macOS, or without root, edc skips the trace. Then the verdict uses the connect phases only, and a warning tells you so.
 
@@ -296,13 +301,14 @@ On Linux as root, edc also traces TCP events and kernel drops for this flow. It 
 | `local_drop` | This host dropped packets of the flow. | `sudo nft list ruleset` |
 | `refused` | The connect got an RST at once. | `edc listen --tcp` on the target |
 | `no_reply` | SYNs got no answer, and this host did not drop them. | `edc tcp expect --from <source> <port>` on the target |
+| `closed_early` | The far side closed one or more connections before any data, within 300ms of the handshake. A proxy, VPN, or SSH redirector may have taken the handshake. Fail if no connection stayed open, warn otherwise. | `edc listen --tcp` on the target |
 | `intermittent` | Some attempts connected and some failed. | `edc tcp expect --from <source> <port>` on the target |
 | `degraded` | All attempts connected with retransmits or a slow connect. | `edc net mtu <host>` |
 | `connected` | All attempts connected cleanly. Check TLS and the application next. | TLS ports such as 443: `edc tls check <host:port>`. Ports 80 and 8080: `edc http check http://<host:port>`. Other ports: none |
 
 A firewall on the path can also send the RST. Only drop reasons that block a flow change the verdict, such as `NETFILTER_DROP` and `XFRM_POLICY`. Other drop reasons go to `other_drops`.
 
-`--json` writes one `tcp.diagnose` result. Its metrics include `attempts`, `totals`, `drops`, `trace`, `verdict`, and `basis`. If edc does not trace a value, the key is not in the JSON.
+`--json` writes one `tcp.diagnose` result. Its metrics include `attempts`, `totals`, `drops`, `trace`, `verdict`, and `basis`. An attempt closed early has `closed_early` (`fin` or `rst`) and `closed_after_ms`, and `totals.closed_early` counts them. If edc does not trace a value, the key is not in the JSON.
 
 If you test in a network namespace, use `nsenter --net=/run/netns/<name>`. `ip netns exec` hides tracefs, so edc skips the trace.
 

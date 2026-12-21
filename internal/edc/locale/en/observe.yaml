@@ -243,6 +243,8 @@ observe:
   probe:
     cancelled: "edc cancelled the probe."
     tcp_connected: "%s connected (%s)"
+    tcp_closed_early: "closed by the far side (%s) %s after the handshake, before any data"
+    tcp_closed_early_causes: "Something took the handshake but did not keep the connection: a transparent proxy, VPN, or SSH redirector that failed to reach the target, an LB without a healthy backend, or a service that drops this client"
     peer_ip: "peer %s"
     proxy_peer_ip: "proxy peer %s"
     protocol_facts: "protocol detail"

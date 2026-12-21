@@ -62,7 +62,7 @@ func (options tcpDiagnoseOptions) check() error {
 }
 
 // runTCPDiagnose는 tcp check --diagnose다. --timeout은 시도 하나의 connect 제한이다. 횟수가 정해지면 전체 시간은
-// count×timeout + (count-1)×interval에 trace를 붙이는 시간을 더한 값을 넘지 않는다. --count 없이 --interval만 주면 ping처럼
+// count×(timeout+조기 종료 관찰) + (count-1)×interval에 trace를 붙이는 시간을 더한 값을 넘지 않는다. --count 없이 --interval만 주면 ping처럼
 // Ctrl-C까지 반복한다.
 func runTCPDiagnose(args []string, version string) int {
 	options := tcpDiagnoseOptions{common: configuredCommon(15 * time.Second), count: tcpDiagnoseDefaultCount, interval: tcpDiagnoseDefaultInterval}
@@ -241,10 +241,10 @@ func diagnoseTCP(ctx context.Context, target diagnoseTarget, options tcpDiagnose
 			break
 		}
 		attempts = append(attempts, attempt)
-		waited := time.Duration(0)
+		waited := attempt.held
 		if traced {
-			waited = tcpDiagnoseSettle
-			sleepContext(ctx, waited)
+			sleepContext(ctx, tcpDiagnoseSettle)
+			waited += tcpDiagnoseSettle
 		}
 		current := correlateDiagnoseEvents(attempts, trace.snapshot(), target.address)
 		show(diagnoseAttemptRow(current[len(current)-1], options, trace.tcpTraced()))
@@ -328,6 +328,7 @@ func diagnoseSource(address string) string {
 // diagnoseDial은 tcp check와 같은 dialer로 한 번 연결한다. connect 전에 port 0으로 bind해 local port를 먼저 정하므로,
 // 응답이 없거나 거부된 시도의 SYN, RST, drop event도 port로 이 시도에 붙일 수 있다. port는 connect 전에 trace에 등록해 첫
 // SYN event부터 남긴다.
+// 연결되면 데이터 없이 바로 닫히는지 tcpEarlyCloseWindow 동안 지켜본 뒤 닫는다.
 func diagnoseDial(ctx context.Context, address string, timeout time.Duration, index int, trace *diagnoseTraceRun) diagnoseAttempt {
 	attempt := diagnoseAttempt{Index: index}
 	dialer := &net.Dialer{Control: func(network, _ string, raw syscall.RawConn) error {
@@ -346,6 +347,9 @@ func diagnoseDial(ctx context.Context, address string, timeout time.Duration, in
 		attempt.Phase = classifyNetworkError(err)
 		attempt.Cause = err.Error()
 	} else {
+		watched := time.Now()
+		attempt.EarlyClose = watchTCPEarlyClose(ctx, connection, tcpEarlyCloseWindow)
+		attempt.held = time.Since(watched)
 		connection.Close()
 	}
 	attempt.Outcome = diagnoseOutcome(attempt.Phase)

@@ -8,6 +8,7 @@ diagnose:
     failed: "route lookup failed: %s"
   attempt:
     connected: "connected in %s"
+    closed_early: "closed by the far side (%s) %s later, before any data"
     refused: "refused (RST) in %s"
     timeout: "no answer in %s"
     other: "%s: %s"
@@ -39,6 +40,7 @@ diagnose:
     partial: "The verdict uses part of the event trace: %s"
   verdict:
     connected: "all %d attempts connected without retransmits or delay. The TCP path works. Check the service, the application, or the LB backend next"
+    closed_early: "the far side closed %d of %d attempts right after the handshake, before any data (%s, at most %s after it). Something took the handshake but did not keep the connection: a transparent proxy, VPN, or SSH redirector that failed to reach the target, an LB without a healthy backend, or a service that drops this client"
     degraded: "all %d attempts connected, but with trouble (%s). Suspect tunnel quality, MTU/MSS, or an asymmetric path"
     intermittent: "%d of %d attempts connected (%s). Suspect an LB backend that fails, or a path that changes between attempts"
     local_drop: "this host dropped packets of this flow (%s). Suspect this host first: its firewall for NETFILTER_DROP, otherwise the kernel step that the reason names"

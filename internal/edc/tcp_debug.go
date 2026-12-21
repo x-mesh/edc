@@ -271,18 +271,26 @@ func checkTCPWithProtocol(ctx context.Context, target string, identify identifyF
 		}
 	}
 	connect.connectAt = time.Since(started)
-	var inspect func(net.Conn, time.Duration)
-	if debug.on {
-		inspect = func(connection net.Conn, duration time.Duration) {
+	var early tcpEarlyClose
+	inspect := func(connection net.Conn, duration time.Duration) {
+		if debug.on {
 			connect.connect, connect.local, connect.remote = duration, connection.LocalAddr().String(), connection.RemoteAddr().String()
 			handshake, err := readTCPHandshake(connection)
 			connect.handshake, connect.handshakeOK = handshake, err == nil
 		}
+		early = watchTCPEarlyClose(ctx, connection, tcpEarlyCloseWindow)
 	}
 	result := probeTCPInspect(ctx, target, inspect)
 	if result.Error != nil {
 		if debug.on {
 			connect.connectErr = result.Error.Message
+			result.Debug = tcpDebugLines(connect, nil, nil, port, identifyOptions{}, debug.raw)
+		}
+		return result
+	}
+	if early.closed() {
+		result = withTCPEarlyClose(result, early)
+		if debug.on {
 			result.Debug = tcpDebugLines(connect, nil, nil, port, identifyOptions{}, debug.raw)
 		}
 		return result

@@ -4,8 +4,10 @@ package edc
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -482,5 +484,191 @@ func TestDuRefreshDeltaReadsForAShrinkToo(t *testing.T) {
 		if text := T("du.browse.refresh_delta", "-1.0 MB", "11:00"); strings.Contains(text, "증가") || strings.Contains(text, "増加") {
 			t.Errorf("%s: %q", language, text)
 		}
+	}
+}
+
+// duBrowserEnter는 Enter를 누르고, 화면이 돌려준 읽기 Cmd를 실행해 그 결과까지 넘긴다.
+func duBrowserEnter(t *testing.T, model duBrowser) duBrowser {
+	t.Helper()
+	next, command := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if command == nil {
+		t.Fatal("Enter returned no command")
+	}
+	next, _ = next.Update(command())
+	return next.(duBrowser)
+}
+
+func duBrowserOtherRow(t *testing.T, model duBrowser) int {
+	t.Helper()
+	for index, row := range model.rows() {
+		if row.node == nil && row.mount == nil {
+			return index
+		}
+	}
+	t.Fatalf("no other files row in %q", duRowNames(model.rows()))
+	return -1
+}
+
+func TestDuBrowserOpensTheOtherFilesRow(t *testing.T) {
+	root := duRefreshRoot(t)
+	duRefreshWrite(t, filepath.Join(root, "big"), 256<<10)
+	duRefreshWrite(t, filepath.Join(root, "a"), 8<<10)
+	duRefreshWrite(t, filepath.Join(root, "b"), 32<<10)
+	duRefreshWrite(t, filepath.Join(root, "sub", "x"), 4<<10)
+	// 두 디렉터리에 걸친 hard link는 한 곳만 센다. 목록의 합이 나머지 파일 줄의 크기와 같아야 한다.
+	duRefreshWrite(t, filepath.Join(root, "linked"), 16<<10)
+	// 같은 디렉터리의 hard link도 한 번만 센다. 0big은 큰 파일 줄 big보다 이름순으로 먼저 읽힌다.
+	for _, link := range [][2]string{{"linked", "sub/linked"}, {"big", "0big"}, {"a", "a2"}} {
+		if err := os.Link(filepath.Join(root, link[0]), filepath.Join(root, link[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	model := duBrowserOn(duRefreshScan(t, root, 1), 300, 20)
+	other := duBrowserOtherRow(t, model)
+	want := model.rows()[other]
+	model.cursor = other
+	model = duBrowserEnter(t, model)
+	if model.others == nil || model.current != model.scan.root {
+		t.Fatalf("others %v at %s", model.others, duNodePath(model.current))
+	}
+	names := duRowNames(model.rows())
+	if !strings.HasPrefix(names, "b ") || strings.Contains(names, "big") || strings.Contains(names, "sub") || strings.Count(names, " a") != 1 {
+		t.Fatalf("rows %q", names)
+	}
+	var total uint64
+	for _, file := range model.others {
+		total += file.total
+	}
+	if total != want.bytes || int64(len(model.others)) != want.files {
+		t.Fatalf("listed %d files, %d bytes; the row has %d files, %d bytes", len(model.others), total, want.files, want.bytes)
+	}
+	view := model.View().Content
+	if want := fmt.Sprintf("%d other files", want.files); !strings.Contains(view, want) {
+		t.Fatalf("missing %q in\n%s", want, view)
+	}
+	// c는 고른 파일이 든 디렉터리에서 셸을 열고, EDC_PATH에 그 파일을 둔다.
+	if command := model.shellCommand(model.rows()); command.Dir != root || !slices.Contains(command.Env, "EDC_PATH="+filepath.Join(root, "b")) {
+		t.Fatalf("shell at %s", command.Dir)
+	}
+	// 파일에서 Enter는 아무것도 하지 않는다. ←는 디렉터리로 돌아가 나머지 파일 줄에 커서를 둔다.
+	if _, command := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); command != nil {
+		t.Fatal("Enter on a file returned a command")
+	}
+	model = duBrowserPress(t, model, "left")
+	if model.others != nil || model.cursor != other || model.current != model.scan.root {
+		t.Fatalf("back with others %v, cursor %d", model.others, model.cursor)
+	}
+}
+
+func TestDuBrowserOtherFilesIgnoresStaleAndFailedReads(t *testing.T) {
+	root := duRefreshRoot(t)
+	duRefreshWrite(t, filepath.Join(root, "big"), 256<<10)
+	duRefreshWrite(t, filepath.Join(root, "sub", "a"), 8<<10)
+	duRefreshWrite(t, filepath.Join(root, "sub", "big"), 128<<10)
+	model := duBrowserOn(duRefreshScan(t, root, 2), 100, 20)
+	model = duBrowserPress(t, model, "down", "enter")
+	if duNodePath(model.current) != filepath.Join(root, "sub") {
+		t.Fatalf("current %s", duNodePath(model.current))
+	}
+	model.cursor = duBrowserOtherRow(t, model)
+	next, command := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	// 읽는 사이에 위로 올라갔으면 결과를 버린다.
+	model = duBrowserPress(t, next.(duBrowser), "left")
+	next, _ = model.Update(command())
+	if model = next.(duBrowser); model.others != nil {
+		t.Fatalf("a stale read opened %q", duRowNames(model.rows()))
+	}
+	model = duBrowserPress(t, model, "enter")
+	model.cursor = duBrowserOtherRow(t, model)
+	// Enter 뒤 결과가 오기 전에 커서만 옮겼으면 목록을 연다.
+	next, command = model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	model = duBrowserPress(t, next.(duBrowser), "up")
+	next, _ = model.Update(command())
+	if model = next.(duBrowser); duRowNames(model.rows()) != "a" {
+		t.Fatalf("rows %q", duRowNames(model.rows()))
+	}
+	// 열린 목록을 다시 읽는 사이 ←로 닫았으면 늦게 온 결과가 목록을 다시 열지 않는다.
+	model.othersRead++
+	command = model.readOthers(model.othersRead)
+	model = duBrowserPress(t, model, "left")
+	next, _ = model.Update(command())
+	if model = next.(duBrowser); model.others != nil {
+		t.Fatalf("a late read reopened %q", duRowNames(model.rows()))
+	}
+	model.cursor = duBrowserOtherRow(t, model)
+	if err := os.RemoveAll(filepath.Join(root, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	model = duBrowserEnter(t, model)
+	if model.others != nil || !strings.Contains(model.footer(), "cannot read the other files") {
+		t.Fatalf("others %v, footer %s", model.others, model.footer())
+	}
+	if model = duBrowserPress(t, model, "down"); strings.Contains(model.footer(), "cannot read the other files") {
+		t.Fatal("the error stays after a key")
+	}
+}
+
+// duOthersFrom은 Cmd를 실행해 나오는 나머지 파일 읽기 결과를 모은다. tea.Batch로 묶인 Cmd도 펼친다. 자동 갱신 타이머는
+// 간격만큼 기다리므로 부르기 전에 갱신을 꺼 둔다.
+func duOthersFrom(command tea.Cmd) []duOthersMsg {
+	if command == nil {
+		return nil
+	}
+	switch message := command().(type) {
+	case duOthersMsg:
+		return []duOthersMsg{message}
+	case tea.BatchMsg:
+		var found []duOthersMsg
+		for _, inner := range message {
+			if inner == nil {
+				continue
+			}
+			found = append(found, duOthersFrom(inner)...)
+		}
+		return found
+	}
+	return nil
+}
+
+// 처음 읽는 동안 갱신이 같은 디렉터리를 다시 읽으면, 이전 트리로 읽은 결과는 버리고 다시 읽은 결과만 연다.
+func TestDuBrowserOtherFilesReadAgainAfterARefreshDuringTheFirstRead(t *testing.T) {
+	root := duRefreshRoot(t)
+	duRefreshWrite(t, filepath.Join(root, "big"), 256<<10)
+	duRefreshWrite(t, filepath.Join(root, "a"), 8<<10)
+	duRefreshWrite(t, filepath.Join(root, "b"), 16<<10)
+	scan := duRefreshScan(t, root, 1)
+	job := &duScanJob{finished: make(chan struct{}), scan: scan}
+	close(job.finished)
+	model := newDuBrowser(root, new(atomic.Int64), nil, job, time.Now(), time.Now, false)
+	model.refreshCtx = context.Background()
+	next, _ := model.Update(duScanDoneMsg{})
+	next, _ = next.Update(tea.WindowSizeMsg{Width: 300, Height: 20})
+	browser := next.(duBrowser)
+	browser.refresh.on = false
+	browser.cursor = duBrowserOtherRow(t, browser)
+	next, first := browser.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	browser = next.(duBrowser)
+	// 처음 읽기가 돌아오기 전에 큰 파일이 생기고, 갱신이 그 파일을 큰 파일 줄로 올린다.
+	duRefreshWrite(t, filepath.Join(root, "huge"), 512<<10)
+	rescan := browser.refresh.rescan(browser.current)().(duRefreshDoneMsg)
+	next, command := browser.Update(rescan)
+	browser = next.(duBrowser)
+	again := duOthersFrom(command)
+	if len(again) != 1 {
+		t.Fatalf("the refresh sent %d reads of the other files", len(again))
+	}
+	next, _ = browser.Update(first())
+	if browser = next.(duBrowser); browser.others != nil {
+		t.Fatalf("the first read opened %q", duRowNames(browser.rows()))
+	}
+	want := browser.rows()[duBrowserOtherRow(t, browser)]
+	next, _ = browser.Update(again[0])
+	browser = next.(duBrowser)
+	var total uint64
+	for _, file := range browser.others {
+		total += file.total
+	}
+	if got := duRowNames(browser.rows()); strings.Contains(got, "huge") || total != want.bytes || int64(len(browser.others)) != want.files {
+		t.Fatalf("rows %q, %d bytes; the row has %d files, %d bytes", got, total, want.files, want.bytes)
 	}
 }

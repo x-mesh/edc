@@ -5,6 +5,7 @@ package edc
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"sort"
 	"time"
@@ -220,6 +221,59 @@ func (walker *duWalker) owner(dev, ino uint64) *duNode {
 }
 
 func (walker *duWalker) floor() uint64 { return walker.files.floor.Load() }
+
+// duReadOthers는 node의 디렉터리에서 큰 파일로 남기지 않은 파일을 다시 읽어 큰 것부터 돌려준다. 탐색은 그 파일의 이름을
+// 남기지 않는다. kept는 이미 줄로 둔 이름이다. 다른 디렉터리가 센 hard link는 이 디렉터리의 합에 들지 않았으므로 뺀다.
+func duReadOthers(walker *duWalker, node *duNode, path string, kept map[string]bool) ([]*duNode, error) {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, err
+	}
+	type candidate struct {
+		name  string
+		inode [2]uint64
+		links uint64
+		bytes uint64
+	}
+	var candidates []candidate
+	// 큰 파일 줄로 둔 이름의 inode다. 같은 파일의 다른 이름은 탐색이 세지 않았다. 이름순이라 다른 이름이 먼저 올 수 있어 따로 모은다.
+	linked := map[[2]uint64]bool{}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		var stat unix.Stat_t
+		if unix.Lstat(duJoin(path, entry.Name()), &stat) != nil || stat.Mode&unix.S_IFMT == unix.S_IFDIR {
+			continue
+		}
+		item := candidate{name: entry.Name(), inode: [2]uint64{uint64(stat.Dev), stat.Ino}, links: uint64(stat.Nlink), bytes: uint64(stat.Blocks) * 512}
+		if kept[item.name] {
+			if item.links > 1 {
+				linked[item.inode] = true
+			}
+			continue
+		}
+		candidates = append(candidates, item)
+	}
+	files := []*duNode{}
+	for _, item := range candidates {
+		if item.links > 1 {
+			// 같은 디렉터리의 다른 이름이나 다른 디렉터리가 센 hard link는 이 디렉터리의 합에 들지 않았다.
+			if linked[item.inode] || walker != nil && walker.owner(item.inode[0], item.inode[1]) != node {
+				continue
+			}
+			linked[item.inode] = true
+		}
+		files = append(files, &duNode{name: item.name, parent: node, bytes: item.bytes, entries: 1, total: item.bytes, count: 1, base: item.bytes, known: true})
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].bytes != files[j].bytes {
+			return files[i].bytes > files[j].bytes
+		}
+		return files[i].name < files[j].name
+	})
+	return files, nil
+}
 
 // duRescanFull은 r 키로 고른 디렉터리의 하위 전체를 다시 읽는다. 제자리에서 커진 작은 파일은 이렇게만 잡힌다.
 func duRescanFull(ctx context.Context, walker *duWalker, node *duNode, path, root string, floor uint64) duRefreshResult {

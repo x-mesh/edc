@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,11 +20,15 @@ type topServeGroupFake struct {
 	install  map[string]remoteCapture
 	commands map[string][]string
 	uploads  map[string][]string
+	ports    []int
+	// mkdirErr와 uploadErr는 그 단계가 실패하는 호스트다.
+	mkdirErr  map[string]remoteCapture
+	uploadErr map[string]remoteCommandResult
 }
 
 func newTopServeGroupFake() *topServeGroupFake {
 	return &topServeGroupFake{probe: map[string]remoteCapture{}, serve: map[string][]string{}, install: map[string]remoteCapture{},
-		commands: map[string][]string{}, uploads: map[string][]string{}}
+		commands: map[string][]string{}, uploads: map[string][]string{}, mkdirErr: map[string]remoteCapture{}, uploadErr: map[string]remoteCommandResult{}}
 }
 
 func topServeGroupProbeOutput(path, version, config string) remoteCapture {
@@ -41,6 +46,8 @@ func (fake *topServeGroupFake) remote() topServeGroupRemote {
 				return fake.probe[target]
 			case strings.Contains(command, " top serve install "):
 				return fake.install[target]
+			case strings.Contains(command, "mkdir -p"):
+				return fake.mkdirErr[target]
 			}
 			return remoteCapture{}
 		},
@@ -48,11 +55,12 @@ func (fake *topServeGroupFake) remote() topServeGroupRemote {
 			fake.mu.Lock()
 			defer fake.mu.Unlock()
 			fake.uploads[target] = append(fake.uploads[target], source+" -> "+destination+" "+mode)
-			return remoteCommandResult{}
+			return fake.uploadErr[target]
 		},
 		fetch: func(ctx context.Context, host remoteHost, token string, port int) topGroupResult {
 			fake.mu.Lock()
 			defer fake.mu.Unlock()
+			fake.ports = append(fake.ports, port)
 			states := fake.serve[host.Name]
 			if len(states) == 0 {
 				return topGroupResult{Host: host.Name, State: topGroupStateDown}
@@ -186,13 +194,13 @@ func TestTopServeInstallGroupUploadsInstallsAndVerifies(t *testing.T) {
 		t.Fatalf("uploads = %v", got)
 	}
 	commands := fake.commands["root@alpha"]
-	if len(commands) != 4 || commands[1] != "(umask 077 && mkdir -p '/root/.config/edc')" ||
-		commands[2] != "mv -f '/root/.config/edc/top-serve.token.upload' '/root/.config/edc/top-serve.token'" {
+	if len(commands) != 3 || commands[1] != "(umask 077 && mkdir -p '/root/.config/edc')" ||
+		!strings.Contains(commands[2], "mv -f '/root/.config/edc/top-serve.token.upload' '/root/.config/edc/top-serve.token'") {
 		t.Fatalf("commands = %q", commands)
 	}
 	want := "'/root/.local/bin/edc' top serve install --yes --token-file '/root/.config/edc/top-serve.token' --retain '3d'"
-	if commands[3] != want {
-		t.Fatalf("install = %q, want %q", commands[3], want)
+	if !strings.Contains(commands[2], want) {
+		t.Fatalf("install = %q, want %q", commands[2], want)
 	}
 	// --retain을 주면 다시 설치하려는 뜻이므로 이미 답하는 beta에도 설치한다.
 	if len(fake.uploads["beta"]) != 1 {
@@ -292,7 +300,7 @@ func TestTopServeInstallGroupNameWithOneHost(t *testing.T) {
 		t.Fatalf("code = %d\n%s", code, stdout)
 	}
 	commands := fake.commands["root@alpha"]
-	if !strings.HasSuffix(commands[len(commands)-1], " --name 'web 1'") {
+	if !strings.Contains(commands[len(commands)-1], " --name 'web 1';") {
 		t.Fatalf("install = %q", commands[len(commands)-1])
 	}
 }
@@ -332,5 +340,117 @@ func TestTopServeGroupFlagsStayOnInstall(t *testing.T) {
 	host, _, _ := (&topServeFakeHost{}).host(t, "darwin")
 	if code := runTopServeUninstall([]string{"--group", "lab"}, host); code != 2 {
 		t.Fatalf("uninstall --group code = %d, want 2", code)
+	}
+}
+
+func TestTopServeInstallGroupReportsAFailedPreparation(t *testing.T) {
+	for name, setup := range map[string]func(fake *topServeGroupFake){
+		"mkdir": func(fake *topServeGroupFake) {
+			fake.mkdirErr["root@alpha"] = remoteCapture{ExitCode: 1, Stderr: "mkdir: Permission denied\n", Err: errors.New("exit status 1")}
+		},
+		"upload": func(fake *topServeGroupFake) {
+			fake.uploadErr["root@alpha"] = remoteCommandResult{ExitCode: 1, Output: "scp: Permission denied\n", Err: errors.New("exit status 1")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newTopServeGroupFake()
+			fake.probe["root@alpha"] = topServeGroupProbeOutput("/root/.local/bin/edc", "0.114.2", "/root/.config/edc")
+			setup(fake)
+			host, stdout, _ := (&topServeFakeHost{}).host(t, "darwin")
+			host.remote = fake.remote()
+			_, args := topServeGroupSetup(t, "hosts:\n  - name: alpha\n    target: root@alpha\ngroups:\n  lab: [alpha]\n")
+
+			if code := runTopServeInstall(append(args, "--yes"), host); code != 1 {
+				t.Fatalf("code = %d, want 1\n%s", code, stdout)
+			}
+			if !strings.Contains(stdout.String(), "Permission denied") {
+				t.Fatalf("result misses the cause:\n%s", stdout)
+			}
+			for _, command := range fake.commands["root@alpha"] {
+				if strings.Contains(command, " top serve install ") {
+					t.Fatalf("install ran after a failed %s", name)
+				}
+			}
+		})
+	}
+}
+
+func TestTopServeInstallGroupChecksTheListenPort(t *testing.T) {
+	fake := newTopServeGroupFake()
+	fake.probe["root@alpha"] = topServeGroupProbeOutput("/root/.local/bin/edc", "0.114.2", "/root/.config/edc")
+	fake.serve["alpha"] = []string{topGroupStateDown, topGroupStateOK}
+	host, stdout, _ := (&topServeFakeHost{}).host(t, "darwin")
+	host.remote = fake.remote()
+	_, args := topServeGroupSetup(t, "hosts:\n  - name: alpha\n    target: root@alpha\ngroups:\n  lab: [alpha]\n")
+
+	if code := runTopServeInstall(append(args, "--listen", ":9898", "--yes"), host); code != 0 {
+		t.Fatalf("code = %d\n%s", code, stdout)
+	}
+	for _, port := range fake.ports {
+		if port != 9898 {
+			t.Fatalf("ports = %v, want 9898 only", fake.ports)
+		}
+	}
+	commands := fake.commands["root@alpha"]
+	if !strings.Contains(commands[len(commands)-1], " --listen ':9898'") {
+		t.Fatalf("install = %q", commands[len(commands)-1])
+	}
+}
+
+func TestTopServeInstallGroupSelectsARepeatedHostOnce(t *testing.T) {
+	fake := newTopServeGroupFake()
+	fake.probe["root@alpha"] = topServeGroupProbeOutput("/root/.local/bin/edc", "0.114.2", "/root/.config/edc")
+	fake.serve["alpha"] = []string{topGroupStateOK}
+	host, stdout, _ := (&topServeFakeHost{}).host(t, "darwin")
+	host.remote = fake.remote()
+	_, args := topServeGroupSetup(t, topServeGroupInventory)
+
+	if code := runTopServeInstall(append(args, "--host", "alpha, alpha", "--yes"), host); code != 0 {
+		t.Fatalf("code = %d\n%s", code, stdout)
+	}
+	if got := fake.uploads["root@alpha"]; len(got) != 1 {
+		t.Fatalf("uploads = %v, want one", got)
+	}
+}
+
+// 설치 명령을 실제 sh로 돌려, install이 실패하면 token이 이전 상태로 돌아오고 성공하면 새 token이 남는지 본다.
+func TestTopServeGroupInstallCommandRestoresTheToken(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		edc      string
+		existing bool
+		want     string
+	}{
+		{"failed install keeps the old token", "false", true, "old"},
+		{"failed install removes a token that was not there", "false", false, ""},
+		{"install keeps the new token", "true", true, "new"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			row := &topServeGroupRow{edcPath: "/usr/bin/env", configDir: directory}
+			temporary := row.tokenPath() + ".upload"
+			if err := os.WriteFile(temporary, []byte("new"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if test.existing {
+				if err := os.WriteFile(row.tokenPath(), []byte("old"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// /usr/bin/env는 뒤의 인자를 명령으로 실행하므로, edc 대신 true나 false가 install의 종료 코드를 정한다.
+			command := strings.Replace(topServeGroupInstallCommand(row, temporary, ""), "'/usr/bin/env' top serve install", "'/usr/bin/env' "+test.edc+" top serve install", 1)
+			_ = exec.Command("sh", "-c", command).Run()
+			data, err := os.ReadFile(row.tokenPath())
+			if test.want == "" {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("token = %q, %v, want none", data, err)
+				}
+			} else if string(data) != test.want {
+				t.Fatalf("token = %q, want %q", data, test.want)
+			}
+			if _, err := os.Stat(row.tokenPath() + ".previous"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the backup stayed: %v", err)
+			}
+		})
 	}
 }

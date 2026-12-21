@@ -452,9 +452,9 @@ edc top serve install --group lab --host web-3   # only this host
 For each host, edc does these steps:
 
 1. It finds `edc` in the `PATH` of the remote shell, then in `~/.local/bin` and `/usr/local/bin`. It reads the version and the config directory of that edc. The service runs this absolute path.
-2. It reads `/v1/sample` with your token. If serve answers, edc skips the host.
-3. It creates the config directory with mode 0700 if it is not there. Then it copies your token file to a temporary name with mode 0600 and moves it to `top-serve.token` in that directory.
-4. It runs `edc top serve install --yes` on the host. The remote edc selects systemd or launchd.
+2. It reads `/v1/sample` with your token. If serve answers `ok`, edc skips the host.
+3. It creates the config directory with mode 0700 if it is not there. Then it copies your token file to a temporary name in that directory with mode 0600.
+4. It moves the token to `top-serve.token` and runs `edc top serve install --yes` on the host. The remote edc selects systemd or launchd. If install fails, edc puts the previous token file back.
 5. It reads `/v1/sample` again and shows one row for each host.
 
 - The plan shows the edc path, the edc version, the serve state, and the action of each host. edc changes nothing before you answer. `--yes` does not ask.

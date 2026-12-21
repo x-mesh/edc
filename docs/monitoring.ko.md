@@ -418,9 +418,9 @@ edc top serve install --group lab --host web-3   # 이 호스트만
 edc는 호스트마다 다음 순서로 진행합니다.
 
 1. 원격 셸의 `PATH`에서 `edc`를 찾고, 없으면 `~/.local/bin`과 `/usr/local/bin`을 봅니다. 찾은 edc의 버전과 설정 디렉터리를 읽습니다. service는 이 절대 경로를 실행합니다.
-2. 내 token으로 `/v1/sample`을 읽습니다. serve가 답하면 그 호스트는 건너뜁니다.
-3. 설정 디렉터리가 없으면 권한 0700으로 만들고, 내 token 파일을 권한 0600의 임시 이름으로 복사한 뒤 그 안의 `top-serve.token`으로 옮깁니다.
-4. 호스트에서 `edc top serve install --yes`를 실행합니다. systemd와 launchd 중 무엇을 쓸지는 원격 edc가 정합니다.
+2. 내 token으로 `/v1/sample`을 읽습니다. serve가 `ok`로 답하면 그 호스트는 건너뜁니다.
+3. 설정 디렉터리가 없으면 권한 0700으로 만들고, 내 token 파일을 그 안에 권한 0600의 임시 이름으로 복사합니다.
+4. token을 `top-serve.token`으로 옮기고 호스트에서 `edc top serve install --yes`를 실행합니다. systemd와 launchd 중 무엇을 쓸지는 원격 edc가 정합니다. install이 실패하면 이전 token 파일을 되돌립니다.
 5. `/v1/sample`을 다시 읽고 호스트마다 한 줄로 결과를 보여 줍니다.
 
 - 계획 표에는 호스트마다 edc 경로와 버전, serve 상태, 할 일이 나옵니다. 답하기 전에는 아무것도 바꾸지 않습니다. `--yes`를 주면 묻지 않습니다.

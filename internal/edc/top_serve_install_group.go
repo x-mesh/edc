@@ -235,6 +235,8 @@ func topServeGroupHosts(flags *topServeGroupFlags, stderr io.Writer) (string, []
 			members[host.Name] = host
 		}
 		var selected []remoteHost
+		// 같은 이름을 두 번 고르면 한 호스트에 두 설치가 동시에 돌며 같은 임시 파일과 service를 건드린다.
+		chosen := map[string]bool{}
 		for _, name := range strings.Split(flags.hosts, ",") {
 			name = strings.TrimSpace(name)
 			host, ok := members[name]
@@ -242,6 +244,10 @@ func topServeGroupHosts(flags *topServeGroupFlags, stderr io.Writer) (string, []
 				fmt.Fprintln(stderr, T("topserve.install.group.error.host", name, flags.group))
 				return "", nil, 0, false
 			}
+			if chosen[name] {
+				continue
+			}
+			chosen[name] = true
 			selected = append(selected, host)
 		}
 		hosts = selected
@@ -394,13 +400,7 @@ func topServeGroupInstall(ctx context.Context, remote topServeGroupRemote, rows 
 			row.result, row.detail = topServeGroupFailed, T("topserve.install.group.detail.upload", detail)
 			return
 		}
-		move := remote.capture(ctx, row.target, "mv -f "+quoteRemoteShell(temporary)+" "+quoteRemoteShell(row.tokenPath()), topServeGroupProbeTimeout)
-		if move.Err != nil {
-			row.result, row.detail = topServeGroupFailed, T("topserve.install.group.detail.upload", topServeGroupCaptureDetail(move))
-			return
-		}
-		command := quoteRemoteShell(row.edcPath) + " top serve install --yes --token-file " + quoteRemoteShell(row.tokenPath()) + forwarded.String()
-		install := remote.capture(ctx, row.target, command, topServeGroupInstallTimeout)
+		install := remote.capture(ctx, row.target, topServeGroupInstallCommand(row, temporary, forwarded.String()), topServeGroupInstallTimeout)
 		if install.Err != nil {
 			row.result, row.detail = topServeGroupFailed, T("topserve.install.group.detail.install", topServeGroupCaptureDetail(install))
 			return
@@ -416,6 +416,17 @@ func topServeGroupInstall(ctx context.Context, remote topServeGroupRemote, rows 
 			row.detail = T("topserve.install.group.detail.unverified", strings.TrimSpace(result.State+" "+result.Detail))
 		}
 	})
+}
+
+// topServeGroupInstallCommand는 올린 token을 제자리에 옮기고 install을 실행한다. install이 실패하면 token을 이전 상태로 되돌려,
+// 기존 serve가 다음 재시작에 다른 token을 읽는 반쪽 상태를 남기지 않는다. 종료 코드는 install의 것이다.
+func topServeGroupInstallCommand(row *topServeGroupRow, temporary, forwarded string) string {
+	token, upload, previous := quoteRemoteShell(row.tokenPath()), quoteRemoteShell(temporary), quoteRemoteShell(row.tokenPath()+".previous")
+	install := quoteRemoteShell(row.edcPath) + " top serve install --yes --token-file " + token + forwarded
+	return "had=0; if [ -f " + token + " ]; then cp -p " + token + " " + previous + " || exit 1; had=1; fi; " +
+		"mv -f " + upload + " " + token + " || exit 1; " + install + "; status=$?; " +
+		"if [ $status -ne 0 ]; then if [ $had = 1 ]; then mv -f " + previous + " " + token + "; else rm -f " + token + "; fi; " +
+		"else rm -f " + previous + "; fi; exit $status"
 }
 
 // topServeGroupCaptureDetail은 실패한 원격 명령의 마지막 오류 줄이다. install은 원인을 마지막 줄에 쓴다.

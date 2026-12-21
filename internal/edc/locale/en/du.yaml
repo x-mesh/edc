@@ -36,6 +36,7 @@ du:
     usage: "%s used of %s"
   browse:
     title: "edc du · %s · %s · %d entries · workers %d"
+    title_other: "edc du · %s · %s · %d other files · workers %d"
     help: "↑↓ move · Enter open · ← up · c shell · q quit"
     reading: "reading %s · %d directories · %s · workers %d"
     stop_help: "q stops and shows what edc read"
@@ -43,6 +44,7 @@ du:
     stopping: "stopping…"
     empty: "(empty)"
     other: "(%d other files)"
+    other_failed: "cannot read the other files: %s"
     unreadable: "(unreadable)"
     mount: "(%s mount, not counted)"
     fs: "file system %s %s · %s used of %s"

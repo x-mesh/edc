@@ -49,6 +49,12 @@ type duBrowser struct {
 	refreshCtx     context.Context
 	// shell은 c로 고른 줄의 셸이다. 화면을 닫은 뒤 edc를 이 셸로 바꾼다.
 	shell *exec.Cmd
+	// others는 나머지 파일 줄을 Enter로 펼친 목록이다. nil이 아니면 current의 항목 대신 이 파일을 나열한다.
+	others []*duNode
+	// othersErr는 그 목록을 읽지 못한 이유다. 다음 키를 누를 때까지 아래 줄에 보인다.
+	othersErr string
+	// othersRead는 마지막으로 보낸 나머지 파일 읽기의 번호다. 보던 목록을 바꾸는 키가 올려, 그 전에 보낸 읽기의 결과는 버린다.
+	othersRead int
 }
 
 // duScanJob은 화면 밖에서 도는 탐색이다. finished를 닫아 끝을 알린다. 화면이 먼저 끝나도 결과를 다시 읽을 수
@@ -62,6 +68,14 @@ type duScanJob struct {
 type duScanDoneMsg struct{}
 
 type duTickMsg struct{}
+
+// duOthersMsg는 dir에서 다시 읽은 나머지 파일이다. read는 readOthers가 보낸 번호다.
+type duOthersMsg struct {
+	read  int
+	dir   *duNode
+	files []*duNode
+	err   error
+}
 
 // duBrowseRow는 화면의 한 줄이다. node가 없으면 큰 파일로 남기지 않은 파일을 합친 줄이거나 건너뛴 마운트다.
 type duBrowseRow struct {
@@ -158,6 +172,8 @@ func (model duBrowser) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return model, refresher.poll(model.scan.root)
 	case duRefreshDoneMsg:
 		return model.refreshed(value.result)
+	case duOthersMsg:
+		return model.showOthers(value), nil
 	case tea.KeyPressMsg:
 		if model.noBrowse && value.String() != "ctrl+c" {
 			return model, nil
@@ -190,6 +206,7 @@ func (model duBrowser) browseKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	rows := model.rows()
 	page := max(1, model.listRows())
 	var command tea.Cmd
+	model.othersErr = ""
 	switch key.String() {
 	case "q", "ctrl+c":
 		return model, tea.Quit
@@ -220,13 +237,26 @@ func (model duBrowser) browseKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		model.cursor = len(rows) - 1
 	case "enter", "right", "l":
 		if model.cursor >= 0 && model.cursor < len(rows) {
-			if node := rows[model.cursor].node; node != nil && node.dir {
-				model.current, model.cursor, model.offset = node, 0, 0
+			switch row := rows[model.cursor]; {
+			case row.node != nil && row.node.dir:
+				model.current, model.cursor, model.offset = row.node, 0, 0
+				model.othersRead++
+			case row.node == nil && row.mount == nil:
+				model.othersRead++
+				command = model.readOthers(model.othersRead)
 			}
 		}
 	case "left", "h", "backspace", "esc":
-		// 위로 올라가면 방금 나온 디렉터리에 커서를 둔다. 맨 위에서는 아무것도 하지 않는다.
-		if parent := model.current.parent; parent != nil {
+		// 위로 올라가면 방금 나온 디렉터리나 나머지 파일 줄에 커서를 둔다. 맨 위에서는 아무것도 하지 않는다.
+		model.othersRead++
+		if model.others != nil {
+			model.others, model.cursor, model.offset = nil, 0, 0
+			for index, row := range model.rows() {
+				if row.node == nil && row.mount == nil {
+					model.cursor = index
+				}
+			}
+		} else if parent := model.current.parent; parent != nil {
 			from := model.current
 			model.current, model.cursor, model.offset = parent, 0, 0
 			for index, row := range model.rows() {
@@ -238,6 +268,48 @@ func (model duBrowser) browseKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	model.keepCursor()
 	return model, command
+}
+
+// readOthers는 지금 디렉터리의 나머지 파일을 화면 밖에서 읽는다. 파일이 많은 디렉터리에서도 키 입력이 멈추지 않게 한다.
+// 트리는 Update에서만 고치므로 이미 줄로 둔 이름은 여기서 모아 넘긴다.
+func (model duBrowser) readOthers(read int) tea.Cmd {
+	dir, walker := model.current, model.scan.walker
+	kept := make(map[string]bool, len(dir.children))
+	for _, child := range dir.children {
+		kept[child.name] = true
+	}
+	path := duNodePath(dir)
+	return func() tea.Msg {
+		files, err := duReadOthers(walker, dir, path, kept)
+		return duOthersMsg{read: read, dir: dir, files: files, err: err}
+	}
+}
+
+// showOthers는 읽은 나머지 파일을 연다. 그사이 목록을 옮겼으면 버린다. ←로 닫은 목록이 늦게 온 결과로 다시 열리지 않게 한다.
+// 이미 열려 있으면 고른 파일을 유지한다.
+func (model duBrowser) showOthers(message duOthersMsg) duBrowser {
+	if message.read != model.othersRead || message.dir != model.current {
+		return model
+	}
+	if message.err != nil {
+		model.othersErr = T("du.browse.other_failed", message.err.Error())
+		return model
+	}
+	selected := ""
+	if rows := model.rows(); model.others != nil && model.cursor >= 0 && model.cursor < len(rows) {
+		selected = rows[model.cursor].name()
+	}
+	model.others, model.cursor = message.files, 0
+	if selected == "" {
+		model.offset = 0
+	}
+	for index, file := range model.others {
+		if file.name == selected {
+			model.cursor = index
+		}
+	}
+	model.keepCursor()
+	return model
 }
 
 // rescanCurrent는 보던 디렉터리를 다시 읽는다. 읽는 중이면 끝난 뒤에 읽는다.
@@ -326,9 +398,14 @@ func (model duBrowser) refreshed(result duRefreshResult) (tea.Model, tea.Cmd) {
 	if rows := model.rows(); model.cursor >= 0 && model.cursor < len(rows) {
 		selected = rows[model.cursor].node
 	}
+	// 나머지 파일 목록은 트리 밖의 사본이다. 그 디렉터리를 다시 읽었으면 목록도 다시 읽어 새로 올린 큰 파일과 겹치지 않게 한다.
+	reread := false
+	for _, rescan := range result.dirs {
+		reread = reread || (model.others != nil && rescan.node == model.current)
+	}
 	refresher.apply(&model.scan, result)
 	for model.current.parent != nil && !duAttached(model.current) {
-		model.current, selected = model.current.parent, nil
+		model.current, selected, model.others, reread = model.current.parent, nil, nil, false
 	}
 	for index, row := range model.rows() {
 		if selected != nil && row.node == selected {
@@ -336,21 +413,26 @@ func (model duBrowser) refreshed(result duRefreshResult) (tea.Model, tea.Cmd) {
 		}
 	}
 	model.keepCursor()
+	var others tea.Cmd
+	if reread {
+		model.othersRead++
+		others = model.readOthers(model.othersRead)
+	}
 	if pending := refresher.pending; pending != nil {
 		refresher.pending = nil
 		if duAttached(pending) {
-			return model, refresher.rescan(pending)
+			return model, tea.Batch(others, refresher.rescan(pending))
 		}
 	}
 	// 하드링크를 세던 디렉터리가 빠졌으면 남은 링크가 있는 디렉터리를 바로 다시 읽는다. 자동 갱신이 꺼져 있어도 합계가
 	// 틀린 채 남지 않게 한다.
 	if len(refresher.forced) > 0 {
-		return model, refresher.poll(model.scan.root)
+		return model, tea.Batch(others, refresher.poll(model.scan.root))
 	}
 	if refresher.on {
-		return model, refresher.tick()
+		return model, tea.Batch(others, refresher.tick())
 	}
-	return model, nil
+	return model, others
 }
 
 // rows는 지금 디렉터리의 항목을 크기순으로 둔다. 큰 파일로 남기지 않은 파일은 한 줄로 합치고, 건너뛴 마운트는
@@ -359,6 +441,13 @@ func (model duBrowser) rows() []duBrowseRow {
 	current := model.current
 	if current == nil {
 		return nil
+	}
+	if model.others != nil {
+		rows := make([]duBrowseRow, 0, len(model.others))
+		for _, file := range model.others {
+			rows = append(rows, duBrowseRow{node: file, bytes: file.total})
+		}
+		return rows
 	}
 	rows := make([]duBrowseRow, 0, len(current.children)+1)
 	for _, child := range current.children {
@@ -655,15 +744,23 @@ func (model duBrowser) browseLines() []string {
 }
 
 // title은 "edc du · 경로 · 크기 · 항목 수"다. 색 화면에서는 edc du를 굵은 자주, 경로를 굵게, 크기를 크기 색으로 칠한다.
+// 나머지 파일을 열었으면 크기와 수는 그 파일들의 합이다.
 func (model duBrowser) title() string {
 	current := model.current
-	if !model.color {
-		return T("du.browse.title", duNodePath(current), formatSizeShort(current.total), current.count, model.workers)
+	key, total, count := "du.browse.title", current.total, current.count
+	if model.others != nil {
+		key, total, count = "du.browse.title_other", 0, int64(len(model.others))
+		for _, file := range model.others {
+			total += file.total
+		}
 	}
-	text := strings.Replace(T("du.browse.title", "\x00", "\x01", current.count, model.workers), "edc du", "\x02", 1)
+	if !model.color {
+		return T(key, duNodePath(current), formatSizeShort(total), count, model.workers)
+	}
+	text := strings.Replace(T(key, "\x00", "\x01", count, model.workers), "edc du", "\x02", 1)
 	gray := func(text string) string { return model.paint(text, richGray, false) }
 	return duPhrase(text, gray, model.paint(duNodePath(current), "", true),
-		model.paint(formatSizeShort(current.total), richSizeColor(int64(current.total)), true), model.paint("edc du", richMagenta, true))
+		model.paint(formatSizeShort(total), richSizeColor(int64(total)), true), model.paint("edc du", richMagenta, true))
 }
 
 func (model duBrowser) selectedPath(rows []duBrowseRow) string {
@@ -700,6 +797,9 @@ func (model duBrowser) footerParts() []duBrowseNote {
 			size = "≥" + size
 		}
 		parts = append(parts, duBrowseNote{T("du.browse.deleted", size), richGray})
+	}
+	if model.othersErr != "" {
+		parts = append(parts, duBrowseNote{model.othersErr, richYellow})
 	}
 	if model.scan.partial {
 		parts = append(parts, duBrowseNote{T("du.browse.partial"), richYellow})

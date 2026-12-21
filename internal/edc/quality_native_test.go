@@ -504,6 +504,9 @@ func TestQualityNativeDeadlinePartial(t *testing.T) {
 func TestQualityNativeTimeoutSetsRunLength(t *testing.T) {
 	engine := newQualityTestEngine(t, qualityTestServerOptions{http2: true, slurpBounded: true})
 	engine.params.MaxRun, engine.params.SDT = qualityTestShortMaxRun, 0
+	// 기본값처럼 작업자를 기다리는 시간을 마무리 여유보다 짧게 둔다. 길면 바쁜 runner에서 작업자가 늦게 멈출 때
+	// 바깥 제한을 넘겨, 끝까지 잰 실행이 일찍 멈춘 것(warn)으로 판정된다.
+	engine.params.ShutdownGrace = qualityTestReserve / 2
 	ctx, cancel := context.WithTimeout(context.Background(), qualityTestLongDeadline)
 	defer cancel()
 	started := time.Now()

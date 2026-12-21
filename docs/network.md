@@ -52,6 +52,15 @@ edc tcp check -w=5m 10.0.0.9:5432   # stop after 5 minutes
 
 `-w` tries again every second, and each attempt waits at most `--timeout`, 3s by default. A target that drops SYNs is then tried again every 3s, not once in 15s. In a terminal, one line shows the time, the attempt number, and the last cause. In a pipe or with `--json`, stderr gets a line only when the cause changes. When it ends, it prints the last attempt like a normal check, with the time it waited and the attempt number. The exit code is `0` when it connects, `1` when the time runs out, and `4` after Ctrl-C. Write the time limit with `=`: `-w 5m` reads `5m` as a second target, and edc tells you to write `-w=5m`. `edc alias` adds `etw` for `edc tcp check -w`.
 
+Use `-i` to watch a port like `ping` does:
+
+```bash
+edc tcp check -i 1 10.0.0.9:80          # connect every second until Ctrl-C
+edc tcp check -i 1 -c 60 -t 2 10.0.0.9:80   # 60 attempts, 2s limit for each attempt
+```
+
+`-i`, `-c`, and `-t` are short names for `--interval`, `--count`, and `--timeout`. A number without a unit is seconds, so `-i 1` means 1s. Without `-c`, `-i` connects until you press Ctrl-C. Then edc prints the verdict, and the exit code comes from the verdict, not `4`. `--diagnose`, `--peer`, or `--json` without `-c` make 5 attempts, so the run always ends. `-i` and `-c` run the check as `--diagnose`, which the next section describes. A run without `-c` prints each attempt as a line and does not use the live screen.
+
 After the connect, `tcp check` also finds the protocol behind the port, and shows its name after the probe name:
 
 ```text
@@ -276,7 +285,7 @@ edc tcp check --diagnose example.internal:443
 sudo edc tcp check --diagnose --count 10 --interval 2s --timeout 5s 10.0.0.9:5432
 ```
 
-The command shows the route first: the interface, the gateway, and the source address. Then it connects `--count` times (default 5). It prints one line for each attempt.
+The command shows the route first: the interface, the gateway, and the source address. Then it connects `--count` times (default 5, or until Ctrl-C with `-i` and no `-c`). It prints one line for each attempt.
 
 `--timeout` limits each connect attempt. `--interval` sets the wait after each attempt (default 1s). The total time is at most count × timeout plus the intervals and about 2s to start the trace.
 

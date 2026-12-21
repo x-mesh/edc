@@ -49,8 +49,9 @@ command:
     summary: "TCP connection check"
     option:
       diagnose: "repeat the check while tracing TCP events and kernel drops, then name the likely segment"
-      count: "number of attempts (default 5); implies --diagnose"
-      interval: "time between attempts (default 1s); implies --diagnose"
+      count: "number of attempts; without it, -i repeats until Ctrl-C, and --diagnose, --peer, or --json make 5; implies --diagnose"
+      interval: "time between attempts (default 1s); a number without a unit is seconds; implies --diagnose"
+      timeout: "with -c or -i, the limit of each connect attempt (default 15s); with -w, of each attempt (default 3s); otherwise, the run time limit"
       peer: "run tcp expect on this host over ssh at the same time and join both results; implies --diagnose"
       wait: "try again every second until it connects (attempt timeout --timeout, default 3s); -w=5m stops after 5 minutes"
       identify: "on by default: after the connect, send a few probes to name the protocol (banners such as SSH, MySQL and NATS, Redis, Memcached, PostgreSQL, TLS and the protocol inside it, MongoDB, HTTP and ClickHouse, goloop P2P, h2c and gRPC, AMQP, Kafka, MQTT, Cassandra; a usual port tries its protocol first), and show the detail with -v; it stops after 3s, and --identify=10s waits longer and gives each probe 1s; the target sees short connections that end before any login; --identify=false skips it"

@@ -69,17 +69,26 @@ func watchTCPEarlyClose(ctx context.Context, connection net.Conn, window time.Du
 	stop := context.AfterFunc(ctx, func() { _ = connection.SetReadDeadline(time.Now()) })
 	defer stop()
 	_, err := connection.Read(make([]byte, 1))
+	kind := classifyTCPEarlyClose(err, ctx.Err() != nil)
+	if kind == tcpEarlyCloseFIN || kind == tcpEarlyCloseRST {
+		return tcpEarlyClose{Kind: kind, After: time.Since(started)}
+	}
+	return tcpEarlyClose{Kind: kind}
+}
+
+// classifyTCPEarlyClose는 관찰 읽기의 결과를 판정한다. FIN과 RST는 ctx가 끝났어도 상대가 실제로 닫은 것이므로 먼저 본다.
+func classifyTCPEarlyClose(err error, cancelled bool) tcpEarlyCloseKind {
 	switch {
 	case err == nil:
-		return tcpEarlyClose{}
+		return ""
 	case errors.Is(err, io.EOF):
-		return tcpEarlyClose{Kind: tcpEarlyCloseFIN, After: time.Since(started)}
+		return tcpEarlyCloseFIN
 	case errors.Is(err, syscall.ECONNRESET):
-		return tcpEarlyClose{Kind: tcpEarlyCloseRST, After: time.Since(started)}
-	case ctx.Err() != nil:
-		return tcpEarlyClose{Kind: tcpEarlyCloseCut}
+		return tcpEarlyCloseRST
+	case cancelled:
+		return tcpEarlyCloseCut
 	default:
-		return tcpEarlyClose{}
+		return ""
 	}
 }
 

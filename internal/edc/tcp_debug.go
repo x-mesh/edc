@@ -278,7 +278,9 @@ func checkTCPWithProtocol(ctx context.Context, target string, identify identifyF
 			handshake, err := readTCPHandshake(connection)
 			connect.handshake, connect.handshakeOK = handshake, err == nil
 		}
-		early = watchTCPEarlyClose(ctx, connection, tcpEarlyCloseWindow)
+		// --timeout은 connect까지 제한한다. 관찰을 시간 제한으로 끊으면 연결이 유지됐는지 모르는 채 끝나므로, 300ms
+		// 관찰은 끝까지 한다. 그만큼 실행이 --timeout보다 길어질 수 있다.
+		early = watchTCPEarlyClose(context.WithoutCancel(ctx), connection, tcpEarlyCloseWindow)
 	}
 	result := probeTCPInspect(ctx, target, inspect)
 	if result.Error != nil {

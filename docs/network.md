@@ -43,7 +43,7 @@ Terminal and JSON output show actual IP addresses by default. Add `--redact` to 
 
 A failed probe shows the phase and the cause in an ERROR block. It returns exit code `1`.
 
-After the handshake, edc waits up to 300ms without sending data. If the far side closes the connection in that time (FIN or RST) before it sends anything, the check fails with `closed_early`. A transparent proxy, a VPN, or an SSH redirector can take the handshake for any port and then close the connection when its own connect to the target fails. So a handshake alone does not prove that the port is open. A server that speaks first, such as SSH, or one that stays silent, passes. A proxy that takes longer than 300ms to give up, for example in front of a port that drops SYNs, still passes. If the time limit ends before the 300ms are over, edc cannot tell whether the connection stays open, so the check fails with the `timeout` phase. `-w` treats such a close as not ready yet and keeps waiting. With `-w`, `--timeout` limits only the connect, so the 300ms watch still runs when `--timeout` is shorter. `edc doctor` and `edc tcp scan` do not wait for it.
+After the handshake, edc waits up to 300ms without sending data. If the far side closes the connection in that time (FIN or RST) before it sends anything, the check fails with `closed_early`. A transparent proxy, a VPN, or an SSH redirector can take the handshake for any port and then close the connection when its own connect to the target fails. So a handshake alone does not prove that the port is open. A server that speaks first, such as SSH, or one that stays silent, passes. A proxy that takes longer than 300ms to give up, for example in front of a port that drops SYNs, still passes. `--timeout` limits the connect, and the 300ms watch always runs to its end, so a check can take up to 300ms longer than `--timeout`. `-w` treats such a close as not ready yet and keeps waiting. If the `-w` limit ends during the watch, the attempt does not count as connected. `edc doctor` and `edc tcp scan` do not wait for it.
 
 Use `-w` to wait until a port accepts a connection, for example while a server starts:
 
@@ -212,13 +212,13 @@ When a TCP connection fails across a tunnel or a firewall, run two commands. Run
 | `no_reply` | `syn_no_reply` or `dropped_unseen` | The target host: host firewall, rp_filter, or a full listen queue |
 | `refused` | `rst` | The target host: no listener, or the host firewall rejects the port |
 | `closed_early` | `completed` | The target host: the service or its access rules close the connection |
-| `closed_early` | `rst` | The target host: no listener. A proxy on the path took the handshake and hid the RST |
+| `closed_early` | `rst` | The target host refused this client source. A proxy on the path took the handshake and hid the RST |
 | `closed_early` | `no_syn` | The path between the hosts: a proxy or redirector answered for the target |
 | `local_drop` | any | The client host: its own firewall |
 | `degraded` | `completed` | Path quality: run `edc net mtu` |
 | `connected` | `completed` | The path works. Check TLS and the application next. |
 
-For `closed_early`, a `completed` from another source does not count. If the target did not see the client source and only other sources completed, `report join` leaves the segment undetermined, because those handshakes can come from another client or a proxy. An `rst` from another source still points at the target host, because no listener answers any source.
+For `closed_early`, the results of other sources do not count. If the target did not see the client source, `report join` leaves the segment undetermined, whether the other sources completed or got an RST. Those handshakes can come from another client or a proxy, and a host firewall can refuse one source and accept another. Run `tcp expect` again with `--from` set to the address that the target sees for this client.
 
 Save both results with `--json` and give them to the network engineer. The reports name the segment, so the engineer can read one policy, selector, or NAT rule instead of the whole device configuration.
 
@@ -294,7 +294,7 @@ sudo edc tcp check --diagnose --count 10 --interval 2s --timeout 5s 10.0.0.9:543
 
 The command shows the route first: the interface, the gateway, and the source address. Then it connects `--count` times (default 5, also with `--diagnose -i` and no `-c`). It prints one line for each attempt.
 
-`--timeout` limits each connect attempt. After each connect, edc waits up to 300ms to see whether the far side closes it, as in a single check. `--interval` sets the wait after each attempt (default 1s), and includes this wait. The total time is at most count × (timeout + 300ms) plus the intervals and about 2s to start the trace.
+`--timeout` limits each connect attempt. After each connect, edc waits up to 300ms to see whether the far side closes it, as in a single check. `--interval` sets the wait after each attempt (default 1s), and includes this wait. The total time is at most count × (timeout + 300ms) plus the intervals and about 2s to start the trace. With the trace, add another 300ms for each attempt.
 
 On Linux as root, edc also traces TCP events and kernel drops for this flow. It counts SYN retransmits, resets, RTT, and drops for each attempt. This trace adds a 300ms wait after each attempt. On macOS, or without root, edc skips the trace. Then the verdict uses the connect phases only, and a warning tells you so.
 

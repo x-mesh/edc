@@ -3,8 +3,14 @@ package edc
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net"
+	"os"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -36,6 +42,14 @@ func resetAtOnce(connection *net.TCPConn) {
 	connection.Close()
 }
 
+// closeAfter는 delay 뒤에 데이터 없이 닫는다. 시간 제한보다 늦게 오는 FIN을 흉내 낸다.
+func closeAfter(delay time.Duration) func(*net.TCPConn) {
+	return func(connection *net.TCPConn) {
+		time.Sleep(delay)
+		connection.Close()
+	}
+}
+
 func stayQuiet(connection *net.TCPConn) {
 	defer connection.Close()
 	_, _ = connection.Read(make([]byte, 1))
@@ -59,12 +73,21 @@ func TestWatchTCPEarlyCloseTellsAClosedConnectionFromALiveOne(t *testing.T) {
 		{"server that speaks first", sendBanner, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			address := earlyCloseServer(t, row.serve)
+			// 서버는 client의 connect가 끝난 뒤에 닫는다. 바로 보낸 RST가 connect보다 먼저 닿으면 Linux에서 Dial이 실패한다.
+			dialed := make(chan struct{})
+			var once sync.Once
+			release := func() { once.Do(func() { close(dialed) }) }
+			defer release()
+			address := earlyCloseServer(t, func(connection *net.TCPConn) {
+				<-dialed
+				row.serve(connection)
+			})
 			connection, err := net.Dial("tcp", address)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer connection.Close()
+			release()
 			early := watchTCPEarlyClose(context.Background(), connection, tcpEarlyCloseWindow)
 			if early.Kind != row.kind {
 				t.Fatalf("kind = %q, want %q", early.Kind, row.kind)
@@ -182,13 +205,18 @@ func TestWaitTCPKeepsWaitingWhileConnectionsCloseAtOnce(t *testing.T) {
 }
 
 // 시간 제한이 관찰을 끊으면 연결이 유지됐는지 모르므로 통과시키지 않는다.
-func TestTCPCheckFailsWhenTheTimeLimitCutsTheWatch(t *testing.T) {
-	address := earlyCloseServer(t, stayQuiet)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+func TestTCPCheckWatchesPastTheTimeLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	result := checkTCPWithProtocol(ctx, address, identifyFlag{}, debugFlag{}, false)
-	if result.Status != StatusFail || result.Error == nil || result.Error.Kind != "timeout" {
-		t.Fatalf("result = %s %+v", result.Status, result.Error)
+	quiet := checkTCPWithProtocol(ctx, earlyCloseServer(t, stayQuiet), identifyFlag{}, debugFlag{}, false)
+	if quiet.Status == StatusFail {
+		t.Fatalf("silent server = %s %+v, want it kept", quiet.Status, quiet.Error)
+	}
+	late, cancelLate := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelLate()
+	closed := checkTCPWithProtocol(late, earlyCloseServer(t, closeAfter(150*time.Millisecond)), identifyFlag{}, debugFlag{}, false)
+	if closed.Error == nil || closed.Error.Kind != "closed_early" {
+		t.Fatalf("a FIN after the time limit = %s %+v, want closed_early", closed.Status, closed.Error)
 	}
 }
 
@@ -200,6 +228,39 @@ func TestWaitTCPWatchesPastTheAttemptLimit(t *testing.T) {
 	result := waitTCP(ctx, address, 100*time.Millisecond, 50*time.Millisecond, func(int, Result) {})
 	if result.Status == StatusFail {
 		t.Fatalf("result = %s %+v, want connected", result.Status, result.Error)
+	}
+}
+
+// 시도 제한이 지난 뒤 관찰 창 안에 온 FIN도 준비되지 않은 연결이다.
+func TestWaitTCPCatchesACloseAfterTheAttemptLimit(t *testing.T) {
+	address := earlyCloseServer(t, closeAfter(150*time.Millisecond))
+	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	defer cancel()
+	result := waitTCP(ctx, address, 50*time.Millisecond, 50*time.Millisecond, func(int, Result) {})
+	if result.Status != StatusFail || result.Error == nil || result.Error.Kind != "closed_early" {
+		t.Fatalf("result = %s %+v, want closed_early", result.Status, result.Error)
+	}
+}
+
+// FIN과 RST는 ctx가 끝난 뒤에 읽혀도 닫힘이다. 닫힘 없이 끊긴 읽기만 cut이다.
+func TestClassifyTCPEarlyClosePrefersACloseOverACancel(t *testing.T) {
+	reset := &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}
+	timeout := fmt.Errorf("read: %w", os.ErrDeadlineExceeded)
+	for _, row := range []struct {
+		err       error
+		cancelled bool
+		want      tcpEarlyCloseKind
+	}{
+		{io.EOF, true, tcpEarlyCloseFIN},
+		{reset, true, tcpEarlyCloseRST},
+		{timeout, true, tcpEarlyCloseCut},
+		{timeout, false, ""},
+		{nil, true, ""},
+		{errors.New("other"), false, ""},
+	} {
+		if got := classifyTCPEarlyClose(row.err, row.cancelled); got != row.want {
+			t.Errorf("classify(%v, %v) = %q, want %q", row.err, row.cancelled, got, row.want)
+		}
 	}
 }
 

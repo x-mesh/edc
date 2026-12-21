@@ -55,6 +55,9 @@ type duBrowser struct {
 	othersErr string
 	// othersRead는 마지막으로 보낸 나머지 파일 읽기의 번호다. 보던 목록을 바꾸는 키가 올려, 그 전에 보낸 읽기의 결과는 버린다.
 	othersRead int
+	// othersPending은 othersRead 번 읽기의 결과를 아직 받지 않았다는 뜻이다. 처음 읽는 동안 갱신이 그 디렉터리를 다시
+	// 읽으면, 목록이 아직 없어도 다시 읽어야 이전 트리 기준의 결과를 버린다.
+	othersPending bool
 }
 
 // duScanJob은 화면 밖에서 도는 탐색이다. finished를 닫아 끝을 알린다. 화면이 먼저 끝나도 결과를 다시 읽을 수
@@ -240,15 +243,15 @@ func (model duBrowser) browseKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			switch row := rows[model.cursor]; {
 			case row.node != nil && row.node.dir:
 				model.current, model.cursor, model.offset = row.node, 0, 0
-				model.othersRead++
+				model.othersRead, model.othersPending = model.othersRead+1, false
 			case row.node == nil && row.mount == nil:
-				model.othersRead++
+				model.othersRead, model.othersPending = model.othersRead+1, true
 				command = model.readOthers(model.othersRead)
 			}
 		}
 	case "left", "h", "backspace", "esc":
 		// 위로 올라가면 방금 나온 디렉터리나 나머지 파일 줄에 커서를 둔다. 맨 위에서는 아무것도 하지 않는다.
-		model.othersRead++
+		model.othersRead, model.othersPending = model.othersRead+1, false
 		if model.others != nil {
 			model.others, model.cursor, model.offset = nil, 0, 0
 			for index, row := range model.rows() {
@@ -291,6 +294,7 @@ func (model duBrowser) showOthers(message duOthersMsg) duBrowser {
 	if message.read != model.othersRead || message.dir != model.current {
 		return model
 	}
+	model.othersPending = false
 	if message.err != nil {
 		model.othersErr = T("du.browse.other_failed", message.err.Error())
 		return model
@@ -401,11 +405,12 @@ func (model duBrowser) refreshed(result duRefreshResult) (tea.Model, tea.Cmd) {
 	// 나머지 파일 목록은 트리 밖의 사본이다. 그 디렉터리를 다시 읽었으면 목록도 다시 읽어 새로 올린 큰 파일과 겹치지 않게 한다.
 	reread := false
 	for _, rescan := range result.dirs {
-		reread = reread || (model.others != nil && rescan.node == model.current)
+		reread = reread || ((model.others != nil || model.othersPending) && rescan.node == model.current)
 	}
 	refresher.apply(&model.scan, result)
 	for model.current.parent != nil && !duAttached(model.current) {
 		model.current, selected, model.others, reread = model.current.parent, nil, nil, false
+		model.othersPending = false
 	}
 	for index, row := range model.rows() {
 		if selected != nil && row.node == selected {
@@ -415,7 +420,7 @@ func (model duBrowser) refreshed(result duRefreshResult) (tea.Model, tea.Cmd) {
 	model.keepCursor()
 	var others tea.Cmd
 	if reread {
-		model.othersRead++
+		model.othersRead, model.othersPending = model.othersRead+1, true
 		others = model.readOthers(model.othersRead)
 	}
 	if pending := refresher.pending; pending != nil {

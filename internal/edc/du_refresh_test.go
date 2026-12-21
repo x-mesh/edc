@@ -607,3 +607,68 @@ func TestDuBrowserOtherFilesIgnoresStaleAndFailedReads(t *testing.T) {
 		t.Fatal("the error stays after a key")
 	}
 }
+
+// duOthersFrom은 Cmd를 실행해 나오는 나머지 파일 읽기 결과를 모은다. tea.Batch로 묶인 Cmd도 펼친다. 자동 갱신 타이머는
+// 간격만큼 기다리므로 부르기 전에 갱신을 꺼 둔다.
+func duOthersFrom(command tea.Cmd) []duOthersMsg {
+	if command == nil {
+		return nil
+	}
+	switch message := command().(type) {
+	case duOthersMsg:
+		return []duOthersMsg{message}
+	case tea.BatchMsg:
+		var found []duOthersMsg
+		for _, inner := range message {
+			if inner == nil {
+				continue
+			}
+			found = append(found, duOthersFrom(inner)...)
+		}
+		return found
+	}
+	return nil
+}
+
+// 처음 읽는 동안 갱신이 같은 디렉터리를 다시 읽으면, 이전 트리로 읽은 결과는 버리고 다시 읽은 결과만 연다.
+func TestDuBrowserOtherFilesReadAgainAfterARefreshDuringTheFirstRead(t *testing.T) {
+	root := duRefreshRoot(t)
+	duRefreshWrite(t, filepath.Join(root, "big"), 256<<10)
+	duRefreshWrite(t, filepath.Join(root, "a"), 8<<10)
+	duRefreshWrite(t, filepath.Join(root, "b"), 16<<10)
+	scan := duRefreshScan(t, root, 1)
+	job := &duScanJob{finished: make(chan struct{}), scan: scan}
+	close(job.finished)
+	model := newDuBrowser(root, new(atomic.Int64), nil, job, time.Now(), time.Now, false)
+	model.refreshCtx = context.Background()
+	next, _ := model.Update(duScanDoneMsg{})
+	next, _ = next.Update(tea.WindowSizeMsg{Width: 300, Height: 20})
+	browser := next.(duBrowser)
+	browser.refresh.on = false
+	browser.cursor = duBrowserOtherRow(t, browser)
+	next, first := browser.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	browser = next.(duBrowser)
+	// 처음 읽기가 돌아오기 전에 큰 파일이 생기고, 갱신이 그 파일을 큰 파일 줄로 올린다.
+	duRefreshWrite(t, filepath.Join(root, "huge"), 512<<10)
+	rescan := browser.refresh.rescan(browser.current)().(duRefreshDoneMsg)
+	next, command := browser.Update(rescan)
+	browser = next.(duBrowser)
+	again := duOthersFrom(command)
+	if len(again) != 1 {
+		t.Fatalf("the refresh sent %d reads of the other files", len(again))
+	}
+	next, _ = browser.Update(first())
+	if browser = next.(duBrowser); browser.others != nil {
+		t.Fatalf("the first read opened %q", duRowNames(browser.rows()))
+	}
+	want := browser.rows()[duBrowserOtherRow(t, browser)]
+	next, _ = browser.Update(again[0])
+	browser = next.(duBrowser)
+	var total uint64
+	for _, file := range browser.others {
+		total += file.total
+	}
+	if got := duRowNames(browser.rows()); strings.Contains(got, "huge") || total != want.bytes || int64(len(browser.others)) != want.files {
+		t.Fatalf("rows %q, %d bytes; the row has %d files, %d bytes", got, total, want.files, want.bytes)
+	}
+}

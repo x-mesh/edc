@@ -323,9 +323,13 @@ SIGKILL of the wrapper cannot produce an end record. Descendants outside the chi
 
 ## Search code and file paths
 
-In a terminal, `edc grep ValidateToken` searches code in the current directory with path and line number. Use `edc grep -f auth` (or `--files`) to find file paths containing `auth`; `--code` explicitly selects code search. Both default to the current directory, honor `.gitignore` in the repository and nested directories, and skip hidden entries and `.git`. Pass `--hidden` to include hidden entries and `--no-ignore` to bypass `.gitignore`; `.git` is still skipped. Explicit file paths are searched directly.
+With one pattern and no input on stdin, `edc grep ValidateToken` searches code in the current directory and prints the path and the line number. A terminal, `/dev/null` and a closed stdin give no input. A pipe, a redirected file and a socket are input, and `edc grep` reads them. `--code` selects code search explicitly. Code search applies `.gitignore` in the repository and in nested directories, and skips hidden entries and `.git`. `--hidden` includes hidden entries. `--no-ignore` turns off `.gitignore` rules. edc always skips `.git`. edc searches a file or a directory that you name, even if a `.gitignore` rule excludes it. The rules above that directory do not apply inside it.
 
-`-i` ignores case and `-E` uses a regular expression. `--files` matches paths relative to each search root; `-l` with `--code` lists files whose contents match. Code search reads current files without the log index. Exit codes are 0 for matches, 1 for none, and 2 for errors.
+`edc grep -f auth` (or `--files`) lists the files with `auth` in their path. It uses the candidates and the rules of `edc find`: it includes hidden files, and it applies `.gitignore` only inside a git work tree. It matches the text as written, so its result is a part of the `edc find` result.
+
+If the rules left paths out, stderr gives their number. In a terminal, the line always appears. In a pipe, it appears only when nothing matched.
+
+`-i` ignores case and `-E` uses a regular expression. `--files` matches paths relative to each search root, so the name of the start directory does not match; `-l` with `--code` lists files whose contents match. Code search reads current files without the log index. Exit codes are 0 for matches, 1 for none, and 2 for errors.
 
 With piped or redirected stdin, a bare pattern reads stdin; an explicit path retains the existing log search. Log-specific flags also retain log search behavior.
 

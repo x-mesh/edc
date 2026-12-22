@@ -206,6 +206,45 @@ func TestRunFindWritesJSON(t *testing.T) {
 }
 
 // stdin을 읽다 EOF가 아닌 오류가 나면 후보가 거기서 끊긴 것이다. 찾은 것은 쓰되 오류를 알리고 2로 끝난다.
+// 제외 규칙이 뺀 항목이 있고 결과가 없으면 터미널이 아니어도 알린다. 결과가 있으면 터미널에서만 알린다.
+func TestRunFindReportsIgnoredPaths(t *testing.T) {
+	root := t.TempDir()
+	writeFindTree(t, root, ".git/HEAD", ".gitignore", "build/out.txt", "main.go")
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("build/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		pattern  string
+		terminal bool
+		code     int
+		note     bool
+	}{
+		{"out.txt", false, 1, true},
+		{"main.go", false, 0, false},
+		{"main.go", true, 0, true},
+	} {
+		var stdout, stderr bytes.Buffer
+		env := testFindEnv(&stdout, &stderr)
+		env.stderrTerminal = tc.terminal
+		code := runFindWith([]string{tc.pattern, root}, env)
+		if code != tc.code || strings.Contains(stderr.String(), T("find.note.ignored", 1)) != tc.note {
+			t.Errorf("%+v: code %d stderr %q", tc, code, stderr.String())
+		}
+	}
+	out := filepath.Join(t.TempDir(), "find.json")
+	if code := runFindWith([]string{"--json", out, "out.txt", root}, testFindEnv(io.Discard, io.Discard)); code != 1 {
+		t.Fatalf("json code %d", code)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report findJSONReport
+	if err := json.Unmarshal(data, &report); err != nil || report.Ignored != 1 {
+		t.Fatalf("json ignored = %d, %v: %s", report.Ignored, err, data)
+	}
+}
+
 func TestRunFindReportsAStdinReadError(t *testing.T) {
 	var got []string
 	report := findReadStdin(io.MultiReader(strings.NewReader("a.txt\nb.txt\n"), iotest.ErrReader(errors.New("input/output error"))), func(batch []findEntry) bool {

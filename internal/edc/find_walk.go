@@ -107,6 +107,8 @@ type findWalkReport struct {
 	ReadErr     error
 	Problems    []string
 	Directories int
+	// Ignored는 .gitignore 규칙으로 뺀 항목 수다. 뺀 디렉터리는 안을 읽지 않으므로 하나로 센다.
+	Ignored int
 }
 
 // findRoot는 시작 경로 하나의 순회 설정이다.
@@ -237,6 +239,7 @@ type findWalker struct {
 	unreadable      []string
 	unreadableCount int
 	directories     int
+	ignored         int
 }
 
 // findWalk는 시작 경로들을 읽고 후보를 묶음으로 emit에 넘긴다. emit은 이 goroutine에서만 불리고, false를 돌려주면 순회를 멈춘다.
@@ -346,6 +349,7 @@ loop:
 	slices.Sort(report.Unreadable)
 	report.UnreadableCount = walker.unreadableCount
 	report.Directories = walker.directories
+	report.Ignored = walker.ignored
 	return report
 }
 
@@ -446,6 +450,10 @@ func (walker *findWalker) prepareRoot(root string, mounts []diskMount, mountErr 
 			// 시작 디렉터리 자신의 .gitignore는 목록을 읽을 때 연다.
 			for index := len(ancestors) - 1; index >= 1; index-- {
 				_ = grepReadIgnore(ancestors[index], grepIgnoreDomain(base, ancestors[index]), &dir.patterns)
+			}
+			// 이름으로 준 디렉터리는 제외 규칙보다 앞선다. 상위 규칙이 이 디렉터리를 빼면 그 규칙을 버리고, 안의 .gitignore만 쓴다.
+			if len(dir.parts) > 0 && len(dir.patterns) > 0 && gitignore.NewMatcher(dir.patterns).Match(dir.parts, true) {
+				dir.parts, dir.patterns = nil, nil
 			}
 		}
 	}
@@ -577,6 +585,14 @@ func (walker *findWalker) entries(worker int, dir findDir, batch []fs.DirEntry, 
 	shown := findDisplayPath(dir.display)
 	found := make([]findEntry, 0, len(batch))
 	var subdirs []findDir
+	ignored := 0
+	defer func() {
+		if ignored > 0 {
+			walker.mu.Lock()
+			walker.ignored += ignored
+			walker.mu.Unlock()
+		}
+	}()
 	for _, entry := range batch {
 		name := entry.Name()
 		if name == ".git" {
@@ -588,6 +604,7 @@ func (walker *findWalker) entries(worker int, dir findDir, batch []fs.DirEntry, 
 		if dir.root.ignore {
 			childParts = append(slices.Clip(dir.parts), name)
 			if matcher != nil && matcher.Match(childParts, kind == findKindDir) {
+				ignored++
 				continue
 			}
 		}

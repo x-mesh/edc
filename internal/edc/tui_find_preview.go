@@ -30,6 +30,8 @@ type findPreview struct {
 	header string
 	lines  []string
 	note   string
+	// hitFrom과 hitTo는 맞은 줄의 범위다(lines의 index, hitTo는 포함하지 않는다). 내용과 뜻 범위의 미리보기가 채운다.
+	hitFrom, hitTo int
 }
 
 type findPreviewMsg struct {
@@ -198,19 +200,29 @@ func (model *findModel) previewCmd() tea.Cmd {
 	if !model.previewOn {
 		return nil
 	}
-	hit, ok := model.selected()
+	path, _, line, ok := model.selection()
 	if !ok {
-		model.preview = findPreview{}
+		model.preview, model.previewPath = findPreview{}, ""
 		return nil
 	}
-	path := model.paths[hit]
-	if path == model.previewPath {
+	end := line
+	if model.scoped() {
+		end = model.hits[model.cursor].end
+	}
+	// 같은 파일의 다른 줄을 고르면 미리보기도 그 줄로 옮긴다.
+	key := fmt.Sprintf("%s\x00%d", path, line)
+	if key == model.previewPath {
 		return nil
 	}
-	model.previewPath = path
+	model.previewPath = key
 	model.previewGeneration++
 	model.preview = findPreview{path: path, note: T("find.preview.loading")}
 	generation, now := model.previewGeneration, model.config.now()
+	if line > 0 {
+		return func() tea.Msg {
+			return findPreviewMsg{generation: generation, preview: loadFindPreviewAt(path, line, end, now)}
+		}
+	}
 	return func() tea.Msg { return findPreviewMsg{generation: generation, preview: loadFindPreview(path, now)} }
 }
 
@@ -232,9 +244,12 @@ func (model findModel) previewLines(width, height int) []string {
 	if preview.header != "" {
 		lines = append(lines, model.paint(preview.header, richGray, false))
 	}
-	for _, line := range preview.lines {
+	for index, line := range preview.lines {
 		if len(lines) >= height-1 && preview.note != "" || len(lines) >= height {
 			break
+		}
+		if index >= preview.hitFrom && index < preview.hitTo {
+			line = model.paint(line, richCyan, true)
 		}
 		lines = append(lines, line)
 	}

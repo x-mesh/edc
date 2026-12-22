@@ -117,6 +117,9 @@ type grepCodeWalkResult struct {
 // dir는 path 아래를 훑는다. parts는 제외 규칙의 기준에서 본 경로 조각이다.
 func (walk *grepCodeWalk) dir(path string, parts []string, patterns []gitignore.Pattern) grepCodeWalkResult {
 	var result grepCodeWalkResult
+	if walk.options.stop != nil && walk.options.stop() {
+		return result
+	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		result.problems = append(result.problems, fmt.Sprintf("%s: %v", path, err))

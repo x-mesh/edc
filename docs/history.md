@@ -350,6 +350,8 @@ edc search --meaning -m 5 'retry budget'
 | `--text` | Exact text in code | The same as `edc grep --code <query> <path>`. `-E` reads the query as a regular expression, and `-i` ignores case. |
 | `--meaning` | Meaning | The semantic result that the next paragraphs describe. |
 
+On a terminal, `edc search` without a query opens the picker of `edc find`. `←` and `→` change the scope between name, text, and meaning, and `--text` or `--meaning` selects the scope that opens. `Enter` writes the selected path to stdout. In the text and meaning scopes it writes `path:line`. [Find files](monitoring.md#find-files) describes the picker.
+
 With one of these options, edc prints only that section and cuts the result only if you give `-m`. stderr then gives the number that it cut. `--hidden` adds hidden files to the text section. `--no-ignore` turns off `.gitignore` rules in the names and text sections. The meaning section always uses the default rules, because the index holds those files.
 
 If the semantic model is not installed, the meaning section ranks by keywords. stderr says so, and the JSON `method` is `keyword`. `edc search` does not download the model by itself. `--meaning` asks before the download, and `edc search index init --yes` installs the model.

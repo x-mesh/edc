@@ -44,6 +44,15 @@ find:
     hint: "enter 出力 · esc 取り消し · ↑↓ 移動 · tab プレビュー · ctrl+o 編集 · ctrl+v 表示 · ctrl+f grep · ctrl+t シェル"
     hint_pipe: "enter 出力 · esc 取り消し · ↑↓ 移動 · tab プレビュー"
     grep_hint: "enter 検索 · esc 戻る"
+    scope_name: "名前"
+    scope_text: "内容"
+    scope_meaning: "意味"
+    searching: "検索中"
+    scope_hint: "←→ 範囲"
+    scope_keyword: "キーワード順位、semantic モデルなし"
+    scope_partial: "時間の上限で停止、質問かパスを絞ってください"
+    scope_meaning_wait: "ディレクトリの最初の意味検索は index を作ります"
+    scope_failed: "検索に失敗"
   preview:
     loading: "読み込み中…"
     error: "読めない: %s"
@@ -53,6 +62,7 @@ find:
     empty: "空のファイル"
     empty_dir: "空のディレクトリ"
     binary: "バイナリファイル、%s"
+    past: "一致した行は先頭 %s より後ろにあるため、プレビューに表示されません"
     truncated: "先頭 %s のみ表示"
     more: "ほか %d 件"
   group:

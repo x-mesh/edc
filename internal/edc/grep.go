@@ -41,6 +41,8 @@ const (
 )
 
 type grepOptions struct {
+	// stop이 true를 돌려주면 코드 검색이 남은 디렉터리와 파일을 건너뛴다. 선택 화면이 시간 한도와 결과 수 한도에 쓴다.
+	stop       func() bool
 	pattern    string
 	codeMode   bool
 	askMode    bool
@@ -118,8 +120,11 @@ func parseSearchOptions(args []string, stderr io.Writer) (searchOptions, error) 
 			options.limitSet = true
 		}
 	})
-	if options.limit < 1 || options.limit > 100 || set.NArg() == 0 {
+	if options.limit < 1 || options.limit > 100 {
 		return options, errors.New(T("cli.usage", searchUsage))
+	}
+	if set.NArg() == 0 {
+		return options, errSearchNoQuery
 	}
 	positionals := set.Args()
 	options.query = positionals[0]
@@ -162,6 +167,12 @@ func runSearchWithInput(args []string, input io.Reader, terminal bool, stdout, s
 		return 2
 	}
 	options, err := parseSearchOptions(args, stderr)
+	if errors.Is(err, errSearchNoQuery) {
+		if code, shown := searchPick(options, terminal, stdout, stderr); shown {
+			return code
+		}
+		err = errors.New(T("cli.usage", searchUsage))
+	}
 	if err != nil {
 		if !errors.Is(err, errFlagReported) && !errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stderr, err)
@@ -169,6 +180,42 @@ func runSearchWithInput(args []string, input io.Reader, terminal bool, stdout, s
 		return 2
 	}
 	return runSearchSections(options, input, terminal, stdout, stderr)
+}
+
+// errSearchNoQuery는 질의 없이 부른 것이다. 터미널에서는 선택 화면을 연다.
+var errSearchNoQuery = errors.New("search: no query")
+
+// searchPick은 질의 없는 edc search의 선택 화면이다. edc find와 같은 화면을 --text나 --meaning이 고른 범위로 열고,
+// 내용과 뜻 범위에서 고른 것은 경로:줄로 쓴다. 터미널이 아니거나 --json이면 열지 않는다.
+func searchPick(options searchOptions, terminal bool, stdout, stderr io.Writer) (int, bool) {
+	if !terminal || options.json || findPicker == nil {
+		return 0, false
+	}
+	findArgs := []string(nil)
+	if options.noIgnore {
+		findArgs = append(findArgs, "--no-ignore")
+	}
+	if options.regex {
+		findArgs = append(findArgs, "-E")
+	}
+	picked, err := parseFindOptions(findArgs, stderr, false)
+	if err != nil {
+		return 0, false
+	}
+	env := findEnv{
+		stdin: os.Stdin, stdout: stdout, stderr: stderr, sources: hostFindSources(), now: time.Now, lineChoice: true,
+		scopeHidden: options.hidden, scopeIgnoreCase: options.ignoreCase,
+	}
+	if file, ok := stdout.(*os.File); ok {
+		env.stdoutTerminal = isTerminal(file)
+	}
+	switch {
+	case options.meaning:
+		env.scope = findScopeMeaning
+	case options.text:
+		env.scope = findScopeText
+	}
+	return findPicker(picked, env)
 }
 
 // searchSkipsMeaning은 인자가 --name이나 --text만 고르고 --meaning은 고르지 않았는지 본다.
@@ -883,6 +930,10 @@ func grepSearchFiles(targets []string, options grepOptions, matcher *grepMatcher
 					<-slots
 					return
 				}
+				if options.stop != nil && options.stop() {
+					queue.finish(index, grepFileResult{})
+					continue
+				}
 				if info, err := os.Stat(targets[index]); err == nil && info.Size() >= grepIndexMinSize {
 					queue.finish(index, grepFileResult{inline: true})
 					continue
@@ -898,6 +949,9 @@ func grepSearchFiles(targets []string, options grepOptions, matcher *grepMatcher
 	found, failed := false, false
 	for index, path := range targets {
 		result := queue.drain(index, printer.out)
+		if result.inline && options.stop != nil && options.stop() {
+			result.inline = false
+		}
 		if result.inline {
 			result.found, result.err = grepSearchFile(path, options, matcher, buffers, printer, hints)
 		} else {

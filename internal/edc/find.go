@@ -300,13 +300,13 @@ func (filter findFilter) keep(entry findEntry) bool {
 }
 
 func runFindList(options findOptions, env findEnv) int {
-	matcher, truncated, err := newFindMatcher(options.pattern, options.regex)
-	if err != nil {
-		fmt.Fprintln(env.stderr, T("find.error.regex", err.Error()))
-		return 2
-	}
-	if options.matcher != nil {
-		matcher, truncated = options.matcher, false
+	matcher, truncated := options.matcher, false
+	if matcher == nil {
+		var err error
+		if matcher, truncated, err = newFindMatcher(options.pattern, options.regex); err != nil {
+			fmt.Fprintln(env.stderr, T("find.error.regex", err.Error()))
+			return 2
+		}
 	}
 	started := env.now()
 	filter := newFindFilter(options, started)

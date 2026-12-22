@@ -314,7 +314,7 @@ command:
       - "Semantic search runs locally through edc search. edc search index init --yes downloads the English MiniLM model and runtime with your confirmation."
       - "The index is stored in the user cache, not the project. Files that change are re-embedded on the next semantic query."
       - "edc grep searches literal text, regex, logs, code, or file paths. Semantic queries belong to edc search."
-      - "With one pattern and no piped input, grep searches code in the current directory. A terminal and /dev/null are not piped input. Pipes read stdin; an explicit path keeps log search behavior."
+      - "With one pattern and no input on stdin, grep searches code in the current directory. A terminal, /dev/null and a closed stdin give no input. A pipe, a redirected file and a socket are input, and grep reads them. An explicit path keeps log search behavior."
       - "Code search defaults to the current directory and skips hidden files and .git; --hidden includes hidden files, --no-ignore ignores .gitignore. A directory that you name is searched even if a .gitignore rule excludes it."
       - "If the rules left paths out, stderr gives their number: always in a terminal, and elsewhere only when nothing matched."
       - "-f lists files with the candidates and the rules of edc find: hidden files are included, and .gitignore applies only inside a git work tree. It matches the text as written, so its result is a part of the edc find result."

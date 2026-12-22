@@ -212,11 +212,16 @@ func parseGrepOptions(args []string, stderr io.Writer, now time.Time) (grepOptio
 	return parseGrepOptionsForInput(args, stderr, now, false)
 }
 
-// grepNoInput은 stdin에 읽을 입력이 없는지 본다. 터미널과 /dev/null 같은 문자 장치, 그리고 닫힌 stdin이 그렇다. 파이프, 파일,
-// 소켓은 입력이다. sshd나 Node가 준 소켓을 입력이 아니라고 보면 넘겨받은 로그를 버리고 현재 디렉터리를 찾는다.
+// grepNoInput은 stdin에 읽을 입력이 없는지 본다. 터미널, /dev/null, 닫힌 stdin이 그렇다. 파이프, 파일, 소켓, 그리고
+// /dev/zero나 직렬 장치 같은 다른 문자 장치는 입력이다. sshd나 Node가 준 소켓을 입력이 아니라고 보면 넘겨받은 로그를
+// 버리고 현재 디렉터리를 찾는다.
 func grepNoInput(stdin *os.File) bool {
 	info, err := stdin.Stat()
-	return err != nil || info.Mode()&os.ModeCharDevice != 0
+	if err != nil || isTerminal(stdin) {
+		return true
+	}
+	null, err := os.Stat(os.DevNull)
+	return err == nil && os.SameFile(info, null)
 }
 
 // parseGrepOptionsForInput의 noInput은 grepNoInput의 값이다. 그때 패턴 하나만 주면 현재 디렉터리의 코드를 찾는다. 터미널

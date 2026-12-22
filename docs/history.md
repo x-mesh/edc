@@ -323,7 +323,7 @@ SIGKILL of the wrapper cannot produce an end record. Descendants outside the chi
 
 ## Search code and file paths
 
-With one pattern and no piped input, `edc grep ValidateToken` searches code in the current directory and prints the path and the line number. A terminal and `/dev/null` are not piped input. `--code` selects code search explicitly. Code search applies `.gitignore` in the repository and in nested directories, and skips hidden entries and `.git`. `--hidden` includes hidden entries. `--no-ignore` turns off `.gitignore` rules. edc always skips `.git`. edc searches a file or a directory that you name, even if a `.gitignore` rule excludes it. The rules above that directory do not apply inside it.
+With one pattern and no input on stdin, `edc grep ValidateToken` searches code in the current directory and prints the path and the line number. A terminal, `/dev/null` and a closed stdin give no input. A pipe, a redirected file and a socket are input, and `edc grep` reads them. `--code` selects code search explicitly. Code search applies `.gitignore` in the repository and in nested directories, and skips hidden entries and `.git`. `--hidden` includes hidden entries. `--no-ignore` turns off `.gitignore` rules. edc always skips `.git`. edc searches a file or a directory that you name, even if a `.gitignore` rule excludes it. The rules above that directory do not apply inside it.
 
 `edc grep -f auth` (or `--files`) lists the files with `auth` in their path. It uses the candidates and the rules of `edc find`: it includes hidden files, and it applies `.gitignore` only inside a git work tree. It matches the text as written, so its result is a part of the `edc find` result.
 

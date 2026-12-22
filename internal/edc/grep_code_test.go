@@ -21,14 +21,18 @@ import (
 func TestGrepCodeAndFileSearch(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
-		".gitignore":      "ignored/\n*.gen\n!keep.gen\n",
-		"src/.gitignore":  "secret.go\n",
-		"src/auth.go":     "package src\nfunc AuthToken() {}\n",
-		"src/secret.go":   "AuthToken secret\n",
-		"src/a.gen":       "AuthToken generated\n",
-		"src/keep.gen":    "AuthToken kept\n",
-		"ignored/auth.go": "AuthToken ignored\n",
-		".hidden/auth.go": "AuthToken hidden\n",
+		".gitignore":         "ignored/\n*.gen\n!keep.gen\n",
+		"src/.gitignore":     "secret.go\n",
+		"src/auth.go":        "package src\nfunc AuthToken() {}\n",
+		"src/secret.go":      "AuthToken secret\n",
+		"src/a.gen":          "AuthToken generated\n",
+		"src/keep.gen":       "AuthToken kept\n",
+		"ignored/auth.go":    "AuthToken ignored\n",
+		".hidden/auth.go":    "AuthToken hidden\n",
+		"src/a[.txt":         "bracket\n",
+		"ignored/.gitignore": "drop.go\n",
+		"ignored/drop.go":    "AuthToken dropped\n",
+		"ignored/a.gen":      "AuthToken generated in ignored\n",
 		// edc grep -f는 edc find의 탐색을 쓰고, find는 git 작업 트리 안에서만 .gitignore를 적용한다.
 		".git/HEAD": "ref: refs/heads/main\n",
 	}
@@ -49,7 +53,11 @@ func TestGrepCodeAndFileSearch(t *testing.T) {
 		{[]string{"--code", "--hidden", "--no-ignore", "AuthToken", root}, []string{"secret.go", "a.gen", "ignored/", ".hidden/"}, nil},
 		{[]string{"--files", "auth", root}, []string{"src/auth.go", ".hidden/auth.go"}, []string{"ignored/"}},
 		{[]string{"--files", "-E", "-i", "AUTH\\.GO$", root}, []string{"src/auth.go", ".hidden/auth.go"}, []string{"ignored/"}},
-		{[]string{"--files", "--no-ignore", "auth", root}, []string{"src/auth.go", "ignored/auth.go"}, []string{".git/"}},
+		{[]string{"--files", "--no-ignore", "auth", root}, []string{"src/auth.go", "ignored/auth.go", ".hidden/auth.go"}, []string{".git/"}},
+		// 글자 그대로 맞춘다. 정규식 문자가 든 이름도 찾는다.
+		{[]string{"--files", "[", root}, []string{"src/a[.txt"}, []string{"auth.go"}},
+		// 이름으로 준 제외 디렉터리 안에서는 그 디렉터리의 .gitignore만 따른다.
+		{[]string{"--code", "AuthToken", filepath.Join(root, "ignored")}, []string{"ignored/auth.go:1:", "ignored/a.gen:1:"}, []string{"ignored/drop.go"}},
 		{[]string{"--files", "auth", filepath.Join(root, "ignored")}, []string{"ignored/auth.go"}, nil},
 		{[]string{"--code", "AuthToken", filepath.Join(root, "ignored")}, []string{"ignored/auth.go:1:"}, nil},
 		{[]string{"--code", "-l", "AuthToken", root}, []string{"src/auth.go\n"}, []string{"src/auth.go:2:"}},
@@ -232,8 +240,8 @@ func TestGrepCodeAndFilesReportIgnoredPathsWithoutAMatch(t *testing.T) {
 	}
 }
 
-// stdin이 파이프나 파일이 아니어도 문자 장치가 아니면 입력이다. 소켓으로 받은 로그를 버리고 현재 디렉터리를 찾지 않는다.
-func TestGrepNoInputIsOnlyACharacterDeviceOrAClosedStdin(t *testing.T) {
+// 터미널, /dev/null, 닫힌 stdin만 입력이 없는 것이다. 소켓으로 받은 로그를 버리고 현재 디렉터리를 찾지 않는다.
+func TestGrepNoInputIsOnlyATerminalNullOrAClosedStdin(t *testing.T) {
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
@@ -262,10 +270,16 @@ func TestGrepNoInputIsOnlyACharacterDeviceOrAClosedStdin(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed.Close()
+	// /dev/zero는 문자 장치지만 읽을 데이터가 있다.
+	zero, err := os.Open("/dev/zero")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero.Close()
 	for name, tc := range map[string]struct {
 		stdin *os.File
 		want  bool
-	}{"null": {null, true}, "closed": {closed, true}, "pipe": {reader, false}, "file": {file, false}, "socket": {socket, false}} {
+	}{"null": {null, true}, "closed": {closed, true}, "pipe": {reader, false}, "file": {file, false}, "socket": {socket, false}, "zero": {zero, false}} {
 		if got := grepNoInput(tc.stdin); got != tc.want {
 			t.Errorf("%s: no input = %t, want %t", name, got, tc.want)
 		}

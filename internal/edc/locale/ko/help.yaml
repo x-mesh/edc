@@ -314,7 +314,7 @@ command:
       - "semantic 검색은 edc search로 로컬에서 실행합니다. edc search index init --yes는 확인 후 영문 MiniLM 모델과 runtime을 내려받습니다."
       - "index는 프로젝트가 아닌 사용자 cache에 저장합니다. 변경된 파일은 다음 semantic 검색 때 다시 벡터화합니다."
       - "edc grep은 literal, regex, log, code, file path를 검색합니다. semantic 질의는 edc search에만 있습니다."
-      - "패턴만 주고 파이프 입력이 없으면 현재 디렉터리의 코드를 검색합니다. 터미널과 /dev/null은 파이프 입력이 아닙니다. 파이프는 stdin을 읽고, 경로를 지정하면 기존 로그 검색을 사용합니다."
+      - "패턴만 주고 stdin에 입력이 없으면 현재 디렉터리의 코드를 검색합니다. 터미널, /dev/null, 닫힌 stdin은 입력이 없는 것입니다. 파이프, 리다이렉트한 파일, 소켓은 입력이므로 읽습니다. 경로를 지정하면 기존 로그 검색을 사용합니다."
       - "코드 검색은 기본으로 현재 디렉터리에서 숨김 파일과 .git을 제외합니다. --hidden과 --no-ignore로 범위를 넓힙니다. 이름으로 준 디렉터리는 .gitignore 규칙이 제외해도 검색합니다."
       - "규칙으로 뺀 항목이 있으면 stderr에 개수를 알립니다. 터미널에서는 항상, 그 밖에서는 일치가 없을 때만 알립니다."
       - "-f는 edc find와 같은 후보와 규칙으로 파일을 나열합니다. 숨김 파일을 포함하고, .gitignore는 git 작업 트리 안에서만 적용합니다. 글자 그대로 맞추므로 결과는 edc find 결과의 일부입니다."

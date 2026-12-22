@@ -50,6 +50,8 @@ type findOptions struct {
 	// group과 inventory는 --group이다. sizeText와 changedText는 원격으로 넘길 원래 값이다.
 	group, inventory      string
 	sizeText, changedText string
+	// matcher는 pattern 대신 쓰는 판정이다. edc grep -f가 같은 후보를 글자 그대로 맞출 때 넣는다.
+	matcher findMatcher
 }
 
 // findTypeValue는 --type이다. 여러 번 주거나 쉼표로 이을 수 있다.
@@ -303,6 +305,9 @@ func runFindList(options findOptions, env findEnv) int {
 		fmt.Fprintln(env.stderr, T("find.error.regex", err.Error()))
 		return 2
 	}
+	if options.matcher != nil {
+		matcher, truncated = options.matcher, false
+	}
 	started := env.now()
 	filter := newFindFilter(options, started)
 	var matches []findMatch
@@ -479,6 +484,10 @@ func findWriteNotes(stderr io.Writer, options findOptions, report findWalkReport
 	if report.MountErr != nil && !errors.Is(report.MountErr, errors.ErrUnsupported) {
 		lines = append(lines, T("find.note.mount_error", report.MountErr.Error()))
 	}
+	// 제외 규칙은 저장소마다 늘 걸리므로, 터미널이 아니면 결과가 없을 때만 알린다. 그때는 규칙이 답을 가렸을 수 있다.
+	if report.Ignored > 0 && (terminal || counts.matches == 0) {
+		lines = append(lines, T("find.note.ignored", report.Ignored))
+	}
 	if report.UnreadableCount > 0 {
 		lines = append(lines, T("find.note.unreadable", report.UnreadableCount))
 	}
@@ -540,6 +549,7 @@ type findJSONReport struct {
 	Paths           []string          `json:"paths"`
 	Matches         []findJSONMatch   `json:"matches"`
 	Skipped         []findSkip        `json:"skipped"`
+	Ignored         int               `json:"ignored"`
 	Unreadable      []string          `json:"unreadable"`
 	UnreadableCount int               `json:"unreadable_count"`
 	Stalled         []string          `json:"stalled"`
@@ -566,7 +576,7 @@ func findKindName(kind findKind) string {
 func writeFindJSON(options findOptions, version string, report findWalkReport, matches []findMatch, limited, truncated bool, elapsed time.Duration) error {
 	out := findJSONReport{
 		SchemaVersion: "1.0", Tool: map[string]string{"name": "edc", "version": version}, Pattern: options.pattern, Paths: options.paths,
-		Matches: make([]findJSONMatch, 0, len(matches)), Skipped: report.Skipped, Unreadable: report.Unreadable,
+		Matches: make([]findJSONMatch, 0, len(matches)), Skipped: report.Skipped, Ignored: report.Ignored, Unreadable: report.Unreadable,
 		UnreadableCount: report.UnreadableCount, Stalled: report.Stalled, Partial: report.Partial, Limited: limited,
 		QueryCut: truncated, Problems: report.Problems, DurationMS: elapsed.Milliseconds(),
 	}

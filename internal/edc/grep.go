@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,7 +49,6 @@ type grepOptions struct {
 	askJSON    bool
 	askLimit   int
 	pathMode   bool
-	pathRegex  *regexp.Regexp
 	hidden     bool
 	noIgnore   bool
 	regex      bool
@@ -212,7 +212,9 @@ func parseGrepOptions(args []string, stderr io.Writer, now time.Time) (grepOptio
 	return parseGrepOptionsForInput(args, stderr, now, false)
 }
 
-func parseGrepOptionsForInput(args []string, stderr io.Writer, now time.Time, terminal bool) (grepOptions, []string, error) {
+// parseGrepOptionsForInput의 noInput은 stdin에 읽을 입력이 없다는 뜻이다. 터미널과 /dev/null이 그렇다. 그때 패턴 하나만
+// 주면 현재 디렉터리의 코드를 찾는다. 터미널 여부로 가르면 cron이나 agent에서 같은 명령이 빈 stdin을 읽고 조용히 끝난다.
+func parseGrepOptionsForInput(args []string, stderr io.Writer, now time.Time, noInput bool) (grepOptions, []string, error) {
 	set := newFlagSet("grep")
 	set.SetOutput(stderr)
 	options := grepOptions{minLevel: -1, now: now}
@@ -248,7 +250,7 @@ func parseGrepOptionsForInput(args []string, stderr io.Writer, now time.Time, te
 			logOptions = true
 		}
 	})
-	if terminal && set.NArg() == 1 && !options.codeMode && !options.pathMode && !options.askMode && !logOptions {
+	if noInput && set.NArg() == 1 && !options.codeMode && !options.pathMode && !options.askMode && !logOptions {
 		options.codeMode = true
 	}
 	if options.codeMode || options.pathMode {
@@ -265,20 +267,9 @@ func parseGrepOptionsForInput(args []string, stderr io.Writer, now time.Time, te
 	if (set.NArg() == 0 && !filtered) || options.context < 0 || options.last < 0 || options.jobs < 0 || (*index && *noIndex) {
 		return options, nil, errors.New(T("cli.usage", grepUsage))
 	}
-	if options.pathMode || (options.codeMode && options.regex) {
-		expression := set.Arg(0)
-		if options.pathMode && !options.regex {
-			expression = regexp.QuoteMeta(expression)
-		}
-		if options.pathMode && options.ignoreCase {
-			expression = "(?i)" + expression
-		}
-		compiled, err := regexp.Compile(expression)
-		if err != nil {
+	if options.codeMode && options.regex {
+		if _, err := regexp.Compile(set.Arg(0)); err != nil {
 			return options, nil, err
-		}
-		if options.pathMode {
-			options.pathRegex = compiled
 		}
 	}
 
@@ -333,7 +324,8 @@ func parseGrepOptionsForInput(args []string, stderr io.Writer, now time.Time, te
 // grepRun은 grep의 본체다. stdout이 터미널이면 색을 쓰고, stderr가 터미널이면 hint를 낸다. 종료 코드는 grep과 같다.
 // 찾으면 0, 없으면 1, 오류가 있으면 2다.
 func grepRun(args []string, stdin, stdout, stderr *os.File) int {
-	options, paths, err := parseGrepOptionsForInput(args, stderr, time.Now(), isTerminal(stdin))
+	noInput := !findStdinPipe(stdin)
+	options, paths, err := parseGrepOptionsForInput(args, stderr, time.Now(), noInput)
 	if err != nil {
 		if !errors.Is(err, errFlagReported) && !errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stderr, err)
@@ -343,15 +335,20 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 	if (options.codeMode || options.pathMode || options.askMode) && len(paths) == 0 {
 		paths = []string{"."}
 	}
-	if len(paths) == 0 && isTerminal(stdin) {
+	if len(paths) == 0 && noInput {
 		fmt.Fprintln(stderr, T("cli.usage", grepUsage))
 		return 2
+	}
+	if options.pathMode {
+		return grepRunPaths(options, paths, stdout, stderr)
 	}
 	var targets []string
 	var directories int
 	var problems []string
-	if options.codeMode || options.pathMode {
-		targets, directories, problems = grepCodeTargets(paths, options)
+	var scan grepCodeScan
+	if options.codeMode {
+		scan = grepCodeScanPaths(paths, options)
+		targets, directories, problems = scan.files, scan.directories, scan.problems
 	} else {
 		targets, directories, problems = grepTargets(paths)
 	}
@@ -363,10 +360,6 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 	printer := &grepPrinter{out: out, color: richEnabled(stdout), showPath: options.codeMode || len(targets) > 1 || directories > 0, numbers: options.numbers, context: options.context}
 	hints := &grepHints{options: options}
 	found := false
-	var pathRoots []grepPathRoot
-	if options.pathMode && printer.color {
-		pathRoots = grepPathRoots(paths)
-	}
 	matcher, err := newGrepMatcher(options.pattern, options.regex, options.ignoreCase, nil)
 	if err != nil {
 		fmt.Fprintln(stderr, T("grep.failed", err))
@@ -381,17 +374,12 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 			fmt.Fprintln(stderr, T("grep.failed", err))
 		}
 	}
-	if !options.pathMode && len(targets) > 1 {
+	if len(targets) > 1 {
 		ok, searchFailed := grepSearchFiles(targets, options, matcher, printer, buffers, hints, stderr)
 		found, failed = found || ok, failed || searchFailed
 		targets = nil
 	}
 	for _, path := range targets {
-		if options.pathMode {
-			fmt.Fprintln(out, grepHighlightPath(path, pathRoots, options, printer.color))
-			found = true
-			continue
-		}
 		ok, err := grepSearchFile(path, options, matcher, buffers, printer, hints)
 		found = found || ok
 		if err != nil {
@@ -403,8 +391,17 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 	if hints.verifyFailed {
 		failed = true
 	}
-	if isTerminal(stderr) && !options.codeMode && !options.pathMode {
+	if isTerminal(stderr) && !options.codeMode {
 		hints.render(stderr, richEnabled(stderr))
+	}
+	// 제외 규칙은 저장소마다 늘 걸리므로, 터미널이 아니면 결과가 없을 때만 알린다. 그때는 규칙이 답을 가렸을 수 있다.
+	if isTerminal(stderr) || !found {
+		if scan.ignored > 0 {
+			fmt.Fprintln(stderr, T("grep.note.ignored", scan.ignored))
+		}
+		if scan.hidden > 0 {
+			fmt.Fprintln(stderr, T("grep.note.hidden", scan.hidden))
+		}
 	}
 	switch {
 	case failed:
@@ -413,6 +410,95 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 		return 0
 	}
 	return 1
+}
+
+// grepPathMatcher는 edc grep -f의 판정이다. edc find와 같은 후보를 받아 글자 그대로나 정규식으로 맞춘다. 시작 디렉터리의
+// 이름은 보지 않는다. 보면 edc grep -f edc internal/edc가 모든 파일과 맞는다.
+type grepPathMatcher struct {
+	pattern *regexp.Regexp
+	// roots는 정리한 시작 디렉터리다. 긴 것부터 둔다.
+	roots []string
+}
+
+// from은 path에서 맞춰 볼 부분이 시작하는 위치다. 시작 디렉터리 아래면 그 뒤, 파일을 직접 줬으면 이름이다.
+func (matcher grepPathMatcher) from(path string, base int) int {
+	for _, root := range matcher.roots {
+		switch {
+		case root == "":
+			return 0
+		case strings.HasSuffix(root, "/") && strings.HasPrefix(path, root):
+			return len(root)
+		case len(path) > len(root) && path[len(root)] == '/' && strings.HasPrefix(path, root):
+			return len(root) + 1
+		}
+	}
+	return base
+}
+
+func (matcher grepPathMatcher) score(path string, base int) (int, bool) {
+	return 0, matcher.pattern.MatchString(path[matcher.from(path, base):])
+}
+
+func (matcher grepPathMatcher) spans(path string, base int) [][2]int {
+	from := matcher.from(path, base)
+	var spans [][2]int
+	for _, span := range matcher.pattern.FindAllStringIndex(path[from:], -1) {
+		if span[0] < span[1] {
+			spans = append(spans, [2]int{from + span[0], from + span[1]})
+		}
+	}
+	return spans
+}
+
+func (grepPathMatcher) ranked() bool { return false }
+
+// newGrepPathMatcher는 옵션과 시작 경로로 edc grep -f의 판정을 만든다.
+func newGrepPathMatcher(options grepOptions, paths []string) (grepPathMatcher, error) {
+	expression := options.pattern
+	if !options.regex {
+		expression = regexp.QuoteMeta(expression)
+	}
+	if options.ignoreCase {
+		expression = "(?i)" + expression
+	}
+	compiled, err := regexp.Compile(expression)
+	if err != nil {
+		return grepPathMatcher{}, err
+	}
+	matcher := grepPathMatcher{pattern: compiled}
+	for _, path := range paths {
+		if !findIsDir(path) {
+			continue
+		}
+		root := path
+		if root != "/" {
+			root = filepath.Clean(root)
+		}
+		if root == "." {
+			root = ""
+		}
+		matcher.roots = append(matcher.roots, root)
+	}
+	slices.SortFunc(matcher.roots, func(a, b string) int { return len(b) - len(a) })
+	return matcher, nil
+}
+
+// grepRunPaths는 edc grep -f다. 후보는 edc find의 탐색으로 모은다. 숨김 파일과 제외 규칙이 find와 같아, 결과는 같은 패턴을
+// 준 find 결과의 부분집합이다. 일반 파일만 낸다.
+func grepRunPaths(options grepOptions, paths []string, stdout, stderr *os.File) int {
+	matcher, err := newGrepPathMatcher(options, paths)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	find := findOptions{
+		common: configuredCommon(findDefaultTimeout), workers: findDefaultWorkers, pattern: options.pattern, paths: paths, explicit: true,
+		noIgnore: options.noIgnore, types: map[findKind]bool{findKindFile: true}, matcher: matcher,
+	}
+	return runFindList(find, findEnv{
+		stdout: stdout, stderr: stderr, stdoutTerminal: isTerminal(stdout), stderrTerminal: isTerminal(stderr),
+		color: richEnabled(stdout), sources: hostFindSources(), now: time.Now,
+	})
 }
 
 // grepTargets는 경로를 파일 목록으로 푼다. 디렉터리는 안의 일반 파일을 이름 순서로 모두 넣고, 디렉터리로 가는 symlink는 따라가지

@@ -18,6 +18,7 @@ find:
     skip_mount: "mount"
     skip_pseudo: "kernel"
     skip_layer: "layer"
+    ignored: "%d paths excluded by .gitignore rules were left out · --no-ignore includes them"
     unreadable: "%d directories are unreadable, so the list can be incomplete"
     unreadable_path: "unreadable"
     stalled: "%d directories did not answer, edc did not read them: %s"

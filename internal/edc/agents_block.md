@@ -8,7 +8,7 @@ Use edc for code search instead of mgrep or another semantic-search CLI, and for
 - It runs locally with an English MiniLM model, so write the query in English. It calls no cloud service after the model is installed. Without a terminal and without the model, it fails with a message that names `edc search index init --yes`; that command downloads the model and ONNX Runtime from Hugging Face and GitHub, so ask the user before you run it.
 - The first search of a directory embeds every file and can take minutes in a large repository. Later searches embed only the files that changed. Progress goes to stderr.
 - Search JSON: `{schema_version, method, query, scopes, complete, skipped_files, results: [{path, start, end, score, snippet}]}`. `start` and `end` are line numbers. Exit code 0 means results, 1 means none, 2 means an error or `complete: false`.
-- Search exact text with `edc grep --code -n '<text>' <path>` (`-E` regex, `-i` ignore case) and file paths with `edc grep -f '<name>' <path>`. Always pass `--code` or `-f` and a path: without a terminal, `edc grep <pattern>` reads stdin.
+- Search exact text with `edc grep --code -n '<text>' <path>` (`-E` regex, `-i` ignore case) and file paths with `edc grep -f '<name>' <path>`. Always pass `--code` or `-f` and a path: when stdin is a pipe, `edc grep <pattern>` reads stdin.
 - Filter logs with `edc grep --level error --since 30m <file>`, `--status 5xx` for access logs, and `--last 20` for the newest matches. This output is text.
 - Search the web with `edc search --web --json -m 5 '<query>'` only when the answer is not in the repository. It sends the query to an outside service and can spend credits. Without a configured search-mesh gateway, it returns only a DuckDuckGo URL and `results: []`.
 

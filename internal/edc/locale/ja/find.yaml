@@ -18,6 +18,7 @@ find:
     skip_mount: "マウント"
     skip_pseudo: "カーネル"
     skip_layer: "レイヤー"
+    ignored: ".gitignore のルールで除外された項目 %d 件は除きました · --no-ignore で含める"
     unreadable: "%d 個のディレクトリを読めないため、一覧が欠けている可能性があります"
     unreadable_path: "読めない"
     stalled: "%d 個のディレクトリが応答しないため、読んでいません: %s"

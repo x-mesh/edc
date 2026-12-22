@@ -290,7 +290,7 @@ command:
       - "pipe에서는 cat처럼 바이트를 그대로 냅니다. -n은 cat -n과 같은 모양으로 번호를 붙입니다. NO_COLOR에서는 색 없이 위치 줄과 내용을 냅니다."
       - "--mask는 pipe에서도 값을 가립니다. env, json, yaml, toml, ini가 아닌 입력은 건너뛰고 상태 1로 끝납니다."
   grep:
-    summary: "로그 줄과 파이프 입력 거르기, 정확한 글자 검색"
+    summary: "정확한 글자나 패턴으로 로그 줄과 파이프 입력 거르기"
     option:
       code: ".gitignore를 적용해 코드 내용 검색"
       paths: "내용 대신 파일 경로 검색, edc find와 같은 규칙"
@@ -330,7 +330,7 @@ command:
       - "pipe나 NO_COLOR에서는 줄의 바이트를 그대로 냅니다. 종료 코드는 찾으면 0, 없으면 1, 오류면 2입니다."
       - "edc alias는 eg, egs, ege 같은 짧은 alias를 출력합니다."
   find:
-    summary: "이름으로 파일과 디렉터리 찾기, 선택 화면 포함"
+    summary: "이름으로 파일과 디렉터리를 찾아 경로 하나 고르기"
     option:
       type: "이 종류만: f 파일, d 디렉터리, l symlink. 여러 번 주거나 쉼표로 연결"
       size: "N 이상(+N, N) 또는 N 미만(-N)인 파일. K, M, G, T는 1024의 거듭제곱"
@@ -367,7 +367,7 @@ command:
       - "Homebrew 파일은 formula를 알려 주지만 내용은 비교하지 않습니다. Homebrew가 파일마다 checksum을 기록하지 않기 때문입니다."
       - "Linux에서 커널이 fdinfo에 inode 줄을 주지 않으면 다른 이름으로 파일을 연 process를 놓칠 수 있습니다."
   search:
-    summary: "파일 이름, 정확한 글자, 뜻을 한 번에 검색"
+    summary: "이름, 정확한 글자, 뜻으로 한 번에 검색"
     option:
       name: "파일과 디렉터리 이름 검색, edc find와 같은 규칙과 출력"
       text: "코드에서 정확한 글자 검색, edc grep --code와 같은 규칙과 출력"

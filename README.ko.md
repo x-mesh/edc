@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | 호스트 상태와 자원 사용 확인 | `edc info`, `edc top` | [호스트 정보](docs/host.ko.md#호스트-정보), [대시보드](docs/monitoring.ko.md#top-대시보드) |
 | 지금 고장 난 곳 찾기 | `edc check`, `edc check --group <group>` | [상태 점검](docs/host.ko.md#상태-점검-linux와-macos), [점검 루틴](docs/host.ko.md#점검-루틴) |
+| 이름, 정확한 글자, 뜻으로 찾기 | `edc search ValidateToken`, `edc search` | [검색](docs/history.ko.md#의미-기반-코드-검색) |
 | 이름으로 파일 찾기 | `edc find`, `edc find nginxconf /etc` | [파일 찾기](docs/monitoring.ko.md#파일-찾기) |
 | 설정 파일과 코드를 색으로 읽기 | `edc cat .env.*`, `edc cat --mask .env` | [파일 읽기](docs/monitoring.ko.md#파일-읽기) |
 | 내용으로 파일 확인 | `edc file /usr/bin/ssh`, `edc file --hash app.tar.gz` | [파일 확인](docs/monitoring.ko.md#파일-확인) |

@@ -1,6 +1,7 @@
 helptopics:
   resources: "リソース"
   processes: "プロセス"
+  search: "検索"
   logs_files: "ログ・ファイル"
   network: "ネットワーク"
   tracing_changes: "追跡・変更"

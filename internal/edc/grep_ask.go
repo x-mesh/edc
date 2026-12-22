@@ -55,6 +55,11 @@ type grepSearchOutput struct {
 	Complete      bool            `json:"complete"`
 	SkippedFiles  int             `json:"skipped_files"`
 	Results       []grepAskResult `json:"results"`
+	// Names와 Text는 이름 구역과 글자 구역이다. 그 구역을 찾았을 때만 넣고, Total은 자르기 전의 수다.
+	Names      []searchNameMatch `json:"names,omitempty"`
+	NamesTotal *int              `json:"names_total,omitempty"`
+	Text       []searchTextMatch `json:"text,omitempty"`
+	TextTotal  *int              `json:"text_total,omitempty"`
 }
 
 type grepSearchScope struct {
@@ -467,39 +472,62 @@ func grepSemanticRankScopes(paths []string, options grepOptions, stderr io.Write
 	return results, nil
 }
 
-func grepSemanticSearch(options searchOptions, input io.Reader, terminal bool, stdout, stderr io.Writer) int {
+// searchMeaningResult는 뜻 구역의 결과다. code가 0이 아니면 검색을 그 코드로 끝낸다.
+type searchMeaningResult struct {
+	results  []grepAskResult
+	scopes   []string
+	skipped  int
+	complete bool
+	method   string
+	code     int
+}
+
+// searchMeaning은 뜻 구역을 찾는다. keyword면 모델 없이 키워드 순위만 쓰고, 아니면 모델을 확인한 뒤 임베딩과 키워드를 함께 쓴다.
+// 숨김과 제외 규칙은 늘 기본값이다. 색인이 그 파일 집합으로 만들어져 있어서다.
+func searchMeaning(options searchOptions, keyword bool, input io.Reader, terminal bool, stderr io.Writer) searchMeaningResult {
 	scopes, scopeProblems := grepSearchScopesPartial(options.paths)
-	complete := len(scopeProblems) == 0
+	outcome := searchMeaningResult{complete: len(scopeProblems) == 0, method: "semantic+keyword"}
 	for _, problem := range scopeProblems {
 		fmt.Fprintln(stderr, T("grep.failed", problem))
 	}
 	if len(scopes) == 0 {
-		return 2
+		outcome.code = 2
+		return outcome
 	}
-	if err := grepSemanticEnsure(input, terminal, options.yes, stderr); err != nil {
+	for _, scope := range scopes {
+		outcome.scopes = append(outcome.scopes, scope.display)
+	}
+	if keyword {
+		outcome.method = "keyword"
+	} else if err := grepSemanticEnsure(input, terminal, options.yes, stderr); err != nil {
 		if errors.Is(err, errGrepModelCancelled) {
 			fmt.Fprintln(stderr, T("grep.model.cancelled"))
-			return 4
+			outcome.code = 4
+			return outcome
 		}
 		fmt.Fprintln(stderr, err)
-		return 2
+		outcome.code = 2
+		return outcome
 	}
 	var all []grepAskResult
-	skipped := 0
 	query := &grepSemanticQuery{text: options.query}
 	for _, scope := range scopes {
-		askOptions := grepOptions{pattern: options.query, askMode: true, semantic: true, askLimit: options.limit}
+		askOptions := grepOptions{pattern: options.query, askMode: true, semantic: !keyword, askLimit: options.limit}
 		chunks, skippedCount, problems := grepAskCollect([]string{scope.path}, askOptions)
-		skipped += skippedCount
+		outcome.skipped += skippedCount
 		if len(problems) > 0 {
-			complete = false
+			outcome.complete = false
 			for _, problem := range problems {
 				fmt.Fprintln(stderr, T("grep.failed", problem))
 			}
 		}
+		if keyword {
+			all = append(all, grepAskRank(options.query, chunks, options.limit)...)
+			continue
+		}
 		results, rankErr := grepSemanticRankAuto(scope.path, askOptions, chunks, query, stderr)
 		if rankErr != nil {
-			complete = false
+			outcome.complete = false
 			fmt.Fprintln(stderr, T("grep.failed", rankErr))
 			continue
 		}
@@ -521,36 +549,23 @@ func grepSemanticSearch(options searchOptions, input io.Reader, terminal bool, s
 		all[i].Path = sanitizeSearchText(grepSearchDisplayPath(all[i].Path, scopes))
 		all[i].Snippet = sanitizeSearchSnippet(all[i].Snippet)
 	}
-	if options.json {
-		output := grepSearchOutput{SchemaVersion: 1, Method: "semantic+keyword", Query: options.query, Complete: complete, SkippedFiles: skipped, Results: all}
-		for _, scope := range scopes {
-			output.Scopes = append(output.Scopes, scope.display)
+	outcome.results = all
+	return outcome
+}
+
+// searchWriteMeaning은 뜻 구역의 결과를 쓴다. indent는 구역 제목 아래에 넣을 때의 들여쓰기다.
+func searchWriteMeaning(stdout io.Writer, results []grepAskResult, indent string) error {
+	for _, result := range results {
+		if _, err := fmt.Fprintf(stdout, "%s%s:%d-%d\n", indent, sanitizeSearchText(result.Path), result.Start, result.End); err != nil {
+			return err
 		}
-		if err := json.NewEncoder(stdout).Encode(output); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 2
-		}
-	} else {
-		for _, result := range all {
-			if _, err := fmt.Fprintf(stdout, "%s:%d-%d\n", sanitizeSearchText(result.Path), result.Start, result.End); err != nil {
-				fmt.Fprintln(stderr, err)
-				return 2
-			}
-			for _, line := range strings.Split(result.Snippet, "\n") {
-				if _, err := fmt.Fprintf(stdout, "  %s\n", line); err != nil {
-					fmt.Fprintln(stderr, err)
-					return 2
-				}
+		for _, line := range strings.Split(result.Snippet, "\n") {
+			if _, err := fmt.Fprintf(stdout, "%s  %s\n", indent, line); err != nil {
+				return err
 			}
 		}
 	}
-	if !complete {
-		return 2
-	}
-	if len(all) == 0 {
-		return 1
-	}
-	return 0
+	return nil
 }
 
 // sanitizeSearchSnippet은 코드 줄 구조인 줄바꿈과 탭을 남기고 나머지 제어 문자만 바꾼다.

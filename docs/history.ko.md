@@ -306,6 +306,27 @@ edc log --max-size 20 --keep-files 5 --output /tmp/job.log -- /path/to/job
 
 ### 의미 기반 코드 검색
 
+`edc search <질의>`는 세 가지 질문에 한 번에 답합니다. 어떤 파일 이름이 맞는지, 어느 줄에 그 글자가 있는지, 어떤 코드가 뜻으로 가까운지입니다. 결과가 있는 구역을 제목 아래에 출력합니다. 구역마다 `-m`개(기본 10)까지 보이고, 자른 수는 제목에 적습니다.
+
+```bash
+edc search ValidateToken
+edc search --name nginxconf /etc
+edc search --text -E 'func (Validate|Refresh)Token' internal
+edc search --meaning -m 5 'retry budget'
+```
+
+| 옵션 | 구역 | 규칙과 출력 |
+| --- | --- | --- |
+| `--name` | 파일과 디렉터리 이름 | `edc find <질의> <경로>`와 같습니다. 숨김 파일을 포함하고, `.gitignore`는 git 작업 트리 안에서만 적용합니다. |
+| `--text` | 코드의 정확한 글자 | `edc grep --code <질의> <경로>`와 같습니다. `-E`는 질의를 정규식으로 읽고, `-i`는 대소문자를 무시합니다. |
+| `--meaning` | 뜻 | 아래 문단이 설명하는 semantic 결과입니다. |
+
+이 옵션 중 하나만 주면 그 구역만 출력하고, `-m`을 줄 때만 결과를 자릅니다. 자른 수는 stderr에 알립니다. `--hidden`은 내용 구역에 숨김 파일을 더합니다. `--no-ignore`는 이름과 내용 구역에서 `.gitignore` 규칙을 끕니다. 뜻 구역은 index가 그 파일로 만들어져 있어 항상 기본 규칙을 씁니다.
+
+semantic 모델이 설치되지 않았으면 뜻 구역은 키워드 순위로 찾습니다. stderr에 그 사실을 알리고, JSON의 `method`는 `keyword`입니다. `edc search`는 모델을 스스로 내려받지 않습니다. `--meaning`은 내려받기 전에 묻고, `edc search index init --yes`가 모델을 설치합니다.
+
+`--json`은 뜻 구역을 `results`에 그대로 둡니다. 찾은 구역에 따라 `names`(`path`, `type`)와 `names_total`, `text`(`path`, `line`, `text`)와 `text_total`을 더합니다. total은 자르기 전의 일치 수입니다.
+
 `edc search 'remote inventory config'`는 semantic similarity와 키워드 관련성을 기준으로 로컬 코드 조각을 순위화합니다. Go 선언은 최대 32줄로 나누고 다른 텍스트는 32줄씩 나눕니다. 결과에는 경로, 조각의 줄 범위와 관련된 최대 세 줄을 출력합니다.
 
 검색 범위는 `--code`와 같은 `.gitignore`, 숨김 파일, 명시 경로 규칙을 따릅니다. 로컬 model을 설치한 뒤에는 cloud service를 호출하지 않고 project별 index를 만들고 증분 갱신합니다. `--limit N`은 최대 100개 결과를 선택하며 기본값은 10개입니다. `--json`은 `method`, 점수를 포함한 `results`, `scopes`, `complete`, `skipped_files`가 든 versioned 객체를 출력합니다. binary, 잘못된 UTF-8, 2 MiB 초과 파일은 건너뜁니다. 입력 32 MiB 또는 semantic 조각 66,666개에 도달하면 불완전한 결과임을 stderr에 알리고 종료 코드 2를 반환합니다.

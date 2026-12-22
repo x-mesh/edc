@@ -82,12 +82,18 @@ func runGrep(args []string) int {
 type searchOptions struct {
 	query string
 	limit int
-	json  bool
-	yes   bool
-	paths []string
+	// limitSet은 -m을 직접 줬다는 뜻이다. 구역 하나만 고르면 그때만 결과를 자른다.
+	limitSet bool
+	json     bool
+	yes      bool
+	paths    []string
+	// name, text, meaning은 고른 구역이다. 하나도 고르지 않으면 셋 다 찾는다.
+	name, text, meaning bool
+	hidden, noIgnore    bool
+	regex, ignoreCase   bool
 }
 
-const searchUsage = "edc search [-m N|--limit N] [--json] [--yes] <query> [path...]"
+const searchUsage = "edc search [--name] [--text] [--meaning] [-m N|--limit N] [--json] <query> [path...]"
 
 func parseSearchOptions(args []string, stderr io.Writer) (searchOptions, error) {
 	set := newFlagSet("search")
@@ -97,16 +103,32 @@ func parseSearchOptions(args []string, stderr io.Writer) (searchOptions, error) 
 	set.IntVar(&options.limit, "limit", 10, "maximum results")
 	set.BoolVar(&options.json, "json", false, "emit JSON")
 	set.BoolVar(&options.yes, "yes", false, "authorize model download")
+	set.BoolVar(&options.name, "name", false, "search file names")
+	set.BoolVar(&options.text, "text", false, "search exact text")
+	set.BoolVar(&options.meaning, "meaning", false, "search by meaning")
+	set.BoolVar(&options.hidden, "hidden", false, "include hidden files")
+	set.BoolVar(&options.noIgnore, "no-ignore", false, "do not apply .gitignore rules")
+	set.BoolVar(&options.regex, "E", false, "regular expression for --text")
+	set.BoolVar(&options.ignoreCase, "i", false, "ignore case for --text")
 	if err := parseReordered(set, args); err != nil {
 		return options, err
 	}
+	set.Visit(func(f *flag.Flag) {
+		if f.Name == "m" || f.Name == "limit" {
+			options.limitSet = true
+		}
+	})
 	if options.limit < 1 || options.limit > 100 || set.NArg() == 0 {
 		return options, errors.New(T("cli.usage", searchUsage))
 	}
 	positionals := set.Args()
 	options.query = positionals[0]
-	if strings.TrimSpace(options.query) == "" || len(grepAskTokens(options.query)) > 32 {
+	if strings.TrimSpace(options.query) == "" {
 		return options, errors.New(T("cli.usage", searchUsage))
+	}
+	// 단어 수 한도는 뜻 구역의 것이다. 이름이나 글자만 찾을 때는 보지 않는다.
+	if (options.meaning || !options.name && !options.text) && len(grepAskTokens(options.query)) > 32 {
+		return options, errors.New(T("grep.ask.query_limit"))
 	}
 	options.paths = append([]string(nil), positionals[1:]...)
 	if len(options.paths) == 0 {
@@ -126,7 +148,9 @@ func runSearchWithInput(args []string, input io.Reader, terminal bool, stdout, s
 	if action, lifecycleArgs, ok := searchLifecycleArgs(args); ok {
 		return grepSemanticSearchLifecycleWithInput(action, lifecycleArgs, input, terminal, stdout, stderr)
 	}
-	if usage := searchLifecycleUsage(args); usage != "" {
+	// index나 model 한 단어를 뜻으로 찾으면 색인이 없는 디렉터리에서 전체 임베딩이 시작된다. 이름이나 글자만 찾을 때는
+	// 그럴 일이 없으므로 그 단어를 그대로 찾는다.
+	if usage := searchLifecycleUsage(args); usage != "" && !searchSkipsMeaning(args) {
 		fmt.Fprintln(stderr, T("cli.usage", usage))
 		return 2
 	}
@@ -137,7 +161,24 @@ func runSearchWithInput(args []string, input io.Reader, terminal bool, stdout, s
 		}
 		return 2
 	}
-	return grepSemanticSearch(options, input, terminal, stdout, stderr)
+	return runSearchSections(options, input, terminal, stdout, stderr)
+}
+
+// searchSkipsMeaning은 인자가 --name이나 --text만 고르고 --meaning은 고르지 않았는지 본다.
+func searchSkipsMeaning(args []string) bool {
+	narrow, meaning := false, false
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		switch strings.TrimPrefix(arg, "-") {
+		case "-name", "name", "-text", "text":
+			narrow = true
+		case "-meaning", "meaning":
+			meaning = true
+		}
+	}
+	return narrow && !meaning
 }
 
 func searchLifecycleArgs(args []string) (string, []string, bool) {
@@ -354,22 +395,24 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 	if options.pathMode {
 		return grepRunPaths(options, paths, stdout, stderr)
 	}
-	var targets []string
-	var directories int
-	var problems []string
-	var scan grepCodeScan
 	if options.codeMode {
-		scan = grepCodeScanPaths(paths, options)
-		targets, directories, problems = scan.files, scan.directories, scan.problems
-	} else {
-		targets, directories, problems = grepTargets(paths)
+		found, failed, scan := grepCodeSearch(options, paths, stdout, richEnabled(stdout), false, stderr)
+		grepWriteScanNote(stderr, scan, isTerminal(stderr) || !found)
+		switch {
+		case failed:
+			return 2
+		case found:
+			return 0
+		}
+		return 1
 	}
+	targets, directories, problems := grepTargets(paths)
 	failed := len(problems) != 0
 	for _, problem := range problems {
 		fmt.Fprintln(stderr, T("grep.failed", problem))
 	}
 	out := bufio.NewWriterSize(stdout, 64<<10)
-	printer := &grepPrinter{out: out, color: richEnabled(stdout), showPath: options.codeMode || len(targets) > 1 || directories > 0, numbers: options.numbers, context: options.context}
+	printer := &grepPrinter{out: out, color: richEnabled(stdout), showPath: len(targets) > 1 || directories > 0, numbers: options.numbers, context: options.context}
 	hints := &grepHints{options: options}
 	found := false
 	matcher, err := newGrepMatcher(options.pattern, options.regex, options.ignoreCase, nil)
@@ -377,7 +420,6 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 		fmt.Fprintln(stderr, T("grep.failed", err))
 		return 2
 	}
-	// 코드 검색은 작은 파일 수만 개를 읽는다. 파일마다 2 MiB 읽기 버퍼를 새로 만들면 할당과 GC가 검색보다 오래 걸린다.
 	buffers := &grepBuffers{}
 	if len(paths) == 0 {
 		ok, err := grepSequentialSearch(stdin, T("grep.stdin"), options, matcher, printer, hints)
@@ -403,19 +445,8 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 	if hints.verifyFailed {
 		failed = true
 	}
-	if isTerminal(stderr) && !options.codeMode {
+	if isTerminal(stderr) {
 		hints.render(stderr, richEnabled(stderr))
-	}
-	// 제외 규칙은 저장소마다 늘 걸리므로, 터미널이 아니면 결과가 없을 때만 알린다. 그때는 규칙이 답을 가렸을 수 있다.
-	if isTerminal(stderr) || !found {
-		switch {
-		case scan.ignored > 0 && scan.hidden > 0:
-			fmt.Fprintln(stderr, T("grep.note.both", scan.ignored, scan.hidden))
-		case scan.ignored > 0:
-			fmt.Fprintln(stderr, T("grep.note.ignored", scan.ignored))
-		case scan.hidden > 0:
-			fmt.Fprintln(stderr, T("grep.note.hidden", scan.hidden))
-		}
 	}
 	switch {
 	case failed:
@@ -424,6 +455,58 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 		return 0
 	}
 	return 1
+}
+
+// grepCodeSearch는 코드 검색 한 번이다. edc grep --code와 edc search --text가 함께 쓴다. nul이면 경로, 줄 번호, 내용을
+// NUL로 나눠 쓴다. 경로에 ':'이 있어도 받는 쪽이 나눌 수 있다.
+func grepCodeSearch(options grepOptions, paths []string, out io.Writer, color, nul bool, stderr io.Writer) (found, failed bool, scan grepCodeScan) {
+	scan = grepCodeScanPaths(paths, options)
+	failed = len(scan.problems) != 0
+	for _, problem := range scan.problems {
+		fmt.Fprintln(stderr, T("grep.failed", problem))
+	}
+	matcher, err := newGrepMatcher(options.pattern, options.regex, options.ignoreCase, nil)
+	if err != nil {
+		fmt.Fprintln(stderr, T("grep.failed", err))
+		return false, true, scan
+	}
+	writer := bufio.NewWriterSize(out, 64<<10)
+	printer := &grepPrinter{out: writer, color: color, showPath: true, numbers: options.numbers, context: options.context, nul: nul}
+	hints := &grepHints{options: options}
+	// 코드 검색은 작은 파일 수만 개를 읽는다. 파일마다 2 MiB 읽기 버퍼를 새로 만들면 할당과 GC가 검색보다 오래 걸린다.
+	buffers := &grepBuffers{}
+	targets := scan.files
+	if len(targets) > 1 {
+		ok, searchFailed := grepSearchFiles(targets, options, matcher, printer, buffers, hints, stderr)
+		found, failed = ok, failed || searchFailed
+		targets = nil
+	}
+	for _, path := range targets {
+		ok, err := grepSearchFile(path, options, matcher, buffers, printer, hints)
+		found = found || ok
+		if err != nil {
+			failed = true
+			fmt.Fprintln(stderr, T("grep.failed", fmt.Sprintf("%s: %v", path, err)))
+		}
+	}
+	writer.Flush()
+	return found, failed, scan
+}
+
+// grepWriteScanNote는 제외 규칙이나 숨김 규칙으로 뺀 항목 수를 알린다. 제외 규칙은 저장소마다 늘 걸리므로, 부르는 쪽은
+// 터미널이거나 결과가 없을 때만 show를 켠다. 결과가 없을 때는 규칙이 답을 가렸을 수 있다.
+func grepWriteScanNote(stderr io.Writer, scan grepCodeScan, show bool) {
+	if !show {
+		return
+	}
+	switch {
+	case scan.ignored > 0 && scan.hidden > 0:
+		fmt.Fprintln(stderr, T("grep.note.both", scan.ignored, scan.hidden))
+	case scan.ignored > 0:
+		fmt.Fprintln(stderr, T("grep.note.ignored", scan.ignored))
+	case scan.hidden > 0:
+		fmt.Fprintln(stderr, T("grep.note.hidden", scan.hidden))
+	}
 }
 
 // grepPathMatcher는 edc grep -f의 판정이다. edc find와 같은 후보를 받아 글자 그대로나 정규식으로 맞춘다. 시작 디렉터리의
@@ -1545,8 +1628,10 @@ type grepPrinter struct {
 	showPath bool
 	numbers  bool
 	context  int
-	path     string
-	matcher  *grepMatcher
+	// nul이면 경로, 줄 번호, 내용 사이를 NUL로 나눈다.
+	nul     bool
+	path    string
+	matcher *grepMatcher
 	// lastEnd는 마지막으로 낸 줄의 끝 offset이다. 그 뒤에 바로 이어지지 않는 줄을 -C로 내기 전에 "--"를 둔다.
 	lastEnd int64
 	printed bool
@@ -1634,7 +1719,9 @@ func (printer *grepPrinter) write(offset, number int64, text []byte, separator b
 		return value
 	}
 	sep := string(separator)
-	if printer.color {
+	if printer.nul {
+		sep = "\x00"
+	} else if printer.color {
 		sep = richDim(sep)
 	}
 	if printer.showPath {

@@ -337,7 +337,9 @@ func TestSearchLifecycleWordsDispatchInAnyPosition(t *testing.T) {
 
 func TestSearchBareLifecycleWordPrintsUsageInsteadOfSearching(t *testing.T) {
 	oldEnsure := grepSemanticEnsure
-	t.Cleanup(func() { grepSemanticEnsure = oldEnsure })
+	oldInstalled := grepSemanticInstalled
+	t.Cleanup(func() { grepSemanticEnsure, grepSemanticInstalled = oldEnsure, oldInstalled })
+	grepSemanticInstalled = func() bool { return true }
 	searched := false
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error {
 		searched = true
@@ -364,6 +366,18 @@ func TestSearchBareLifecycleWordPrintsUsageInsteadOfSearching(t *testing.T) {
 		searchCommand(t, "", args...)
 		if !searched {
 			t.Fatalf("%v: query was not searched", args)
+		}
+	}
+	// 이름이나 글자만 찾을 때는 임베딩이 시작되지 않으므로 그 단어를 그대로 찾는다.
+	if err := os.WriteFile(filepath.Join(dir, "model.go"), []byte("package index\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	for _, args := range [][]string{{"--name", "model"}, {"--text", "index"}} {
+		searched = false
+		code, out, stderr := searchCommand(t, "", args...)
+		if code != 0 || searched || !strings.Contains(out, "model.go") {
+			t.Fatalf("%v: code %d searched %t out %q stderr %q", args, code, searched, out, stderr)
 		}
 	}
 }

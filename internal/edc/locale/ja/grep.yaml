@@ -40,6 +40,15 @@ grep:
     budget: "検索上限 (32 MiB または 50000 断片) に達しました。対象パスを絞ってください。結果は不完全です。"
     method: "キーワード順位検索 (ローカル、semantic モデルなし)"
     skipped: "%d ファイルを除外しました (binary、不正な UTF-8、2 MiB 超)"
+  search:
+    names: "名前"
+    text: "内容"
+    meaning: "意味"
+    meaning_keyword: "意味 · キーワード順位、semantic モデルなし"
+    cut: "%d / %d"
+    note:
+      keyword: "semantic モデルが未インストールのため、意味の区分はキーワード順位で検索しました · edc search index init でインストール"
+      cut: "%d / %d 件を表示 · -m を増やすとさらに表示します"
   note:
     ignored: ".gitignore のルールで除外された項目 %d 件は検索していません · --no-ignore で含める"
     hidden: "隠し項目 %d 件は検索していません · --hidden で含める"

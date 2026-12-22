@@ -215,6 +215,9 @@ type findEnv struct {
 	now            func() time.Time
 	// pick은 선택 화면이다. nil이거나 /dev/tty를 열지 못하면 목록을 쓴다.
 	pick func(options findOptions, env findEnv) (int, bool)
+	// scope는 선택 화면이 여는 범위다. lineChoice는 내용과 뜻 범위에서 고른 것을 경로:줄로 쓴다. edc search가 채운다.
+	scope      findScope
+	lineChoice bool
 }
 
 func runFind(args []string, version string) int {

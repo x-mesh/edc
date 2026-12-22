@@ -44,6 +44,13 @@ find:
     hint: "enter 출력 · esc 취소 · ↑↓ 이동 · tab 미리보기 · ctrl+o 편집 · ctrl+v 보기 · ctrl+f grep · ctrl+t 셸"
     hint_pipe: "enter 출력 · esc 취소 · ↑↓ 이동 · tab 미리보기"
     grep_hint: "enter 검색 · esc 돌아가기"
+    scope_name: "이름"
+    scope_text: "내용"
+    scope_meaning: "뜻"
+    searching: "검색 중"
+    scope_hint: "←→ 범위"
+    scope_keyword: "키워드 순위, semantic 모델 없음"
+    scope_failed: "검색 실패"
   preview:
     loading: "읽는 중…"
     error: "읽지 못함: %s"

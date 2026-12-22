@@ -2,6 +2,7 @@ package edc
 
 import (
 	"math/rand"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -462,5 +463,206 @@ func TestFindPickerIgnoreSpinnerStopsWithItsWalk(t *testing.T) {
 	model, cmd = findUpdate(t, model, findIgnoreTickMsg{walk: model.walk})
 	if cmd != nil || strings.Contains(model.promptLine(), T("find.picker.reading")) {
 		t.Fatalf("spinner survived walk completion: %q", model.promptLine())
+	}
+}
+
+// findScopeStub은 내용과 뜻 범위의 검색을 바꿔 끼운다. 받은 요청을 적어 둔다.
+func findScopeStub(model findModel, requests *[]findScopeRequest) findModel {
+	model.config.scopes = true
+	model.config.scopeSearch = func(request findScopeRequest) findScopeResult {
+		*requests = append(*requests, request)
+		return findScopeResult{total: 2, hits: []findScopeHit{
+			{path: "src/a.go", line: 7, end: 7, text: "func " + request.query + "() {}"},
+			{path: "src/b.go", line: 12, end: 20, text: request.query},
+		}}
+	}
+	return model
+}
+
+func findKey(t *testing.T, model findModel, code rune) (findModel, tea.Cmd) {
+	t.Helper()
+	return findUpdate(t, model, tea.KeyPressMsg{Code: code})
+}
+
+// 범위를 옮기면 같은 질의로 새 범위를 찾는다. 이름 범위의 후보와 결과는 그대로다.
+func TestFindModelSwitchesScopeAndKeepsTheQuery(t *testing.T) {
+	var requests []findScopeRequest
+	model := findScopeStub(testFindModel(false), &requests)
+	model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{findTestEntry("src/token.go", findKindFile, time.Hour), findTestEntry("docs/a.md", findKindFile, time.Hour)}})
+	model = findType(t, model, "token")
+	if got := findShown(model); !reflect.DeepEqual(got, []string{"src/token.go"}) {
+		t.Fatalf("name scope: %v", got)
+	}
+	model, cmd := findKey(t, model, tea.KeyRight)
+	if model.scope != findScopeText || cmd == nil || !model.scopeRunning {
+		t.Fatalf("scope %d cmd %v running %t", model.scope, cmd != nil, model.scopeRunning)
+	}
+	model, _ = findUpdate(t, model, cmd())
+	if len(requests) != 1 || requests[0].scope != findScopeText || requests[0].query != "token" || model.count() != 2 || model.scopeRunning {
+		t.Fatalf("requests %+v count %d", requests, model.count())
+	}
+	if view := model.View().Content; !strings.Contains(view, "src/a.go:7") || !strings.Contains(view, "src/b.go:12-20") || !strings.Contains(view, "["+T("find.picker.scope_text")+"]") {
+		t.Fatalf("view:\n%s", view)
+	}
+	model, cmd = findKey(t, model, tea.KeyRight)
+	model, _ = findUpdate(t, model, cmd())
+	if model.scope != findScopeMeaning || requests[1].scope != findScopeMeaning {
+		t.Fatalf("scope %d requests %+v", model.scope, requests)
+	}
+	// 한 바퀴 돌아 이름 범위로 오면 앞 결과가 그대로 있다.
+	model, cmd = findKey(t, model, tea.KeyRight)
+	if model.scope != findScopeName || cmd != nil || !reflect.DeepEqual(findShown(model), []string{"src/token.go"}) {
+		t.Fatalf("back to name: scope %d cmd %v shown %v", model.scope, cmd != nil, findShown(model))
+	}
+	// 다른 범위에서 질의를 바꾸고 돌아오면 이름 범위도 다시 계산한다.
+	model, _ = findKey(t, model, tea.KeyLeft)
+	model, _ = findUpdate(t, model, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	model, _ = findKey(t, model, tea.KeyLeft)
+	model, cmd = findKey(t, model, tea.KeyLeft)
+	if model.scope != findScopeName || cmd == nil {
+		t.Fatalf("scope %d cmd %v", model.scope, cmd != nil)
+	}
+	model, _ = findUpdate(t, model, cmd())
+	if model.nameQuery != "toke" || !reflect.DeepEqual(findShown(model), []string{"src/token.go"}) {
+		t.Fatalf("name query %q shown %v", model.nameQuery, findShown(model))
+	}
+}
+
+// 글자를 칠 때마다 찾지 않는다. 입력이 멈춘 뒤 한 번 찾고, 도는 동안 바뀐 질의는 끝난 뒤에 다시 찾는다. 늦게 온 결과는 버린다.
+func TestFindModelScopeSearchWaitsAndDropsStaleResults(t *testing.T) {
+	var requests []findScopeRequest
+	model := findScopeStub(testFindModel(false), &requests)
+	model, _ = findKey(t, model, tea.KeyRight)
+	model, _ = findUpdate(t, model, tea.KeyPressMsg{Code: 'a', Text: "a"})
+	if model.scopeRunning || len(requests) != 0 {
+		t.Fatal("a one-letter query started a search")
+	}
+	model, first := findUpdate(t, model, tea.KeyPressMsg{Code: 'b', Text: "b"})
+	model, second := findUpdate(t, model, tea.KeyPressMsg{Code: 'c', Text: "c"})
+	if first == nil || second == nil || model.scopeRunning {
+		t.Fatalf("typing must only schedule a search: %v %v %t", first != nil, second != nil, model.scopeRunning)
+	}
+	// 앞 글자의 대기는 지나간 세대라 아무것도 하지 않는다.
+	model, cmd := findUpdate(t, model, findScopeTickMsg{generation: model.scopeGeneration - 1})
+	if cmd != nil || model.scopeRunning {
+		t.Fatal("a stale tick started a search")
+	}
+	model, search := findUpdate(t, model, findScopeTickMsg{generation: model.scopeGeneration})
+	if search == nil || !model.scopeRunning {
+		t.Fatal("the current tick did not start a search")
+	}
+	// 도는 동안 질의가 바뀌고 그 대기도 끝났다. 검색은 하나만 돈다.
+	model, _ = findUpdate(t, model, tea.KeyPressMsg{Code: 'd', Text: "d"})
+	model, cmd = findUpdate(t, model, findScopeTickMsg{generation: model.scopeGeneration})
+	if cmd != nil || !model.scopeStale {
+		t.Fatalf("a second search started while one runs: cmd %v stale %t", cmd != nil, model.scopeStale)
+	}
+	model, again := findUpdate(t, model, search())
+	if again == nil || model.count() != 0 || !model.scopeRunning {
+		t.Fatalf("the stale result must be dropped and the search repeated: cmd %v count %d", again != nil, model.count())
+	}
+	model, _ = findUpdate(t, model, again())
+	if len(requests) != 2 || requests[1].query != "abcd" || model.count() != 2 || model.scopeRunning {
+		t.Fatalf("requests %+v count %d", requests, model.count())
+	}
+}
+
+// edc find는 어느 범위에서나 경로만 쓴다. edc search의 화면만 내용과 뜻 범위에서 경로:줄을 쓴다.
+func TestFindModelChoiceIsAPathForFindAndALineForSearch(t *testing.T) {
+	for _, lineChoice := range []bool{false, true} {
+		var requests []findScopeRequest
+		model := findScopeStub(testFindModel(false), &requests)
+		model.config.lineChoice = lineChoice
+		model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{findTestEntry("src/token.go", findKindFile, time.Hour)}})
+		named, _ := findUpdate(t, model, tea.KeyPressMsg{Code: tea.KeyEnter})
+		if named.chosen != "src/token.go" {
+			t.Fatalf("lineChoice %t name scope: %q", lineChoice, named.chosen)
+		}
+		model = findType(t, model, "token")
+		model, cmd := findKey(t, model, tea.KeyRight)
+		model, _ = findUpdate(t, model, cmd())
+		model, _ = findKey(t, model, tea.KeyDown)
+		model, _ = findUpdate(t, model, tea.KeyPressMsg{Code: tea.KeyEnter})
+		want := "src/b.go"
+		if lineChoice {
+			want = "src/b.go:12"
+		}
+		if model.chosen != want {
+			t.Fatalf("lineChoice %t text scope: %q, want %q", lineChoice, model.chosen, want)
+		}
+	}
+}
+
+// stdin 후보는 찾을 파일이 없으므로 범위 탭이 없다. 탭이 있으면 목록이 한 줄 줄어든다. 제외 규칙을 바꾸면 내용 범위도 다시 찾는다.
+func TestFindModelScopeTabsLayoutAndIgnoreToggle(t *testing.T) {
+	var requests []findScopeRequest
+	piped := findScopeStub(testFindModel(true), &requests)
+	if moved, cmd := findKey(t, piped, tea.KeyRight); moved.scope != findScopeName || cmd != nil || moved.tabs() || moved.rows() != piped.height-3 {
+		t.Fatalf("stdin mode: scope %d tabs %t rows %d", moved.scope, moved.tabs(), moved.rows())
+	}
+	plain := testFindModel(false)
+	if moved, _ := findKey(t, plain, tea.KeyRight); moved.scope != findScopeName || plain.rows() != plain.height-3 {
+		t.Fatal("a model without scopes moved or lost a row")
+	}
+	model := findScopeStub(testFindModel(false), &requests)
+	model.config.restart = func(int, bool) {}
+	if model.rows() != model.height-4 || !strings.Contains(model.View().Content, T("find.picker.scope_hint")) {
+		t.Fatalf("rows %d", model.rows())
+	}
+	model = findType(t, model, "token")
+	model, cmd := findKey(t, model, tea.KeyRight)
+	model, _ = findUpdate(t, model, cmd())
+	model, cmd = findUpdate(t, model, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	if !model.options.noIgnore || !model.scopeRunning || cmd == nil || model.count() != 0 {
+		t.Fatalf("noIgnore %t running %t count %d", model.options.noIgnore, model.scopeRunning, model.count())
+	}
+}
+
+// 맞은 줄 둘레를 줄 번호와 함께 읽는다. 파일 앞부분에 없는 줄도 보인다.
+func TestLoadFindPreviewAtShowsTheHitLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.txt")
+	var content strings.Builder
+	for line := 1; line <= 5000; line++ {
+		content.WriteString("line " + strings.Repeat("x", 40) + "\n")
+	}
+	if err := os.WriteFile(path, []byte(content.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview := loadFindPreviewAt(path, 4000, 4002, findTestNow)
+	if len(preview.lines) == 0 || !strings.HasPrefix(preview.lines[0], " 3997  line") || preview.hitFrom != 3 || preview.hitTo != 6 || preview.note != "" {
+		t.Fatalf("first %q hit %d-%d note %q", findFirst(preview.lines, 1), preview.hitFrom, preview.hitTo, preview.note)
+	}
+	if missing := loadFindPreviewAt(filepath.Join(t.TempDir(), "none"), 3, 3, findTestNow); missing.note == "" || len(missing.lines) != 0 {
+		t.Fatalf("missing file: %+v", missing)
+	}
+}
+
+// 질의 없는 edc search는 터미널에서만 선택 화면을 연다. --text와 --meaning은 여는 범위를 고르고, 고른 것은 경로:줄로 쓴다.
+func TestSearchWithoutAQueryOpensThePickerOnATerminal(t *testing.T) {
+	old := findPicker
+	t.Cleanup(func() { findPicker = old })
+	var seen []findEnv
+	findPicker = func(_ findOptions, env findEnv) (int, bool) {
+		seen = append(seen, env)
+		return 0, true
+	}
+	var out, errout strings.Builder
+	if code := runSearchWithInput(nil, strings.NewReader(""), false, &out, &errout); code != 2 || len(seen) != 0 || !strings.Contains(errout.String(), "edc search") {
+		t.Fatalf("no terminal: code %d picker calls %d stderr %q", code, len(seen), errout.String())
+	}
+	for _, test := range []struct {
+		args  []string
+		scope findScope
+	}{{nil, findScopeName}, {[]string{"--text"}, findScopeText}, {[]string{"--meaning"}, findScopeMeaning}} {
+		seen = nil
+		if code := runSearchWithInput(test.args, strings.NewReader(""), true, &out, &errout); code != 0 || len(seen) != 1 || seen[0].scope != test.scope || !seen[0].lineChoice {
+			t.Fatalf("%v: code %d env %+v", test.args, code, seen)
+		}
+	}
+	seen = nil
+	for _, args := range [][]string{{"--json"}, {"index"}, {"-m", "0"}} {
+		if code := runSearchWithInput(args, strings.NewReader(""), true, &out, &errout); code != 2 || len(seen) != 0 {
+			t.Fatalf("%v: code %d picker calls %d", args, code, len(seen))
+		}
 	}
 }

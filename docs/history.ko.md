@@ -321,6 +321,8 @@ edc search --meaning -m 5 'retry budget'
 | `--text` | 코드의 정확한 글자 | `edc grep --code <질의> <경로>`와 같습니다. `-E`는 질의를 정규식으로 읽고, `-i`는 대소문자를 무시합니다. |
 | `--meaning` | 뜻 | 아래 문단이 설명하는 semantic 결과입니다. |
 
+터미널에서 질의 없이 `edc search`를 실행하면 `edc find`의 선택 화면이 열립니다. `←`와 `→`로 범위를 이름, 내용, 뜻으로 바꾸고, `--text`나 `--meaning`은 처음 여는 범위를 고릅니다. `Enter`는 고른 경로를 stdout에 씁니다. 내용과 뜻 범위에서는 `경로:줄`을 씁니다. 선택 화면은 [파일 찾기](monitoring.ko.md#파일-찾기)에서 설명합니다.
+
 이 옵션 중 하나만 주면 그 구역만 출력하고, `-m`을 줄 때만 결과를 자릅니다. 자른 수는 stderr에 알립니다. `--hidden`은 내용 구역에 숨김 파일을 더합니다. `--no-ignore`는 이름과 내용 구역에서 `.gitignore` 규칙을 끕니다. 뜻 구역은 index가 그 파일로 만들어져 있어 항상 기본 규칙을 씁니다.
 
 semantic 모델이 설치되지 않았으면 뜻 구역은 키워드 순위로 찾습니다. stderr에 그 사실을 알리고, JSON의 `method`는 `keyword`입니다. `edc search`는 모델을 스스로 내려받지 않습니다. `--meaning`은 내려받기 전에 묻고, `edc search index init --yes`가 모델을 설치합니다.

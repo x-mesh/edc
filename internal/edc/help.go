@@ -581,7 +581,7 @@ var commandDocs = []commandDoc{
 	},
 	{
 		name: "search", group: "observe",
-		usage: []string{"edc search [--name] [--text] [--meaning] [-m N|--limit N] [--json] <query> [path...]", "edc search --web [--provider tavily|exa|both] [-m N|--limit N] [--json] <query>", "edc search index init [--yes] [directory]", "edc search index status [directory]", "edc search index files [directory]", "edc search index clear [directory]", "edc search model clear"},
+		usage: []string{"edc search [--name] [--text] [--meaning] [-m N|--limit N] [--json] <query> [path...]", "edc search [--text|--meaning]", "edc search --web [--provider tavily|exa|both] [-m N|--limit N] [--json] <query>", "edc search index init [--yes] [directory]", "edc search index status [directory]", "edc search index files [directory]", "edc search index clear [directory]", "edc search model clear"},
 		options: []optionDoc{
 			{"--name", "command.search.option.name"},
 			{"--text", "command.search.option.text"},

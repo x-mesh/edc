@@ -44,6 +44,13 @@ find:
     hint: "enter print · esc cancel · ↑↓ move · tab preview · ctrl+o edit · ctrl+v view · ctrl+f grep · ctrl+t shell"
     hint_pipe: "enter print · esc cancel · ↑↓ move · tab preview"
     grep_hint: "enter search · esc back"
+    scope_name: "name"
+    scope_text: "text"
+    scope_meaning: "meaning"
+    searching: "searching"
+    scope_hint: "←→ scope"
+    scope_keyword: "keyword ranking, no semantic model"
+    scope_failed: "the search failed"
   preview:
     loading: "reading…"
     error: "cannot read: %s"

@@ -218,6 +218,8 @@ type findEnv struct {
 	// scope는 선택 화면이 여는 범위다. lineChoice는 내용과 뜻 범위에서 고른 것을 경로:줄로 쓴다. edc search가 채운다.
 	scope      findScope
 	lineChoice bool
+	// scopeHidden과 scopeIgnoreCase는 질의 없는 edc search의 --hidden과 -i다. 화면의 내용 범위에 적용한다.
+	scopeHidden, scopeIgnoreCase bool
 }
 
 func runFind(args []string, version string) int {

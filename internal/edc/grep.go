@@ -195,12 +195,16 @@ func searchPick(options searchOptions, terminal bool, stdout, stderr io.Writer) 
 	if options.noIgnore {
 		findArgs = append(findArgs, "--no-ignore")
 	}
+	if options.regex {
+		findArgs = append(findArgs, "-E")
+	}
 	picked, err := parseFindOptions(findArgs, stderr, false)
 	if err != nil {
 		return 0, false
 	}
 	env := findEnv{
 		stdin: os.Stdin, stdout: stdout, stderr: stderr, sources: hostFindSources(), now: time.Now, lineChoice: true,
+		scopeHidden: options.hidden, scopeIgnoreCase: options.ignoreCase,
 	}
 	if file, ok := stdout.(*os.File); ok {
 		env.stdoutTerminal = isTerminal(file)

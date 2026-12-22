@@ -69,6 +69,8 @@ type findPickerConfig struct {
 	scopeSearch func(request findScopeRequest) findScopeResult
 	// lineChoice는 내용과 뜻 범위에서 고른 것을 경로:줄로 쓴다. edc search의 화면이 켠다.
 	lineChoice bool
+	// scopeHidden과 scopeIgnoreCase는 내용 범위에 넘기는 edc search --hidden과 -i다.
+	scopeHidden, scopeIgnoreCase bool
 }
 
 type findModel struct {
@@ -164,7 +166,7 @@ func runFindPicker(options findOptions, env findEnv) (int, bool) {
 		editor: findEditor(), stdinMode: stdinMode, stat: !stdinMode,
 		// 크기, 시간, 종류 필터는 이름 범위의 후보만 거른다. 필터를 줬으면 다른 범위를 보이지 않는다.
 		scopes:      !options.sizeSet && options.changed == 0 && options.types == nil,
-		scopeSearch: findScopeSearchHost, lineChoice: env.lineChoice,
+		scopeSearch: findScopeSearchHost, lineChoice: env.lineChoice, scopeHidden: env.scopeHidden, scopeIgnoreCase: env.scopeIgnoreCase,
 	}
 	filter := newFindFilter(options, env.now())
 	var program *tea.Program
@@ -463,7 +465,7 @@ func (model findModel) key(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return model, nil
 		}
 		path, kind, _, ok := model.selection()
-		if !ok {
+		if !ok || model.scopeWaiting() {
 			return model, nil
 		}
 		model.shell, _ = model.shellCommand(path, kind)
@@ -473,7 +475,7 @@ func (model findModel) key(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			model.status = T("find.picker.open_pipe")
 			return model, nil
 		}
-		if path, _, _, ok := model.selection(); ok {
+		if path, _, _, ok := model.selection(); ok && !model.scopeWaiting() {
 			model.grepMode, model.grepPattern, model.grepPath, model.status = true, "", path, ""
 		}
 		return model, nil
@@ -526,7 +528,7 @@ func (model findModel) open(build func(path string, kind findKind) (*exec.Cmd, s
 		return model, nil
 	}
 	path, kind, _, ok := model.selection()
-	if !ok {
+	if !ok || model.scopeWaiting() {
 		return model, nil
 	}
 	command, problem := build(path, kind)

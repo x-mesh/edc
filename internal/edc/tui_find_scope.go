@@ -37,8 +37,10 @@ const (
 	findScopeTimeout = 5 * time.Second
 	// findScopePreviewLead는 미리보기에서 맞은 줄 위에 보이는 줄 수다.
 	findScopePreviewLead = 3
-	// findScopePreviewBytes는 맞은 줄을 찾느라 읽는 파일 앞부분의 상한이다.
-	findScopePreviewBytes = 8 << 20
+	// findScopePreviewBytes는 맞은 줄을 찾느라 읽는 파일 앞부분의 상한이다. 그 뒤의 일치는 미리보기 대신 그 사실을 알린다.
+	findScopePreviewBytes = 256 << 20
+	// findScopePreviewLine은 미리보기 한 줄에서 드는 바이트 수다. 화면 너비보다 넉넉하다.
+	findScopePreviewLine = 4 << 10
 )
 
 type findScopeHit struct {
@@ -69,6 +71,8 @@ type findScopeRequest struct {
 	paths    []string
 	noIgnore bool
 	regex    bool
+	// hidden과 ignoreCase는 edc search --hidden, -i로 연 화면이 켠다.
+	hidden, ignoreCase bool
 	// stop은 검색을 멈출 때 true다. 시간 한도가 지났거나 더 새 검색이 기다린다.
 	stop func() bool
 }
@@ -176,6 +180,7 @@ func (model findModel) startScope() (tea.Model, tea.Cmd) {
 	now := model.config.now
 	request := findScopeRequest{
 		scope: model.scope, query: model.query, paths: model.options.paths, noIgnore: model.options.noIgnore, regex: model.options.regex,
+		hidden: model.config.scopeHidden, ignoreCase: model.config.scopeIgnoreCase,
 		stop: func() bool { return cancel.Load() || now().After(deadline) },
 	}
 	return model, func() tea.Msg { return findScopeMsg{generation: generation, result: search(request)} }
@@ -192,6 +197,9 @@ func (model *findModel) cancelScope() {
 func (model findModel) scopeFresh() bool {
 	return !model.scopeRunning && model.hitsQuery == model.query && model.hitsScope == model.scope
 }
+
+// scopeWaiting은 내용이나 뜻 범위에서 보이는 줄이 앞 질의의 결과라는 뜻이다. 그 줄을 여는 키는 새 결과가 올 때까지 받지 않는다.
+func (model findModel) scopeWaiting() bool { return model.scoped() && !model.scopeFresh() }
 
 func (model findModel) scopeTick(value findScopeTickMsg) (tea.Model, tea.Cmd) {
 	if value.generation != model.scopeGeneration || !model.scoped() {
@@ -288,33 +296,59 @@ func loadFindPreviewAt(path string, line, end int, now time.Time) findPreview {
 	defer file.Close()
 	first := max(1, line-findScopePreviewLead)
 	last := max(end, line) + findPreviewEntries
-	reader := bufio.NewReaderSize(io.LimitReader(file, findScopePreviewBytes), 64<<10)
+	limited := &io.LimitedReader{R: file, N: findScopePreviewBytes}
+	reader := bufio.NewReaderSize(limited, 64<<10)
 	for number := 1; number <= last; number++ {
-		text, err := reader.ReadString('\n')
-		if text == "" && err != nil {
-			break
-		}
+		// 앞 줄은 읽어서 버린다. 보일 줄도 findScopePreviewLine바이트까지만 든다. 줄바꿈 없는 큰 파일을 통째로 메모리에 올리지 않는다.
+		keep := 0
 		if number >= first {
-			if strings.IndexByte(text, 0) >= 0 {
-				preview.lines, preview.note = nil, T("find.preview.binary", formatSizeShort(uint64(max(0, int(info.Size())))))
-				return preview
-			}
-			if number == line {
-				preview.hitFrom = len(preview.lines)
-			}
-			if number <= max(end, line) {
-				preview.hitTo = len(preview.lines) + 1
-			}
-			preview.lines = append(preview.lines, fmt.Sprintf("%5d  %s", number, viewSanitize(strings.TrimRight(text, "\r\n"))))
+			keep = findScopePreviewLine
 		}
-		if err != nil {
+		text, ok := findReadLine(reader, keep)
+		if !ok {
 			break
 		}
+		if number < first {
+			continue
+		}
+		if strings.IndexByte(text, 0) >= 0 {
+			preview.lines, preview.note = nil, T("find.preview.binary", formatSizeShort(uint64(max(0, int(info.Size())))))
+			return preview
+		}
+		if number == line {
+			preview.hitFrom = len(preview.lines)
+		}
+		if number <= max(end, line) {
+			preview.hitTo = len(preview.lines) + 1
+		}
+		preview.lines = append(preview.lines, fmt.Sprintf("%5d  %s", number, viewSanitize(strings.TrimRight(text, "\r\n"))))
+	}
+	if len(preview.lines) == 0 && limited.N <= 0 {
+		// 맞은 줄이 읽기 한도 뒤에 있다. 빈 파일로 보이면 안 된다.
+		preview.note = T("find.preview.past", formatSizeShort(findScopePreviewBytes))
+		return preview
 	}
 	if len(preview.lines) == 0 {
 		preview.note = T("find.preview.empty")
 	}
 	return preview
+}
+
+// findReadLine은 한 줄을 읽고 앞 keep바이트만 돌려준다. 나머지는 버린다. 더 읽을 것이 없으면 ok가 false다.
+func findReadLine(reader *bufio.Reader, keep int) (string, bool) {
+	var line []byte
+	read := false
+	for {
+		part, err := reader.ReadSlice('\n')
+		read = read || len(part) > 0
+		if room := keep - len(line); room > 0 {
+			line = append(line, part[:min(room, len(part))]...)
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return string(line), read
+	}
 }
 
 // findScopeLines는 내용 검색의 출력을 받는다. 화면에 들 만큼 차면 full을 켜서 검색을 멈추게 한다.
@@ -341,8 +375,8 @@ func findScopeSearchHost(request findScopeRequest) findScopeResult {
 		// 소문자만 친 질의는 대소문자를 가리지 않는다. 화면에서 글자를 치며 찾을 때 대문자를 맞춰 치게 하지 않으려는 것이다.
 		// 제외 규칙을 끄면 숨김 파일도 찾는다. 이름 범위가 보이는 파일을 내용 범위가 찾지 못하면 안 된다.
 		options, err := searchTextOptions(searchOptions{
-			query: request.query, regex: request.regex, ignoreCase: request.query == strings.ToLower(request.query),
-			noIgnore: request.noIgnore, hidden: request.noIgnore,
+			query: request.query, regex: request.regex, ignoreCase: request.ignoreCase || request.query == strings.ToLower(request.query),
+			noIgnore: request.noIgnore, hidden: request.hidden || request.noIgnore,
 		})
 		if err != nil {
 			return findScopeResult{note: err.Error()}

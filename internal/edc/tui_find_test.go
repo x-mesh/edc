@@ -1,7 +1,9 @@
 package edc
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -661,6 +663,17 @@ func TestSearchWithoutAQueryOpensThePickerOnATerminal(t *testing.T) {
 			t.Fatalf("%v: code %d env %+v", test.args, code, seen)
 		}
 	}
+	// --hidden, -i, -E, --no-ignore는 화면의 내용 범위로 넘어간다.
+	var picked []findOptions
+	findPicker = func(options findOptions, env findEnv) (int, bool) {
+		seen, picked = append(seen, env), append(picked, options)
+		return 0, true
+	}
+	seen = nil
+	if code := runSearchWithInput([]string{"--text", "--hidden", "-i", "-E", "--no-ignore"}, strings.NewReader(""), true, &out, &errout); code != 0 || len(seen) != 1 ||
+		!seen[0].scopeHidden || !seen[0].scopeIgnoreCase || !picked[0].regex || !picked[0].noIgnore {
+		t.Fatalf("options: code %d env %+v options %+v", code, seen, picked)
+	}
 	seen = nil
 	for _, args := range [][]string{{"--json"}, {"index"}, {"-m", "0"}} {
 		if code := runSearchWithInput(args, strings.NewReader(""), true, &out, &errout); code != 2 || len(seen) != 0 {
@@ -754,5 +767,123 @@ func TestFindScopeSearchStopsWhenAsked(t *testing.T) {
 	model, _ = findUpdate(t, model, tea.KeyPressMsg{Code: 'c', Text: "c"})
 	if !running.Load() {
 		t.Fatal("a new query did not stop the running search")
+	}
+}
+
+// 내용 범위는 정규식, 제외 규칙, 숨김 파일, 대소문자 옵션을 실제 검색에 넘긴다.
+func TestFindScopeTextSearchPassesItsOptions(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		".git/HEAD": "ref: refs/heads/main\n", ".gitignore": "build/\n",
+		"src/a.go": "func ValidateToken() {}\n", "build/b.go": "func ValidateToken() {}\n", ".hid/c.go": "func ValidateToken() {}\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(root)
+	for _, test := range []struct {
+		name    string
+		request findScopeRequest
+		want    []string
+	}{
+		{"default", findScopeRequest{query: "ValidateToken"}, []string{"src/a.go"}},
+		{"hidden", findScopeRequest{query: "ValidateToken", hidden: true}, []string{".hid/c.go", "src/a.go"}},
+		{"no ignore adds hidden", findScopeRequest{query: "ValidateToken", noIgnore: true}, []string{".hid/c.go", "build/b.go", "src/a.go"}},
+		{"regex", findScopeRequest{query: "Validate[A-Z]oken\\(", regex: true}, []string{"src/a.go"}},
+		{"literal brackets", findScopeRequest{query: "Validate[A-Z]oken"}, nil},
+		{"upper case is exact", findScopeRequest{query: "VALIDATETOKEN"}, nil},
+		{"ignore case", findScopeRequest{query: "VALIDATETOKEN", ignoreCase: true}, []string{"src/a.go"}},
+	} {
+		test.request.scope, test.request.paths = findScopeText, []string{"."}
+		var got []string
+		for _, hit := range findScopeSearchHost(test.request).hits {
+			got = append(got, hit.path)
+		}
+		slices.Sort(got)
+		if !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%s: %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+// 뜻 범위는 키워드 순위로 내려간 것, 너무 긴 질의, 검색 실패를 상태 줄에 알린다. 모델을 확인하거나 내려받지 않는다.
+func TestFindScopeMeaningSearchReportsItsState(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\n// ValidateToken checks the token.\nfunc ValidateToken() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	oldInstalled, oldEnsure := grepSemanticInstalled, grepSemanticEnsure
+	t.Cleanup(func() { grepSemanticInstalled, grepSemanticEnsure = oldInstalled, oldEnsure })
+	grepSemanticInstalled = func() bool { return false }
+	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error {
+		t.Error("the picker asked for the model")
+		return errors.New("stop")
+	}
+	found := findScopeSearchHost(findScopeRequest{scope: findScopeMeaning, query: "ValidateToken", paths: []string{"."}})
+	if len(found.hits) != 1 || found.hits[0].path != "a.go" || found.hits[0].line == 0 || found.note != T("find.picker.scope_keyword") {
+		t.Fatalf("keyword: %+v", found)
+	}
+	if long := findScopeSearchHost(findScopeRequest{scope: findScopeMeaning, query: strings.Repeat("term ", 33), paths: []string{"."}}); len(long.hits) != 0 || long.note != T("grep.ask.query_limit") {
+		t.Fatalf("long query: %+v", long)
+	}
+	if failed := findScopeSearchHost(findScopeRequest{scope: findScopeMeaning, query: "ValidateToken", paths: []string{"no-such-dir"}}); len(failed.hits) != 0 || !strings.Contains(failed.note, T("find.picker.scope_failed")) {
+		t.Fatalf("missing path: %+v", failed)
+	}
+}
+
+// 질의를 고친 직후에는 보이는 줄이 앞 질의의 결과다. 그 줄을 여는 키는 새 결과가 올 때까지 받지 않는다.
+func TestFindModelScopeDoesNotOpenAStaleHit(t *testing.T) {
+	var requests []findScopeRequest
+	model := findScopeStub(testFindModel(false), &requests)
+	model = findType(t, model, "old")
+	model, cmd := findKey(t, model, tea.KeyRight)
+	model, _ = findUpdate(t, model, cmd())
+	opened := 0
+	build := func(string, findKind) (*exec.Cmd, string) {
+		opened++
+		return nil, "stop"
+	}
+	model.open(build, "editor")
+	if opened != 1 {
+		t.Fatalf("a fresh hit did not open: %d", opened)
+	}
+	model, _ = findUpdate(t, model, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	model.open(build, "editor")
+	if next, _ := findUpdate(t, model, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}); opened != 1 || next.grepMode {
+		t.Fatalf("a stale hit was used: opened %d grep %t", opened, next.grepMode)
+	}
+	if next, _ := findUpdate(t, model, tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}); next.shell != nil {
+		t.Fatal("ctrl+t used a stale hit")
+	}
+}
+
+// 맞은 줄이 읽기 한도 뒤에 있으면 빈 파일로 보이지 않고 그 사실을 알린다. 줄바꿈 없는 큰 파일도 메모리에 올리지 않는다.
+func TestLoadFindPreviewAtReportsAMatchPastTheReadLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sparse.txt")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(findScopePreviewBytes + 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	preview := loadFindPreviewAt(path, 9, 9, findTestNow)
+	if len(preview.lines) != 0 || preview.note != T("find.preview.past", formatSizeShort(findScopePreviewBytes)) {
+		t.Fatalf("lines %d note %q", len(preview.lines), preview.note)
+	}
+	long := filepath.Join(t.TempDir(), "long.txt")
+	if err := os.WriteFile(long, []byte("first\n"+strings.Repeat("x", 1<<20)+"\nthird\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview = loadFindPreviewAt(long, 3, 3, findTestNow)
+	if len(preview.lines) != 3 || len(preview.lines[1]) > findScopePreviewLine+16 || !strings.HasSuffix(preview.lines[2], "third") || preview.hitFrom != 2 {
+		t.Fatalf("lines %d second %d bytes hit %d", len(preview.lines), len(preview.lines[1]), preview.hitFrom)
 	}
 }

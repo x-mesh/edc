@@ -62,6 +62,7 @@ find:
     empty: "empty file"
     empty_dir: "empty directory"
     binary: "binary file, %s"
+    past: "the match is past the first %s, so the preview does not show it"
     truncated: "the first %s"
     more: "+%d more"
   group:

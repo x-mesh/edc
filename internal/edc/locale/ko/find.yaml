@@ -62,6 +62,7 @@ find:
     empty: "빈 파일"
     empty_dir: "빈 디렉터리"
     binary: "binary 파일, %s"
+    past: "일치한 줄이 앞 %s 뒤에 있어 미리보기에 보이지 않습니다"
     truncated: "앞 %s만 표시"
     more: "+%d개 더"
   group:

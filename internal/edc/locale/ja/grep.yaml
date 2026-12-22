@@ -43,6 +43,7 @@ grep:
   note:
     ignored: ".gitignore のルールで除外された項目 %d 件は検索していません · --no-ignore で含める"
     hidden: "隠し項目 %d 件は検索していません · --hidden で含める"
+    both: ".gitignore のルールで除外された項目 %d 件と隠し項目 %d 件は検索していません · --no-ignore と --hidden で含める"
   stdin: "(標準入力)"
   bad_level: "edc grep: 不明な level %q です。trace, debug, info, warn, error, fatal のいずれかを指定してください"
   bad_status: "edc grep: status %q を読めません。5xx, 404, 500-503 をコンマで区切って指定してください"

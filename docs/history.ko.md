@@ -294,7 +294,7 @@ edc log --max-size 20 --keep-files 5 --output /tmp/job.log -- /path/to/job
 
 ## 코드와 파일 경로 검색
 
-패턴만 주고 파이프 입력이 없으면 `edc grep ValidateToken`은 현재 디렉터리의 코드를 검색해 경로와 줄 번호를 출력합니다. 터미널과 `/dev/null`은 파이프 입력이 아닙니다. `--code`는 코드 검색을 명시적으로 선택합니다. 코드 검색은 저장소와 하위 디렉터리의 `.gitignore`를 적용하고 숨김 항목과 `.git`을 제외합니다. `--hidden`은 숨김 항목을 포함하고 `--no-ignore`는 `.gitignore` 규칙을 끕니다. `.git`은 항상 제외합니다. 이름으로 준 파일이나 디렉터리는 `.gitignore` 규칙이 제외해도 검색합니다.
+패턴만 주고 파이프 입력이 없으면 `edc grep ValidateToken`은 현재 디렉터리의 코드를 검색해 경로와 줄 번호를 출력합니다. 터미널과 `/dev/null`은 파이프 입력이 아닙니다. `--code`는 코드 검색을 명시적으로 선택합니다. 코드 검색은 저장소와 하위 디렉터리의 `.gitignore`를 적용하고 숨김 항목과 `.git`을 제외합니다. `--hidden`은 숨김 항목을 포함하고 `--no-ignore`는 `.gitignore` 규칙을 끕니다. `.git`은 항상 제외합니다. 이름으로 준 파일이나 디렉터리는 `.gitignore` 규칙이 제외해도 검색합니다. 그 디렉터리보다 위에 있는 규칙은 안에서 적용하지 않습니다.
 
 `edc grep -f auth`(또는 `--files`)는 경로에 `auth`가 든 파일을 나열합니다. 후보와 규칙은 `edc find`와 같습니다. 숨김 파일을 포함하고, `.gitignore`는 git 작업 트리 안에서만 적용합니다. 글자 그대로 맞추므로 결과는 `edc find` 결과의 일부입니다.
 

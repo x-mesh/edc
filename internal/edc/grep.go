@@ -212,8 +212,15 @@ func parseGrepOptions(args []string, stderr io.Writer, now time.Time) (grepOptio
 	return parseGrepOptionsForInput(args, stderr, now, false)
 }
 
-// parseGrepOptionsForInput의 noInput은 stdin에 읽을 입력이 없다는 뜻이다. 터미널과 /dev/null이 그렇다. 그때 패턴 하나만
-// 주면 현재 디렉터리의 코드를 찾는다. 터미널 여부로 가르면 cron이나 agent에서 같은 명령이 빈 stdin을 읽고 조용히 끝난다.
+// grepNoInput은 stdin에 읽을 입력이 없는지 본다. 터미널과 /dev/null 같은 문자 장치, 그리고 닫힌 stdin이 그렇다. 파이프, 파일,
+// 소켓은 입력이다. sshd나 Node가 준 소켓을 입력이 아니라고 보면 넘겨받은 로그를 버리고 현재 디렉터리를 찾는다.
+func grepNoInput(stdin *os.File) bool {
+	info, err := stdin.Stat()
+	return err != nil || info.Mode()&os.ModeCharDevice != 0
+}
+
+// parseGrepOptionsForInput의 noInput은 grepNoInput의 값이다. 그때 패턴 하나만 주면 현재 디렉터리의 코드를 찾는다. 터미널
+// 여부로 가르면 cron이나 agent에서 같은 명령이 빈 stdin을 읽고 조용히 끝난다.
 func parseGrepOptionsForInput(args []string, stderr io.Writer, now time.Time, noInput bool) (grepOptions, []string, error) {
 	set := newFlagSet("grep")
 	set.SetOutput(stderr)
@@ -324,7 +331,7 @@ func parseGrepOptionsForInput(args []string, stderr io.Writer, now time.Time, no
 // grepRun은 grep의 본체다. stdout이 터미널이면 색을 쓰고, stderr가 터미널이면 hint를 낸다. 종료 코드는 grep과 같다.
 // 찾으면 0, 없으면 1, 오류가 있으면 2다.
 func grepRun(args []string, stdin, stdout, stderr *os.File) int {
-	noInput := !findStdinPipe(stdin)
+	noInput := grepNoInput(stdin)
 	options, paths, err := parseGrepOptionsForInput(args, stderr, time.Now(), noInput)
 	if err != nil {
 		if !errors.Is(err, errFlagReported) && !errors.Is(err, flag.ErrHelp) {
@@ -396,10 +403,12 @@ func grepRun(args []string, stdin, stdout, stderr *os.File) int {
 	}
 	// 제외 규칙은 저장소마다 늘 걸리므로, 터미널이 아니면 결과가 없을 때만 알린다. 그때는 규칙이 답을 가렸을 수 있다.
 	if isTerminal(stderr) || !found {
-		if scan.ignored > 0 {
+		switch {
+		case scan.ignored > 0 && scan.hidden > 0:
+			fmt.Fprintln(stderr, T("grep.note.both", scan.ignored, scan.hidden))
+		case scan.ignored > 0:
 			fmt.Fprintln(stderr, T("grep.note.ignored", scan.ignored))
-		}
-		if scan.hidden > 0 {
+		case scan.hidden > 0:
 			fmt.Fprintln(stderr, T("grep.note.hidden", scan.hidden))
 		}
 	}
@@ -491,14 +500,25 @@ func grepRunPaths(options grepOptions, paths []string, stdout, stderr *os.File) 
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	// find는 시작 경로가 모두 없을 때만 실패로 끝난다. grep은 하나라도 없으면 2다.
+	missing := false
+	for _, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			missing = true
+		}
+	}
 	find := findOptions{
 		common: configuredCommon(findDefaultTimeout), workers: findDefaultWorkers, pattern: options.pattern, paths: paths, explicit: true,
 		noIgnore: options.noIgnore, types: map[findKind]bool{findKindFile: true}, matcher: matcher,
 	}
-	return runFindList(find, findEnv{
+	code := runFindList(find, findEnv{
 		stdout: stdout, stderr: stderr, stdoutTerminal: isTerminal(stdout), stderrTerminal: isTerminal(stderr),
 		color: richEnabled(stdout), sources: hostFindSources(), now: time.Now,
 	})
+	if missing {
+		return 2
+	}
+	return code
 }
 
 // grepTargets는 경로를 파일 목록으로 푼다. 디렉터리는 안의 일반 파일을 이름 순서로 모두 넣고, 디렉터리로 가는 symlink는 따라가지

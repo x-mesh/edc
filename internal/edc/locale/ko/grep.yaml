@@ -43,6 +43,7 @@ grep:
   note:
     ignored: ".gitignore 규칙으로 제외된 항목 %d개는 찾지 않았습니다 · --no-ignore로 포함"
     hidden: "숨김 항목 %d개는 찾지 않았습니다 · --hidden으로 포함"
+    both: ".gitignore 규칙으로 제외된 항목 %d개와 숨김 항목 %d개는 찾지 않았습니다 · --no-ignore와 --hidden으로 포함"
   stdin: "(표준 입력)"
   bad_level: "edc grep: 모르는 level %q입니다. trace, debug, info, warn, error, fatal 중 하나를 쓰세요"
   bad_status: "edc grep: status %q를 읽을 수 없습니다. 5xx, 404, 500-503을 쉼표로 이어 쓰세요"

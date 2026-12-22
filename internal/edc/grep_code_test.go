@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -214,7 +215,7 @@ func TestGrepCodeAndFilesReportIgnoredPathsWithoutAMatch(t *testing.T) {
 		}
 	}
 	code, out, stderr := grepCommand(t, "", "--code", "needle", root)
-	if code != 1 || out != "" || !strings.Contains(stderr, T("grep.note.ignored", 1)) || !strings.Contains(stderr, T("grep.note.hidden", 2)) {
+	if code != 1 || out != "" || stderr != T("grep.note.both", 1, 2)+"\n" {
 		t.Fatalf("code: %d %q %q", code, out, stderr)
 	}
 	code, out, stderr = grepCommand(t, "", "--code", "package", root)
@@ -224,6 +225,50 @@ func TestGrepCodeAndFilesReportIgnoredPathsWithoutAMatch(t *testing.T) {
 	code, out, stderr = grepCommand(t, "", "-f", "out.txt", root)
 	if code != 1 || out != "" || !strings.Contains(stderr, T("find.note.ignored", 1)) {
 		t.Fatalf("files: %d %q %q", code, out, stderr)
+	}
+	// 시작 경로가 하나라도 없으면 grep의 종료 코드는 2다.
+	if code, out, _ = grepCommand(t, "", "-f", "a.go", root, filepath.Join(root, "missing")); code != 2 || !strings.Contains(out, "a.go") {
+		t.Fatalf("missing path: %d %q", code, out)
+	}
+}
+
+// stdin이 파이프나 파일이 아니어도 문자 장치가 아니면 입력이다. 소켓으로 받은 로그를 버리고 현재 디렉터리를 찾지 않는다.
+func TestGrepNoInputIsOnlyACharacterDeviceOrAClosedStdin(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stdin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := os.NewFile(uintptr(pair[0]), "socket")
+	defer socket.Close()
+	defer syscall.Close(pair[1])
+	closed, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	for name, tc := range map[string]struct {
+		stdin *os.File
+		want  bool
+	}{"null": {null, true}, "closed": {closed, true}, "pipe": {reader, false}, "file": {file, false}, "socket": {socket, false}} {
+		if got := grepNoInput(tc.stdin); got != tc.want {
+			t.Errorf("%s: no input = %t, want %t", name, got, tc.want)
+		}
 	}
 }
 

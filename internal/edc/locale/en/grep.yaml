@@ -43,6 +43,7 @@ grep:
   note:
     ignored: "%d paths excluded by .gitignore rules were not searched · --no-ignore searches them"
     hidden: "%d hidden paths were not searched · --hidden searches them"
+    both: "%d paths excluded by .gitignore rules and %d hidden paths were not searched · --no-ignore and --hidden search them"
   stdin: "(standard input)"
   bad_level: "edc grep: unknown level %q; use trace, debug, info, warn, error, or fatal"
   bad_status: "edc grep: cannot read status %q; use 5xx, 404, or 500-503, separated by commas"

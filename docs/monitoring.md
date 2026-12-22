@@ -889,7 +889,7 @@ For other files, edc uses the [chroma](https://github.com/alecthomas/chroma) lex
 
 If you give no path and stdin is a pipe, `edc cat` reads stdin. The path `-` also reads stdin. stdin has no file name, so give the format with `--as`.
 
-For a directory, `edc cat` prints the files directly in it in name order. It also reads a file that a symbolic link points to. `--hidden` adds hidden files. `-r` reads subdirectories too. With `-r`, it applies `.gitignore` and does not follow symbolic links. `--no-ignore` turns off the `.gitignore` rules.
+For a directory, `edc cat` prints the files directly in it in name order. It also reads a file that a symbolic link points to. `--hidden` adds hidden files. `-r` reads subdirectories too. With `-r`, it applies `.gitignore` and does not follow symbolic links. It reads a directory that you name, even if a `.gitignore` rule excludes it. `--no-ignore` turns off the `.gitignore` rules.
 
 `--mask` keeps the keys and the structure and replaces each value with `••••••••`. It hides all values, not only the values with a secret name. It also hides a comment that comes after a value on the same line. An `ini` file has three cases where it hides the whole line. The line has an indent, has no value, or continues a line that ends with `\`. Such a line can be a part of the value before it.
 

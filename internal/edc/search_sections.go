@@ -108,7 +108,7 @@ func runSearchSections(options searchOptions, input io.Reader, terminal bool, st
 	}
 	// 구역 하나만 고르고 -m을 주지 않았으면 자르지 않는다.
 	limit := options.limit
-	if single && !options.limitSet && !options.json {
+	if single && !options.limitSet {
 		limit = 0
 	}
 	failed, found, partial := false, false, false
@@ -145,7 +145,7 @@ func runSearchSections(options searchOptions, input io.Reader, terminal bool, st
 			return 2
 		}
 		var ok, textFailed bool
-		if single && limit == 0 {
+		if single && limit == 0 && !options.json {
 			// 글자 구역만 자르지 않고 쓸 때는 edc grep --code처럼 찾는 대로 흘려 쓴다.
 			ok, textFailed, scan = grepCodeSearch(textOptions, options.paths, stdout, color, false, stderr)
 		} else {

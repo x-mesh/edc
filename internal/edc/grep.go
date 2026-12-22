@@ -178,10 +178,21 @@ func searchSkipsMeaning(args []string) bool {
 		if arg == "--" {
 			break
 		}
-		switch strings.TrimPrefix(arg, "-") {
-		case "-name", "name", "-text", "text":
+		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		on := true
+		if hasValue {
+			// --name=false는 그 구역을 고르지 않은 것이다.
+			if parsed, err := strconv.ParseBool(value); err != nil || !parsed {
+				on = false
+			}
+		}
+		if !strings.HasPrefix(arg, "-") || !on {
+			continue
+		}
+		switch name {
+		case "name", "text":
 			narrow = true
-		case "-meaning", "meaning":
+		case "meaning":
 			meaning = true
 		}
 	}

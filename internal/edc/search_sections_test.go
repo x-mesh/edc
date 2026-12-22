@@ -3,6 +3,7 @@ package edc
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -146,6 +147,33 @@ func TestSearchJSONKeepsResultsAndAddsSections(t *testing.T) {
 	}
 	if _, ok := raw["meaning_complete"]; ok {
 		t.Fatalf("name only has meaning_complete: %s", out)
+	} // 구역 하나만 고르면 JSON도 -m을 줄 때만 자른다.
+	for i := 0; i < 12; i++ {
+		if err := os.WriteFile(filepath.Join("src", fmt.Sprintf("many%02d.go", i)), []byte("package src\n// manyword\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"--json", "--name", "many"}, {"--json", "--text", "manyword"}} {
+		_, out, _ = searchCommand(t, "", args...)
+		var whole grepSearchOutput
+		if err := json.Unmarshal([]byte(out), &whole); err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+		names, text := 0, 0
+		if whole.Names != nil {
+			names = len(*whole.Names)
+		}
+		if whole.Text != nil {
+			text = len(*whole.Text)
+		}
+		if names+text != 12 {
+			t.Fatalf("%v: %d names and %d text entries, want 12: %s", args, names, text, out)
+		}
+	}
+	_, out, _ = searchCommand(t, "", "--json", "--name", "-m", "3", "many")
+	var cut grepSearchOutput
+	if err := json.Unmarshal([]byte(out), &cut); err != nil || len(*cut.Names) != 3 || *cut.NamesTotal != 12 {
+		t.Fatalf("-m 3: %v: %s", err, out)
 	}
 }
 

@@ -407,6 +407,8 @@ _edc() {
         search)
           if [[ $words[3] == model ]]; then
             _arguments '1:namespace:(index model)' '2:action:(clear)'
+          elif [[ $words[3] == index ]]; then
+            _arguments '1:namespace:(index model)' '2:action:(init status files clear)' '--yes[authorize model download]' '*:directory:_files -/'
           else
             _arguments '1:namespace:(index model)' '2:action:(init status files clear)' '--name[search file names]' '--text[search exact text]' '--meaning[search by meaning]' '-E[regex, with --text]' '-i[ignore case, with --text]' '--hidden[include hidden files in text]' '--no-ignore[ignore .gitignore]' '(-m --limit)'{-m,--limit}'[maximum results in each section]:count' '--json[emit one JSON document]' '--yes[authorize model download]' '--web[search the web]' '--provider[search-mesh provider]:provider:(tavily exa both)' '*:query or path:_files'
           fi
@@ -816,6 +818,8 @@ _edc() {
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "index model" -- "$cur"))
       elif [[ $COMP_CWORD -eq 3 && ${COMP_WORDS[2]} == index ]]; then COMPREPLY=($(compgen -W "init status files clear" -- "$cur"))
       elif [[ $COMP_CWORD -eq 3 && ${COMP_WORDS[2]} == model ]]; then COMPREPLY=($(compgen -W "clear" -- "$cur"))
+      elif [[ ${COMP_WORDS[2]} == model ]]; then COMPREPLY=()
+      elif [[ ${COMP_WORDS[2]} == index && $cur == -* ]]; then COMPREPLY=($(compgen -W "--yes" -- "$cur"))
       elif [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--name --text --meaning -E -i --hidden --no-ignore -m --limit --json --yes --web --provider" -- "$cur"))
       else _edc_paths -f "$cur"; fi ;;
     tunnel)

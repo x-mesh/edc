@@ -373,7 +373,7 @@ func TestSearchBareLifecycleWordPrintsUsageInsteadOfSearching(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	for _, args := range [][]string{{"--name", "model"}, {"--text", "index"}} {
+	for _, args := range [][]string{{"--name", "model"}, {"--text", "index"}, {"--name=true", "model"}, {"--text=true", "index"}} {
 		searched = false
 		code, out, stderr := searchCommand(t, "", args...)
 		if code != 0 || searched || !strings.Contains(out, "model.go") {

@@ -385,7 +385,7 @@ command:
       - "The names section includes hidden files. The text and meaning sections skip them, and --hidden adds them to the text section. The meaning section always uses the default rules, because the index holds those files."
       - "If the semantic model is not installed, the meaning section ranks by keywords, stderr says so, and the JSON method is keyword. edc search does not download the model by itself. --meaning asks before the download, and edc search index init --yes installs it."
       - "--json keeps results for the meaning section and adds names, names_total, text, text_total, and meaning_complete for the sections that ran."
-      - "The meaning section reads at most 32 MiB or 50000 chunks. If it stops there, stderr says so, and the JSON has complete: false and meaning_complete: false. The exit code is 2 only with --meaning, because the names and text results are whole. Without -m, the mixed view shows 5 meaning results."
+      - "The meaning section reads at most 32 MiB of input: 66666 chunks with the model and 50000 chunks with keyword ranking. If it stops there, stderr says so, and the JSON has complete: false and meaning_complete: false. The exit code is 2 only with --meaning, because the names and text results are whole. Without -m, the mixed view shows 5 meaning results."
       - "-E and -i need --text. --yes permits the model download, so edc search --yes uses the model path."
       - "The query is plain words or exact text, followed by zero or more files or directories."
       - "The first positional argument is the complete quoted query; every following positional argument is a path. Use -- when a query or path begins with a dash."

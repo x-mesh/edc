@@ -335,9 +335,34 @@ With piped or redirected stdin, a bare pattern reads stdin; an explicit path ret
 
 ### Search code by meaning
 
+`edc search <query>` answers three questions in one command: which file names match, which lines hold the exact text, and which code is near in meaning. It prints each section that has results under a heading. A section shows at most `-m` results (default 10), and the heading gives the number that it cut.
+
+```bash
+edc search ValidateToken
+edc search --name nginxconf /etc
+edc search --text -E 'func (Validate|Refresh)Token' internal
+edc search --meaning -m 5 'retry budget'
+```
+
+| Option | Section | Rules and output |
+| --- | --- | --- |
+| `--name` | File and directory names | The same as `edc find <query> <path>`: it includes hidden files and applies `.gitignore` only inside a git work tree. |
+| `--text` | Exact text in code | The same as `edc grep --code <query> <path>`. `-E` reads the query as a regular expression, and `-i` ignores case. |
+| `--meaning` | Meaning | The semantic result that the next paragraphs describe. |
+
+With one of these options, edc prints only that section and cuts the result only if you give `-m`. stderr then gives the number that it cut. `--hidden` adds hidden files to the text section. `--no-ignore` turns off `.gitignore` rules in the names and text sections. The meaning section always uses the default rules, because the index holds those files.
+
+If the semantic model is not installed, the meaning section ranks by keywords. stderr says so, and the JSON `method` is `keyword`. `edc search` does not download the model by itself. `--meaning` asks before the download, and `edc search index init --yes` installs the model.
+
+`--json` keeps `results` for the meaning section. It adds `names` (`path`, `type`) with `names_total`, and `text` (`path`, `line`, `text`) with `text_total`, for the sections that ran. The totals count the matches before the cut.
+
+The meaning section reads at most 32 MiB of input: 66,666 chunks with the model and 50,000 chunks with keyword ranking. If it stops there, stderr says so, and the JSON has `complete: false` and `meaning_complete: false`. The names and text results are whole, so the exit code is 2 only with `--meaning`. Without `-m`, the mixed view shows 5 meaning results.
+
+`-E` and `-i` need `--text`. `--hidden` needs the text section, and `--no-ignore` needs the names or the text section. `--yes` permits the model download, so `edc search --yes <query>` uses the model path.
+
 `edc search 'remote inventory config'` ranks local code chunks by semantic similarity and keyword relevance. Go declarations are split into chunks of at most 32 lines; other text uses 32-line chunks. The result prints the path, chunk line range, and up to three relevant lines.
 
-The search respects the same `.gitignore`, hidden-file, and explicit-path rules as `--code`. Once its local model is installed, it builds and incrementally updates a per-project index without calling a cloud service. `--limit N` selects up to 100 results (default 10), and `--json` emits a versioned object with `method`, `results` (including scores), `scopes`, `complete`, and `skipped_files`. Binary files, invalid UTF-8, and files over 2 MiB are skipped. At 32 MiB of input or 66,666 semantic chunks it stops, reports incomplete results on stderr, and returns exit code 2.
+The search respects the same `.gitignore`, hidden-file, and explicit-path rules as `--code`. Once its local model is installed, it builds and incrementally updates a per-project index without calling a cloud service. `--limit N` selects up to 100 results (default 10), and `--json` emits a versioned object with `method`, `results` (including scores), `scopes`, `complete`, and `skipped_files`. Binary files, invalid UTF-8, and files over 2 MiB are skipped. At 32 MiB of input or 66,666 semantic chunks it stops and reports incomplete results on stderr. With `--meaning`, it then returns exit code 2.
 
 To run the repository retrieval evaluation: `EDC_EVAL_GREP=1 go test ./internal/edc -run '^TestGrepAskEvaluation$' -count=1 -v`. The query set is in `internal/edc/testdata/grep-ask/queries.json`.
 

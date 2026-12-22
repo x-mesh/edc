@@ -40,6 +40,17 @@ grep:
     budget: "검색 한도(32 MiB 또는 코드 조각 50000개)에 도달했습니다. 경로를 좁히세요. 결과는 불완전합니다."
     method: "키워드 순위 검색 (로컬; semantic 모델 없음)"
     skipped: "%d개 파일을 건너뛰었습니다 (binary, 잘못된 UTF-8 또는 2 MiB 초과)"
+  search:
+    names: "이름"
+    text: "내용"
+    meaning: "뜻"
+    meaning_keyword: "뜻 · 키워드 순위, semantic 모델 없음"
+    cut: "%d / %d"
+    error:
+      unused_option: "-E와 -i는 --text와 함께 써야 합니다. --hidden은 내용 구역, --no-ignore는 이름이나 내용 구역이 있어야 합니다."
+    note:
+      keyword: "semantic 모델이 설치되지 않아 뜻 구역은 키워드 순위로 찾았습니다 · edc search index init으로 설치"
+      cut: "%d / %d개 표시 · -m을 늘리면 더 보입니다"
   note:
     ignored: ".gitignore 규칙으로 제외된 항목 %d개는 찾지 않았습니다 · --no-ignore로 포함"
     hidden: "숨김 항목 %d개는 찾지 않았습니다 · --hidden으로 포함"

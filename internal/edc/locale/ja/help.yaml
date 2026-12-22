@@ -290,7 +290,7 @@ command:
       - "pipe では cat のようにバイトをそのまま出力します。-n は cat -n と同じ形で番号を付けます。NO_COLOR では色なしで場所の行と内容を出力します。"
       - "--mask は pipe でも値を隠します。env、json、yaml、toml、ini 以外の入力は飛ばし、状態 1 で終了します。"
   grep:
-    summary: "ログ、コード、ファイルパスを検索"
+    summary: "ログの行とパイプ入力の絞り込み、正確な文字列の検索"
     option:
       code: ".gitignore を適用してコードの内容を検索"
       paths: "内容ではなくファイルのパスを検索、edc find と同じ規則"
@@ -313,7 +313,7 @@ command:
     notes:
       - "semantic 検索は edc search でローカルに実行します。edc search index init --yes は確認後に英語 MiniLM モデルと runtime をダウンロードします。"
       - "index はプロジェクト外のユーザー cache に保存します。変更したファイルは次の semantic 検索時に再ベクトル化します。"
-      - "edc grep は literal、regex、log、code、file path を検索します。semantic の質問は edc search だけで受け付けます。"
+      - "edc grep は literal、regex、log、code、file path を検索します。edc search --text は同じコード検索を、edc search --name は edc find の結果を出します。semantic の質問は edc search だけで受け付けます。"
       - "パターンだけを指定し、stdin に入力がなければ現在のディレクトリのコードを検索します。端末、/dev/null、閉じた stdin は入力なしです。パイプ、リダイレクトしたファイル、ソケットは入力なので読みます。パス指定時は従来のログ検索を使います。"
       - "コード検索は現在のディレクトリから隠しファイルと .git を除いて探します。--hidden と --no-ignore で対象を広げます。名前で指定したディレクトリは .gitignore の規則が除外していても検索します。"
       - "規則で除いた項目があれば stderr に件数を出します。端末では常に、それ以外では一致がないときだけ出します。"
@@ -366,17 +366,30 @@ command:
       - "Homebrew のファイルは formula を示しますが、内容は比較しません。Homebrew はファイルごとの checksum を記録しないためです。"
       - "Linux でカーネルが fdinfo に inode 行を出さない場合、別の名前で開いたプロセスを見落とすことがあります。"
   search:
-    summary: "ローカル semantic エンジンでコードを意味検索"
+    summary: "ファイル名、正確な文字列、意味を一度に検索"
     option:
-      limit: "結果の最大数 (1〜100)"
+      name: "ファイルとディレクトリの名前を検索、edc find と同じ規則と出力"
+      text: "コードの正確な文字列を検索、edc grep --code と同じ規則と出力"
+      meaning: "ローカル semantic モデルで意味検索"
+      pattern: "--text で質問を正規表現にする (-E)、大文字小文字を無視 (-i)"
+      hidden: "内容の区分に隠しファイルを含める"
+      no_ignore: "名前と内容の区分で .gitignore の規則を適用しない"
+      limit: "区分ごとの結果の最大数 (1〜100、既定 10)"
       json: "versioned JSON 文書を一つ出力"
       yes: "初回モデルのダウンロードを確認なしで許可"
       web: "Web 検索: DuckDuckGo URL を出力、設定があれば search-mesh で検索"
       provider: "この実行で使う search-mesh provider (both は Tavily と Exa の両方、defaults.search.mesh_provider より優先)"
     notes:
+      - "--name、--text、--meaning を指定しなければ三つとも検索し、結果のある区分を見出しの下に出力します。区分ごとに -m 件まで表示し、切った件数は見出しに書きます。"
+      - "--name、--text、--meaning のどれか一つを指定すると、その区分だけを edc find、edc grep --code、semantic 結果の形式で出力します。-m を指定したときだけ切り、切った件数は stderr に出します。"
+      - "名前の区分は隠しファイルを含みます。内容と意味の区分は隠しファイルを飛ばし、--hidden は内容の区分に加えます。意味の区分は index がそのファイルで作られているため、常に既定の規則を使います。"
+      - "semantic モデルがなければ意味の区分はキーワード順位で検索し、stderr にそのことを出し、JSON の method は keyword です。edc search はモデルを自分ではダウンロードしません。--meaning はダウンロード前に確認し、edc search index init --yes でインストールします。"
+      - "--json は意味の区分を results のまま残し、検索した区分に応じて names、names_total、text、text_total、meaning_complete を加えます。"
+      - "意味の区分は入力 32 MiB まで読みます。チャンク数ではモデル使用時に 66666、キーワード順位のときに 50000 までです。そこで止まると stderr に出し、JSON は complete: false と meaning_complete: false になります。名前と内容の結果は完全なので、終了コードは --meaning を指定したときだけ 2 です。-m がなければ、混在表示で意味の結果は 5 件です。"
+      - "-E と -i は --text と一緒に指定します。--yes はモデルのダウンロードを許可するので、edc search --yes はモデルの経路を使います。"
       - "edc search は自然言語の質問の後にファイルまたはディレクトリを 0 個以上受け取ります。"
       - "最初の positional 引数が引用した質問全体で、その後の positional 引数はすべて path です。ダッシュで始まる質問や path には -- を使います。"
-      - "--web がなければ edc search はローカル MiniLM index を共有し、モデルの導入後は cloud service を呼びません。"
+      - "--web がなければ edc search はローカルのファイルだけを読みます。意味の区分はモデルが導入されているときにローカル MiniLM index を使い、モデルの導入後は cloud service を呼びません。"
       - "edc search --web は質問の DuckDuckGo 検索 URL を出力します。defaults.search.mesh_url を設定すると SEARCH_MESH_TOKEN または defaults.search.mesh_token のトークン (環境変数が優先) でその search-mesh ゲートウェイを使って検索し、結果ごとにタイトル、URL、要約を出力します。defaults.search.mesh_provider で tavily (既定、最大 20 件)、exa、both から選び、--provider で一回だけ変えられます。both は Tavily と Exa に同時に問い合わせて結果を交互に並べ、同じ URL は provider 名をまとめて一度だけ表示します。片方が失敗すると、もう片方の結果を出力して終了コード 2 で終わります。tavily では defaults.search.language (既定は en、空なら無効) の言語の結果を先に並べます。"
       - "edc search index status、files、clear は directory を省略できます。共有 model と runtime は edc search model clear で削除します。status、files、clear も通常の query として検索できます。index や model だけを指定すると使い方を表示します。その単語を検索するには edc search -- model のように指定します。"
   du:

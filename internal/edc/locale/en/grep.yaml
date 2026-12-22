@@ -40,6 +40,17 @@ grep:
     budget: "Search limit reached (32 MiB or 50000 chunks); narrow the path. Results are incomplete."
     method: "Keyword ranking (local; no semantic model)"
     skipped: "%d files skipped (binary, invalid UTF-8, or over 2 MiB)"
+  search:
+    names: "names"
+    text: "text"
+    meaning: "meaning"
+    meaning_keyword: "meaning · keyword ranking, no semantic model"
+    cut: "%d of %d"
+    error:
+      unused_option: "-E and -i need --text. --hidden needs the text section, and --no-ignore needs the names or the text section."
+    note:
+      keyword: "The meaning section used keyword ranking, because the semantic model is not installed · edc search index init installs it"
+      cut: "%d of %d shown · raise -m to see more"
   note:
     ignored: "%d paths excluded by .gitignore rules were not searched · --no-ignore searches them"
     hidden: "%d hidden paths were not searched · --hidden searches them"

@@ -299,13 +299,24 @@ func (filter findFilter) keep(entry findEntry) bool {
 	return filter.since == 0 || entry.mtime >= filter.since
 }
 
-func runFindList(options findOptions, env findEnv) int {
+// findCollected는 목록 한 번의 결과다. edc find의 목록과 edc search의 이름 구역이 함께 쓴다.
+type findCollected struct {
+	matcher            findMatcher
+	matches            []findMatch
+	report             findWalkReport
+	seen               int
+	limited, truncated bool
+	elapsed            time.Duration
+}
+
+// findCollect는 후보를 모아 맞는 것을 순서대로 돌려준다. 오류는 정규식을 읽지 못했을 때뿐이다.
+func findCollect(options findOptions, env findEnv) (findCollected, error) {
+	var collected findCollected
 	matcher, truncated := options.matcher, false
 	if matcher == nil {
 		var err error
 		if matcher, truncated, err = newFindMatcher(options.pattern, options.regex); err != nil {
-			fmt.Fprintln(env.stderr, T("find.error.regex", err.Error()))
-			return 2
+			return collected, err
 		}
 	}
 	started := env.now()
@@ -343,7 +354,17 @@ func runFindList(options findOptions, env findEnv) int {
 		cancel()
 	}
 	findSortMatches(matches, matcher.ranked())
-	elapsed := env.now().Sub(started)
+	return findCollected{matcher: matcher, matches: matches, report: report, seen: seen, limited: limited, truncated: truncated, elapsed: env.now().Sub(started)}, nil
+}
+
+func runFindList(options findOptions, env findEnv) int {
+	collected, err := findCollect(options, env)
+	if err != nil {
+		fmt.Fprintln(env.stderr, T("find.error.regex", err.Error()))
+		return 2
+	}
+	matcher, matches, report := collected.matcher, collected.matches, collected.report
+	seen, limited, truncated, elapsed := collected.seen, collected.limited, collected.truncated, collected.elapsed
 	for _, problem := range report.Problems {
 		fmt.Fprintln(env.stderr, "edc find: "+problem)
 	}

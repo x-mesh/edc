@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -32,6 +33,8 @@ const (
 	// 글자를 칠 때마다 찾으면 큰 디렉터리에서 검색이 밀린다. 입력이 멈춘 뒤에 찾는다. 뜻 범위는 질의를 임베딩하므로 더 기다린다.
 	findScopeTextDelay    = 150 * time.Millisecond
 	findScopeMeaningDelay = 400 * time.Millisecond
+	// findScopeTimeout은 내용 검색 한 번의 시간 한도다. 홈 디렉터리처럼 큰 곳에서 화면이 끝없이 기다리지 않게 한다.
+	findScopeTimeout = 5 * time.Second
 	// findScopePreviewLead는 미리보기에서 맞은 줄 위에 보이는 줄 수다.
 	findScopePreviewLead = 3
 	// findScopePreviewBytes는 맞은 줄을 찾느라 읽는 파일 앞부분의 상한이다.
@@ -48,6 +51,8 @@ type findScopeResult struct {
 	hits  []findScopeHit
 	total int
 	note  string
+	// partial은 시간이나 결과 수 한도에서 멈췄다는 뜻이다.
+	partial bool
 }
 
 type findScopeMsg struct {
@@ -64,6 +69,8 @@ type findScopeRequest struct {
 	paths    []string
 	noIgnore bool
 	regex    bool
+	// stop은 검색을 멈출 때 true다. 시간 한도가 지났거나 더 새 검색이 기다린다.
+	stop func() bool
 }
 
 func (model findModel) scoped() bool { return model.scope != findScopeName }
@@ -127,8 +134,10 @@ func (model findModel) setScopeQuery(query string) (tea.Model, tea.Cmd) {
 	model.query, model.problem = query, ""
 	model.cursor, model.offset = 0, 0
 	model.scopeGeneration++
+	model.cancelScope()
 	if len([]rune(strings.TrimSpace(query))) < findScopeMinQuery {
-		model.hits, model.hitsTotal, model.scopeNote = nil, 0, ""
+		model.hits, model.hitsTotal, model.hitsPartial, model.scopeNote = nil, 0, false, ""
+		model.hitsQuery, model.hitsScope = query, model.scope
 		return model, nil
 	}
 	delay := findScopeTextDelay
@@ -142,8 +151,10 @@ func (model findModel) setScopeQuery(query string) (tea.Model, tea.Cmd) {
 // kickScope는 기다리지 않고 지금 질의를 찾는다. 범위나 제외 규칙을 바꿨을 때 쓴다.
 func (model findModel) kickScope() (tea.Model, tea.Cmd) {
 	model.scopeGeneration++
-	model.hits, model.hitsTotal, model.scopeNote = nil, 0, ""
+	model.cancelScope()
+	model.hits, model.hitsTotal, model.hitsPartial, model.scopeNote = nil, 0, false, ""
 	if len([]rune(strings.TrimSpace(model.query))) < findScopeMinQuery {
+		model.hitsQuery, model.hitsScope = model.query, model.scope
 		return model, nil
 	}
 	return model.startScope()
@@ -160,8 +171,26 @@ func (model findModel) startScope() (tea.Model, tea.Cmd) {
 	}
 	model.scopeRunning, model.scopeStale = true, false
 	generation, search := model.scopeGeneration, model.config.scopeSearch
-	request := findScopeRequest{scope: model.scope, query: model.query, paths: model.options.paths, noIgnore: model.options.noIgnore, regex: model.options.regex}
+	cancel, deadline := new(atomic.Bool), model.config.now().Add(findScopeTimeout)
+	model.scopeCancel = cancel
+	now := model.config.now
+	request := findScopeRequest{
+		scope: model.scope, query: model.query, paths: model.options.paths, noIgnore: model.options.noIgnore, regex: model.options.regex,
+		stop: func() bool { return cancel.Load() || now().After(deadline) },
+	}
 	return model, func() tea.Msg { return findScopeMsg{generation: generation, result: search(request)} }
+}
+
+// cancelScope는 도는 검색을 멈추게 한다. 그 결과는 세대가 달라 어차피 버린다.
+func (model *findModel) cancelScope() {
+	if model.scopeRunning && model.scopeCancel != nil {
+		model.scopeCancel.Store(true)
+	}
+}
+
+// scopeFresh는 지금 보이는 결과가 지금 질의와 범위의 것인지다.
+func (model findModel) scopeFresh() bool {
+	return !model.scopeRunning && model.hitsQuery == model.query && model.hitsScope == model.scope
 }
 
 func (model findModel) scopeTick(value findScopeTickMsg) (tea.Model, tea.Cmd) {
@@ -174,8 +203,16 @@ func (model findModel) scopeTick(value findScopeTickMsg) (tea.Model, tea.Cmd) {
 func (model findModel) scopeDone(value findScopeMsg) (tea.Model, tea.Cmd) {
 	model.scopeRunning = false
 	if value.generation == model.scopeGeneration && model.scoped() {
-		model.hits, model.hitsTotal, model.scopeNote = value.result.hits, value.result.total, value.result.note
+		model.hits, model.hitsTotal, model.hitsPartial, model.scopeNote = value.result.hits, value.result.total, value.result.partial, value.result.note
+		model.hitsQuery, model.hitsScope = model.query, model.scope
 		model.clamp()
+		if model.accept {
+			model.accept = false
+			if chosen, ok := model.choice(); ok {
+				model.chosen = chosen
+				return model, tea.Quit
+			}
+		}
 		return model, nil
 	}
 	// 도는 동안 질의나 범위가 바뀌었다. 기다리던 검색이 있으면 지금 질의로 다시 찾는다.
@@ -280,6 +317,20 @@ func loadFindPreviewAt(path string, line, end int, now time.Time) findPreview {
 	return preview
 }
 
+// findScopeLines는 내용 검색의 출력을 받는다. 화면에 들 만큼 차면 full을 켜서 검색을 멈추게 한다.
+type findScopeLines struct {
+	cap  searchLineCap
+	full atomic.Bool
+}
+
+func (lines *findScopeLines) Write(data []byte) (int, error) {
+	written, err := lines.cap.Write(data)
+	if lines.cap.total >= lines.cap.limit {
+		lines.full.Store(true)
+	}
+	return written, err
+}
+
 // findScopeSearchHost는 실제 파일에서 찾는다. 내용은 edc grep --code, 뜻은 edc search --meaning과 같은 엔진이다.
 func findScopeSearchHost(request findScopeRequest) findScopeResult {
 	paths := request.paths
@@ -296,10 +347,15 @@ func findScopeSearchHost(request findScopeRequest) findScopeResult {
 		if err != nil {
 			return findScopeResult{note: err.Error()}
 		}
-		lines := &searchLineCap{limit: findScopeTop}
+		// 화면에 들 만큼 찾았거나 시간 한도가 지나면 남은 파일을 건너뛴다.
+		lines := &findScopeLines{cap: searchLineCap{limit: findScopeTop}}
+		options.stop = func() bool { return lines.full.Load() || request.stop != nil && request.stop() }
 		grepCodeSearch(options, paths, lines, false, true, io.Discard)
-		result := findScopeResult{total: lines.total}
-		for _, match := range lines.matches() {
+		result := findScopeResult{total: lines.cap.total, partial: options.stop()}
+		if result.partial && !lines.full.Load() {
+			result.note = T("find.picker.scope_partial")
+		}
+		for _, match := range lines.cap.matches() {
 			result.hits = append(result.hits, findScopeHit{path: match.Path, line: match.Line, end: match.Line, text: match.Text})
 		}
 		return result

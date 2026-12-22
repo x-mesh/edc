@@ -41,6 +41,8 @@ const (
 )
 
 type grepOptions struct {
+	// stop이 true를 돌려주면 코드 검색이 남은 디렉터리와 파일을 건너뛴다. 선택 화면이 시간 한도와 결과 수 한도에 쓴다.
+	stop       func() bool
 	pattern    string
 	codeMode   bool
 	askMode    bool
@@ -924,6 +926,10 @@ func grepSearchFiles(targets []string, options grepOptions, matcher *grepMatcher
 					<-slots
 					return
 				}
+				if options.stop != nil && options.stop() {
+					queue.finish(index, grepFileResult{})
+					continue
+				}
 				if info, err := os.Stat(targets[index]); err == nil && info.Size() >= grepIndexMinSize {
 					queue.finish(index, grepFileResult{inline: true})
 					continue
@@ -939,6 +945,9 @@ func grepSearchFiles(targets []string, options grepOptions, matcher *grepMatcher
 	found, failed := false, false
 	for index, path := range targets {
 		result := queue.drain(index, printer.out)
+		if result.inline && options.stop != nil && options.stop() {
+			result.inline = false
+		}
 		if result.inline {
 			result.found, result.err = grepSearchFile(path, options, matcher, buffers, printer, hints)
 		} else {

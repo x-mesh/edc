@@ -50,6 +50,8 @@ find:
     searching: "検索中"
     scope_hint: "←→ 範囲"
     scope_keyword: "キーワード順位、semantic モデルなし"
+    scope_partial: "時間の上限で停止、質問かパスを絞ってください"
+    scope_meaning_wait: "ディレクトリの最初の意味検索は index を作ります"
     scope_failed: "検索に失敗"
   preview:
     loading: "読み込み中…"

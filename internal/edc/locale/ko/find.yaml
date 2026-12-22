@@ -50,6 +50,8 @@ find:
     searching: "검색 중"
     scope_hint: "←→ 범위"
     scope_keyword: "키워드 순위, semantic 모델 없음"
+    scope_partial: "시간 한도에서 멈춤, 질의나 경로를 좁히세요"
+    scope_meaning_wait: "디렉터리의 첫 뜻 검색은 index를 만듭니다"
     scope_failed: "검색 실패"
   preview:
     loading: "읽는 중…"

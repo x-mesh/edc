@@ -1,8 +1,10 @@
 package edc
 
 import (
+	"fmt"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -664,5 +666,93 @@ func TestSearchWithoutAQueryOpensThePickerOnATerminal(t *testing.T) {
 		if code := runSearchWithInput(args, strings.NewReader(""), true, &out, &errout); code != 2 || len(seen) != 0 {
 			t.Fatalf("%v: code %d picker calls %d", args, code, len(seen))
 		}
+	}
+}
+
+// 내용 범위에서 ctrl+o와 ctrl+v는 그 범위에서 고른 파일을 연다. 이름 후보가 늘어도 고른 줄은 그대로다.
+func TestFindModelScopeOpensTheSelectedHitAndKeepsTheCursor(t *testing.T) {
+	var requests []findScopeRequest
+	model := findScopeStub(testFindModel(false), &requests)
+	model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{findTestEntry("zz/first.go", findKindFile, time.Minute), findTestEntry("zz/second.go", findKindFile, time.Hour)}})
+	model = findType(t, model, "token")
+	model, cmd := findKey(t, model, tea.KeyRight)
+	model, _ = findUpdate(t, model, cmd())
+	model, _ = findKey(t, model, tea.KeyDown)
+	var opened string
+	model.open(func(path string, _ findKind) (*exec.Cmd, string) {
+		opened = path
+		return nil, "stop"
+	}, "editor")
+	if opened != "src/b.go" {
+		t.Fatalf("opened %q, want the selected hit", opened)
+	}
+	model, _ = findUpdate(t, model, findBatchMsg{entries: []findEntry{findTestEntry("zz/third.go", findKindFile, time.Second)}})
+	if path, _, line, ok := model.selection(); !ok || path != "src/b.go" || line != 12 || model.cursor != 1 {
+		t.Fatalf("after a walk batch: %q:%d cursor %d", path, line, model.cursor)
+	}
+}
+
+// 질의를 치고 바로 Enter를 누르면 앞 질의의 줄을 고르지 않는다. 새 결과가 오면 맨 위를 고른다.
+func TestFindModelScopeEnterWaitsForTheCurrentQuery(t *testing.T) {
+	var requests []findScopeRequest
+	model := findScopeStub(testFindModel(false), &requests)
+	model.config.lineChoice = true
+	model = findType(t, model, "old")
+	model, cmd := findKey(t, model, tea.KeyRight)
+	model, _ = findUpdate(t, model, cmd())
+	model, _ = findUpdate(t, model, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	model, cmd = findUpdate(t, model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if model.chosen != "" || !model.accept || cmd != nil {
+		t.Fatalf("enter chose %q before the search", model.chosen)
+	}
+	model, search := findUpdate(t, model, findScopeTickMsg{generation: model.scopeGeneration})
+	model, _ = findUpdate(t, model, search())
+	if model.chosen != "src/a.go:7" || requests[len(requests)-1].query != "oldx" {
+		t.Fatalf("chosen %q requests %+v", model.chosen, requests)
+	}
+}
+
+// stop이 켜지면 코드 검색은 남은 디렉터리와 파일을 건너뛴다. 새 검색이 필요해지면 도는 검색의 stop이 켜진다.
+func TestFindScopeSearchStopsWhenAsked(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 40; i++ {
+		path := filepath.Join(root, fmt.Sprintf("d%02d", i), "a.txt")
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Repeat("needle here\n", 30)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole := findScopeSearchHost(findScopeRequest{scope: findScopeText, query: "needle", paths: []string{root}})
+	if len(whole.hits) != findScopeTop || !whole.partial || whole.note != "" {
+		t.Fatalf("cap: %d hits partial %t note %q", len(whole.hits), whole.partial, whole.note)
+	}
+	stopped := findScopeSearchHost(findScopeRequest{scope: findScopeText, query: "needle", paths: []string{root}, stop: func() bool { return true }})
+	if len(stopped.hits) != 0 || !stopped.partial || stopped.note != T("find.picker.scope_partial") {
+		t.Fatalf("stop: %d hits partial %t note %q", len(stopped.hits), stopped.partial, stopped.note)
+	}
+	// 소문자 질의는 대소문자를 가리지 않는다.
+	if err := os.WriteFile(filepath.Join(root, "case.txt"), []byte("UniqueWord\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if lower := findScopeSearchHost(findScopeRequest{scope: findScopeText, query: "uniqueword", paths: []string{root}}); len(lower.hits) != 1 || lower.hits[0].line != 1 || lower.partial {
+		t.Fatalf("lower case: %+v", lower)
+	}
+	if upper := findScopeSearchHost(findScopeRequest{scope: findScopeText, query: "UNIQUEWORD", paths: []string{root}}); len(upper.hits) != 0 {
+		t.Fatalf("upper case: %+v", upper)
+	}
+
+	var requests []findScopeRequest
+	model := findScopeStub(testFindModel(false), &requests)
+	model = findType(t, model, "ab")
+	model, _ = findKey(t, model, tea.KeyRight)
+	running := model.scopeCancel
+	if running == nil || running.Load() {
+		t.Fatal("a running search must have a live stop flag")
+	}
+	model, _ = findUpdate(t, model, tea.KeyPressMsg{Code: 'c', Text: "c"})
+	if !running.Load() {
+		t.Fatal("a new query did not stop the running search")
 	}
 }

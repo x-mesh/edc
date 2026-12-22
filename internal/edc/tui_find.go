@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -96,9 +97,15 @@ type findModel struct {
 	nameQuery string
 	matcher   findMatcher
 
-	scope           findScope
-	hits            []findScopeHit
-	hitsTotal       int
+	scope     findScope
+	hits      []findScopeHit
+	hitsTotal int
+	// hitsPartial은 한도에서 멈춰 결과가 더 있을 수 있다는 뜻이다. hitsQuery와 hitsScope는 hits가 나타내는 질의와 범위다.
+	hitsPartial bool
+	hitsQuery   string
+	hitsScope   findScope
+	// scopeCancel은 도는 검색을 멈추게 한다. 새 검색이 필요해지면 켠다.
+	scopeCancel     *atomic.Bool
 	scopeNote       string
 	scopeGeneration int
 	scopeRunning    bool
@@ -155,7 +162,9 @@ func runFindPicker(options findOptions, env findEnv) (int, bool) {
 	config := findPickerConfig{
 		now: env.now, self: self, stdoutTerminal: env.stdoutTerminal, color: os.Getenv("NO_COLOR") == "",
 		editor: findEditor(), stdinMode: stdinMode, stat: !stdinMode,
-		scopes: true, scopeSearch: findScopeSearchHost, lineChoice: env.lineChoice,
+		// 크기, 시간, 종류 필터는 이름 범위의 후보만 거른다. 필터를 줬으면 다른 범위를 보이지 않는다.
+		scopes:      !options.sizeSet && options.changed == 0 && options.types == nil,
+		scopeSearch: findScopeSearchHost, lineChoice: env.lineChoice,
 	}
 	filter := newFindFilter(options, env.now())
 	var program *tea.Program
@@ -349,7 +358,7 @@ func (model findModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		selected, ok := model.selected()
 		model.pending = 0
-		model.resultQuery, model.all, model.top, model.covered = model.query, value.all, value.top, value.covered
+		model.resultQuery, model.all, model.top, model.covered = model.nameQuery, value.all, value.top, value.covered
 		model.total = len(value.all)
 		if value.all == nil {
 			// 빈 질의는 모든 후보가 맞는다.
@@ -396,8 +405,9 @@ func (model findModel) key(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		model.cancelled = true
 		return model, tea.Quit
 	case "enter":
-		if model.pending != 0 && !model.scoped() {
-			model.accept = true
+		if model.pending != 0 && !model.scoped() || model.scoped() && !model.scopeFresh() {
+			// 질의를 치고 바로 누른 Enter다. 지금 보이는 줄은 앞 질의의 결과이므로 새 결과가 오면 고른다.
+			model.accept = len([]rune(strings.TrimSpace(model.query))) >= findScopeMinQuery || !model.scoped()
 			return model, nil
 		}
 		if chosen, ok := model.choice(); ok {
@@ -515,11 +525,11 @@ func (model findModel) open(build func(path string, kind findKind) (*exec.Cmd, s
 		model.status = T("find.picker.open_pipe")
 		return model, nil
 	}
-	hit, ok := model.selected()
+	path, kind, _, ok := model.selection()
 	if !ok {
 		return model, nil
 	}
-	command, problem := build(model.paths[hit], model.kinds[hit])
+	command, problem := build(path, kind)
 	if problem != "" {
 		model.status = problem
 		return model, nil
@@ -618,6 +628,10 @@ func (model findModel) toggleIgnore() (tea.Model, tea.Cmd) {
 }
 
 func (model *findModel) restoreSelection(index int, selected bool) {
+	// 내용과 뜻 범위에서는 cursor가 그 범위의 결과를 가리킨다. 이름 후보가 늘거나 줄어도 옮기지 않는다.
+	if model.scoped() {
+		return
+	}
 	if selected {
 		if position := slices.IndexFunc(model.top, func(hit findHit) bool { return int(hit.index) == index }); position >= 0 {
 			model.cursor = position
@@ -882,6 +896,9 @@ func (model findModel) promptLine() string {
 	count := fmt.Sprintf("%d/%d", model.total, len(model.paths))
 	if model.scoped() {
 		count = fmt.Sprintf("%d/%d", len(model.hits), model.hitsTotal)
+		if model.hitsPartial {
+			count += "+"
+		}
 		if model.scopeRunning {
 			count += " " + T("find.picker.searching")
 		}
@@ -979,6 +996,9 @@ func (model findModel) statusLine() string {
 	}
 	if model.scoped() && model.scopeNote != "" {
 		parts = append(parts, model.paint(model.scopeNote, richYellow, false))
+	}
+	if model.scopeRunning && model.scope == findScopeMeaning {
+		parts = append(parts, model.paint(T("find.picker.scope_meaning_wait"), richGray, false))
 	}
 	// 결과가 빠졌을 수 있다는 경고를 먼저 둔다. 좁은 화면에서는 뒤가 잘린다.
 	if len(model.report.Stalled) > 0 {

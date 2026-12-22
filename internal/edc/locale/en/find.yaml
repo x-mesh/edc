@@ -50,6 +50,8 @@ find:
     searching: "searching"
     scope_hint: "←→ scope"
     scope_keyword: "keyword ranking, no semantic model"
+    scope_partial: "stopped at the time limit; narrow the query or the path"
+    scope_meaning_wait: "the first meaning search of a directory builds its index"
     scope_failed: "the search failed"
   preview:
     loading: "reading…"

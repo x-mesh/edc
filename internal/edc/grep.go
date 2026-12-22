@@ -130,6 +130,13 @@ func parseSearchOptions(args []string, stderr io.Writer) (searchOptions, error) 
 	if (options.meaning || !options.name && !options.text) && len(grepAskTokens(options.query)) > 32 {
 		return options, errors.New(T("grep.ask.query_limit"))
 	}
+	// 아무 일도 하지 않는 옵션은 받지 않는다. -E와 -i는 글자 구역의 것이고, --hidden은 글자 구역, --no-ignore는 이름과
+	// 글자 구역에 적용한다.
+	all := !options.name && !options.text && !options.meaning
+	if (options.regex || options.ignoreCase) && !options.text || options.hidden && !all && !options.text ||
+		options.noIgnore && !all && !options.text && !options.name {
+		return options, errors.New(T("grep.search.error.unused_option"))
+	}
 	options.paths = append([]string(nil), positionals[1:]...)
 	if len(options.paths) == 0 {
 		options.paths = []string{"."}

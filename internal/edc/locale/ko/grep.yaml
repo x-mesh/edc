@@ -46,6 +46,8 @@ grep:
     meaning: "뜻"
     meaning_keyword: "뜻 · 키워드 순위, semantic 모델 없음"
     cut: "%d / %d"
+    error:
+      unused_option: "-E와 -i는 --text와 함께 써야 합니다. --hidden은 내용 구역, --no-ignore는 이름이나 내용 구역이 있어야 합니다."
     note:
       keyword: "semantic 모델이 설치되지 않아 뜻 구역은 키워드 순위로 찾았습니다 · edc search index init으로 설치"
       cut: "%d / %d개 표시 · -m을 늘리면 더 보입니다"

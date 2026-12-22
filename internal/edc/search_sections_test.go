@@ -2,6 +2,8 @@ package edc
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,9 +125,15 @@ func TestSearchJSONKeepsResultsAndAddsSections(t *testing.T) {
 		len(output.Results) != 2 || output.Results[0].Start == 0 || output.Results[0].Snippet == "" {
 		t.Fatalf("the old fields changed: %s", out)
 	}
-	if output.NamesTotal == nil || *output.NamesTotal != 0 || output.TextTotal == nil || *output.TextTotal != 4 || len(output.Text) != 2 ||
-		output.Text[0].Path != "src/other.go" || output.Text[0].Line != 3 || !strings.Contains(output.Text[0].Text, "ValidateToken") {
+	if output.NamesTotal == nil || *output.NamesTotal != 0 || output.Names == nil || !strings.Contains(out, `"names":[]`) ||
+		output.TextTotal == nil || *output.TextTotal != 4 || output.Text == nil || len(*output.Text) != 2 {
 		t.Fatalf("sections: %s", out)
+	}
+	if first := (*output.Text)[0]; first.Path != "src/other.go" || first.Line != 3 || !strings.Contains(first.Text, "ValidateToken") {
+		t.Fatalf("text: %s", out)
+	}
+	if output.MeaningComplete == nil || !*output.MeaningComplete {
+		t.Fatalf("meaning_complete: %s", out)
 	}
 	// 구역 하나만 고르면 다른 구역의 필드는 없다.
 	_, out, _ = searchCommand(t, "", "--json", "--name", "token")
@@ -135,6 +143,78 @@ func TestSearchJSONKeepsResultsAndAddsSections(t *testing.T) {
 	}
 	if _, ok := raw["text_total"]; ok || string(raw["results"]) != "[]" || string(raw["names_total"]) != "3" || string(raw["method"]) != `"none"` {
 		t.Fatalf("name only: %s", out)
+	}
+	if _, ok := raw["meaning_complete"]; ok {
+		t.Fatalf("name only has meaning_complete: %s", out)
+	}
+}
+
+// 구역을 고르지 않았을 때 뜻 구역이 한도에서 멈춰도 이름과 글자 결과는 온전하다. 알리기만 하고 실패로 끝내지 않는다.
+// --meaning으로 직접 고르면 예전처럼 2다.
+func TestSearchKeepsNamesAndTextWhenMeaningStopsAtItsLimit(t *testing.T) {
+	root := t.TempDir()
+	half := strings.Repeat("x\n", grepAskMaxChunks/2*grepAskChunkLines)
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(half), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "needle.go"), []byte("package needle\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	searchKeywordOnly(t)
+	code, out, stderr := searchCommand(t, "", "--json", "needle")
+	var output grepSearchOutput
+	if err := json.Unmarshal([]byte(out), &output); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if code != 0 || output.Complete || output.MeaningComplete == nil || *output.MeaningComplete || *output.NamesTotal != 1 || *output.TextTotal != 1 ||
+		!strings.Contains(stderr, T("grep.ask.budget")) {
+		t.Fatalf("code %d output %s stderr %q", code, out, stderr)
+	}
+	grepSemanticStubInstalled(t)
+	oldEnsure := grepSemanticEnsure
+	t.Cleanup(func() { grepSemanticEnsure = oldEnsure })
+	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	if code, _, _ = searchCommand(t, "", "--meaning", "needle"); code != 2 {
+		t.Fatalf("--meaning at the limit: code %d", code)
+	}
+}
+
+// --yes는 모델을 내려받아도 된다는 뜻이므로 키워드 순위로 내려가지 않고 모델 확인으로 간다.
+func TestSearchYesReachesTheModelWithoutMeaning(t *testing.T) {
+	searchSectionsTree(t)
+	searchKeywordOnly(t)
+	oldEnsure := grepSemanticEnsure
+	t.Cleanup(func() { grepSemanticEnsure = oldEnsure })
+	var yes []bool
+	grepSemanticEnsure = func(_ io.Reader, _, allowed bool, _ io.Writer) error {
+		yes = append(yes, allowed)
+		return errors.New("stop")
+	}
+	if code, _, _ := searchCommand(t, "", "--yes", "ValidateToken"); code != 2 || len(yes) != 1 || !yes[0] {
+		t.Fatalf("--yes: code %d calls %v", code, yes)
+	}
+	yes = nil
+	if code, _, _ := searchCommand(t, "", "ValidateToken"); code != 0 || len(yes) != 0 {
+		t.Fatalf("default: code %d calls %v", code, yes)
+	}
+}
+
+// 아무 일도 하지 않는 옵션 조합은 받지 않는다.
+func TestSearchRejectsOptionsThatDoNothing(t *testing.T) {
+	searchSectionsTree(t)
+	for _, args := range [][]string{{"-i", "token"}, {"-E", "--name", "token"}, {"--hidden", "--name", "token"}, {"--hidden", "--meaning", "token"}, {"--no-ignore", "--meaning", "token"}} {
+		if code, out, stderr := searchCommand(t, "", args...); code != 2 || out != "" || !strings.Contains(stderr, T("grep.search.error.unused_option")) {
+			t.Errorf("%v: code %d out %q stderr %q", args, code, out, stderr)
+		}
+	}
+	searchKeywordOnly(t)
+	for _, args := range [][]string{{"--hidden", "ValidateToken"}, {"--no-ignore", "--name", "token"}, {"--no-ignore", "ValidateToken"}} {
+		if code, _, stderr := searchCommand(t, "", args...); code != 0 {
+			t.Errorf("%v: code %d stderr %q", args, code, stderr)
+		}
 	}
 }
 

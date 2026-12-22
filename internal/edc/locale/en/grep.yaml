@@ -46,6 +46,8 @@ grep:
     meaning: "meaning"
     meaning_keyword: "meaning · keyword ranking, no semantic model"
     cut: "%d of %d"
+    error:
+      unused_option: "-E and -i need --text. --hidden needs the text section, and --no-ignore needs the names or the text section."
     note:
       keyword: "The meaning section used keyword ranking, because the semantic model is not installed · edc search index init installs it"
       cut: "%d of %d shown · raise -m to see more"

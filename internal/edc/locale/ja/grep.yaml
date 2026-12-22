@@ -46,6 +46,8 @@ grep:
     meaning: "意味"
     meaning_keyword: "意味 · キーワード順位、semantic モデルなし"
     cut: "%d / %d"
+    error:
+      unused_option: "-E と -i は --text と一緒に指定します。--hidden は内容の区分、--no-ignore は名前か内容の区分が必要です。"
     note:
       keyword: "semantic モデルが未インストールのため、意味の区分はキーワード順位で検索しました · edc search index init でインストール"
       cut: "%d / %d 件を表示 · -m を増やすとさらに表示します"

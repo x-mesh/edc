@@ -56,10 +56,12 @@ type grepSearchOutput struct {
 	SkippedFiles  int             `json:"skipped_files"`
 	Results       []grepAskResult `json:"results"`
 	// Names와 Text는 이름 구역과 글자 구역이다. 그 구역을 찾았을 때만 넣고, Total은 자르기 전의 수다.
-	Names      []searchNameMatch `json:"names,omitempty"`
-	NamesTotal *int              `json:"names_total,omitempty"`
-	Text       []searchTextMatch `json:"text,omitempty"`
-	TextTotal  *int              `json:"text_total,omitempty"`
+	Names      *[]searchNameMatch `json:"names,omitempty"`
+	NamesTotal *int               `json:"names_total,omitempty"`
+	Text       *[]searchTextMatch `json:"text,omitempty"`
+	TextTotal  *int               `json:"text_total,omitempty"`
+	// MeaningComplete는 뜻 구역이 한도에서 멈추지 않았는지다. 뜻 구역을 찾았을 때만 넣는다.
+	MeaningComplete *bool `json:"meaning_complete,omitempty"`
 }
 
 type grepSearchScope struct {
@@ -478,15 +480,17 @@ type searchMeaningResult struct {
 	scopes   []string
 	skipped  int
 	complete bool
-	method   string
-	code     int
+	// failed는 한도에서 멈춘 것이 아닌 오류가 있었다는 뜻이다. 읽지 못한 파일이나 backend 오류가 그렇다.
+	failed bool
+	method string
+	code   int
 }
 
 // searchMeaning은 뜻 구역을 찾는다. keyword면 모델 없이 키워드 순위만 쓰고, 아니면 모델을 확인한 뒤 임베딩과 키워드를 함께 쓴다.
 // 숨김과 제외 규칙은 늘 기본값이다. 색인이 그 파일 집합으로 만들어져 있어서다.
 func searchMeaning(options searchOptions, keyword bool, input io.Reader, terminal bool, stderr io.Writer) searchMeaningResult {
 	scopes, scopeProblems := grepSearchScopesPartial(options.paths)
-	outcome := searchMeaningResult{complete: len(scopeProblems) == 0, method: "semantic+keyword"}
+	outcome := searchMeaningResult{complete: len(scopeProblems) == 0, failed: len(scopeProblems) != 0, method: "semantic+keyword"}
 	for _, problem := range scopeProblems {
 		fmt.Fprintln(stderr, T("grep.failed", problem))
 	}
@@ -519,6 +523,7 @@ func searchMeaning(options searchOptions, keyword bool, input io.Reader, termina
 			outcome.complete = false
 			for _, problem := range problems {
 				fmt.Fprintln(stderr, T("grep.failed", problem))
+				outcome.failed = outcome.failed || problem != T("grep.ask.budget")
 			}
 		}
 		if keyword {
@@ -527,7 +532,7 @@ func searchMeaning(options searchOptions, keyword bool, input io.Reader, termina
 		}
 		results, rankErr := grepSemanticRankAuto(scope.path, askOptions, chunks, query, stderr)
 		if rankErr != nil {
-			outcome.complete = false
+			outcome.complete, outcome.failed = false, true
 			fmt.Fprintln(stderr, T("grep.failed", rankErr))
 			continue
 		}

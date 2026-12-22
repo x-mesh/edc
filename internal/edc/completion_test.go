@@ -65,7 +65,8 @@ func TestCompletionOffersSemanticSearchContract(t *testing.T) {
 			t.Fatalf("%s completion misses search block", name)
 		}
 		block := script[start:]
-		if !strings.Contains(block, "index") || !strings.Contains(block, "model") || !strings.Contains(block, "--limit") || !strings.Contains(block, "--json") || !strings.Contains(block, "--yes") {
+		if !strings.Contains(block, "index") || !strings.Contains(block, "model") || !strings.Contains(block, "--limit") || !strings.Contains(block, "--json") || !strings.Contains(block, "--yes") ||
+			!strings.Contains(block, "--name") || !strings.Contains(block, "--text") || !strings.Contains(block, "--meaning") {
 			t.Fatalf("%s completion misses semantic search contract", name)
 		}
 		if name == "zsh" && !strings.Contains(block, "query or path") {

@@ -65,7 +65,14 @@ func TestCompletionOffersSemanticSearchContract(t *testing.T) {
 			t.Fatalf("%s completion misses search block", name)
 		}
 		block := script[start:]
-		if !strings.Contains(block, "index") || !strings.Contains(block, "model") || !strings.Contains(block, "--limit") || !strings.Contains(block, "--json") || !strings.Contains(block, "--yes") {
+		// search 구역만 본다. 뒤따르는 명령의 구역에 같은 옵션이 있어도 통과하면 안 된다.
+		end := strings.Index(block, map[string]string{"zsh": "\n      esac", "bash": "\n    tunnel)"}[name])
+		if end < 0 {
+			t.Fatalf("%s completion: the end of the search block is not found", name)
+		}
+		block = block[:end]
+		if !strings.Contains(block, "index") || !strings.Contains(block, "model") || !strings.Contains(block, "--limit") || !strings.Contains(block, "--json") || !strings.Contains(block, "--yes") ||
+			!strings.Contains(block, "--name") || !strings.Contains(block, "--text") || !strings.Contains(block, "--meaning") {
 			t.Fatalf("%s completion misses semantic search contract", name)
 		}
 		if name == "zsh" && !strings.Contains(block, "query or path") {

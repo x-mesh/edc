@@ -294,17 +294,48 @@ edc log --max-size 20 --keep-files 5 --output /tmp/job.log -- /path/to/job
 
 ## 코드와 파일 경로 검색
 
-터미널에서 `edc grep ValidateToken`은 현재 디렉터리의 코드 내용에서 경로와 줄 번호를 출력합니다. `edc grep -f auth`(또는 `--files`)는 파일 경로를 찾고, `--code`는 코드 검색을 명시적으로 선택합니다. 두 검색 모두 현재 디렉터리를 기본으로 하고 저장소와 하위 디렉터리의 `.gitignore`를 적용하며 숨김 항목과 `.git`을 제외합니다. `--hidden`은 숨김 항목을 포함하고 `--no-ignore`는 `.gitignore`를 무시합니다. `.git`은 계속 제외합니다. 직접 지정한 파일은 그대로 검색합니다.
+패턴만 주고 stdin에 입력이 없으면 `edc grep ValidateToken`은 현재 디렉터리의 코드를 검색해 경로와 줄 번호를 출력합니다. 터미널, `/dev/null`, 닫힌 stdin은 입력이 없는 것입니다. 파이프, 리다이렉트한 파일, 소켓은 입력이므로 `edc grep`이 읽습니다. `--code`는 코드 검색을 명시적으로 선택합니다. 코드 검색은 저장소와 하위 디렉터리의 `.gitignore`를 적용하고 숨김 항목과 `.git`을 제외합니다. `--hidden`은 숨김 항목을 포함하고 `--no-ignore`는 `.gitignore` 규칙을 끕니다. `.git`은 항상 제외합니다. 이름으로 준 파일이나 디렉터리는 `.gitignore` 규칙이 제외해도 검색합니다. 그 디렉터리보다 위에 있는 규칙은 안에서 적용하지 않습니다.
 
-`-i`는 대소문자를 무시하고 `-E`는 정규식을 사용합니다. `--files`는 각 검색 루트의 상대 경로에 일치시키며, `--code -l`은 내용이 일치한 파일을 나열합니다. 코드 검색은 로그 index 없이 현재 파일을 읽습니다. 종료 코드는 일치 0, 일치 없음 1, 오류 2입니다.
+`edc grep -f auth`(또는 `--files`)는 경로에 `auth`가 든 파일을 나열합니다. 후보와 규칙은 `edc find`와 같습니다. 숨김 파일을 포함하고, `.gitignore`는 git 작업 트리 안에서만 적용합니다. 글자 그대로 맞추므로 결과는 `edc find` 결과의 일부입니다.
+
+규칙으로 뺀 항목이 있으면 stderr에 개수를 알립니다. 터미널에서는 항상 알리고, 파이프에서는 일치가 없을 때만 알립니다.
+
+`-i`는 대소문자를 무시하고 `-E`는 정규식을 사용합니다. `--files`는 각 검색 루트의 상대 경로에 일치시키므로 시작 디렉터리의 이름은 맞지 않으며, `--code -l`은 내용이 일치한 파일을 나열합니다. 코드 검색은 로그 index 없이 현재 파일을 읽습니다. 종료 코드는 일치 0, 일치 없음 1, 오류 2입니다.
 
 파이프나 리다이렉트된 stdin에서는 패턴만 주면 stdin을 읽으며, 경로 또는 로그 전용 옵션을 지정하면 기존 로그 검색을 사용합니다.
 
 ### 의미 기반 코드 검색
 
+`edc search <질의>`는 세 가지 질문에 한 번에 답합니다. 어떤 파일 이름이 맞는지, 어느 줄에 그 글자가 있는지, 어떤 코드가 뜻으로 가까운지입니다. 결과가 있는 구역을 제목 아래에 출력합니다. 구역마다 `-m`개(기본 10)까지 보이고, 자른 수는 제목에 적습니다.
+
+```bash
+edc search ValidateToken
+edc search --name nginxconf /etc
+edc search --text -E 'func (Validate|Refresh)Token' internal
+edc search --meaning -m 5 'retry budget'
+```
+
+| 옵션 | 구역 | 규칙과 출력 |
+| --- | --- | --- |
+| `--name` | 파일과 디렉터리 이름 | `edc find <질의> <경로>`와 같습니다. 숨김 파일을 포함하고, `.gitignore`는 git 작업 트리 안에서만 적용합니다. |
+| `--text` | 코드의 정확한 글자 | `edc grep --code <질의> <경로>`와 같습니다. `-E`는 질의를 정규식으로 읽고, `-i`는 대소문자를 무시합니다. |
+| `--meaning` | 뜻 | 아래 문단이 설명하는 semantic 결과입니다. |
+
+터미널에서 질의 없이 `edc search`를 실행하면 `edc find`의 선택 화면이 열립니다. `←`와 `→`로 범위를 이름, 내용, 뜻으로 바꾸고, `--text`나 `--meaning`은 처음 여는 범위를 고릅니다. `Enter`는 고른 경로를 stdout에 씁니다. 내용과 뜻 범위에서는 `경로:줄`을 씁니다. 선택 화면은 [파일 찾기](monitoring.ko.md#파일-찾기)에서 설명합니다.
+
+이 옵션 중 하나만 주면 그 구역만 출력하고, `-m`을 줄 때만 결과를 자릅니다. 자른 수는 stderr에 알립니다. `--hidden`은 내용 구역에 숨김 파일을 더합니다. `--no-ignore`는 이름과 내용 구역에서 `.gitignore` 규칙을 끕니다. 뜻 구역은 index가 그 파일로 만들어져 있어 항상 기본 규칙을 씁니다.
+
+semantic 모델이 설치되지 않았으면 뜻 구역은 키워드 순위로 찾습니다. stderr에 그 사실을 알리고, JSON의 `method`는 `keyword`입니다. `edc search`는 모델을 스스로 내려받지 않습니다. `--meaning`은 내려받기 전에 묻고, `edc search index init --yes`가 모델을 설치합니다.
+
+`--json`은 뜻 구역을 `results`에 그대로 둡니다. 찾은 구역에 따라 `names`(`path`, `type`)와 `names_total`, `text`(`path`, `line`, `text`)와 `text_total`을 더합니다. total은 자르기 전의 일치 수입니다.
+
+뜻 구역은 입력 32 MiB까지만 읽습니다. 조각 수로는 모델을 쓸 때 66,666개, 키워드 순위일 때 50,000개까지입니다. 거기서 멈추면 stderr에 알리고, JSON은 `complete: false`와 `meaning_complete: false`가 됩니다. 이름과 내용 결과는 온전하므로 종료 코드는 `--meaning`을 줬을 때만 2입니다. `-m`이 없으면 섞어 보이는 화면에서 뜻 결과는 5개를 보입니다.
+
+`-E`와 `-i`는 `--text`와 함께 씁니다. `--hidden`은 내용 구역이, `--no-ignore`는 이름이나 내용 구역이 있어야 합니다. `--yes`는 모델 다운로드를 허용하므로 `edc search --yes <질의>`는 모델 경로를 씁니다.
+
 `edc search 'remote inventory config'`는 semantic similarity와 키워드 관련성을 기준으로 로컬 코드 조각을 순위화합니다. Go 선언은 최대 32줄로 나누고 다른 텍스트는 32줄씩 나눕니다. 결과에는 경로, 조각의 줄 범위와 관련된 최대 세 줄을 출력합니다.
 
-검색 범위는 `--code`와 같은 `.gitignore`, 숨김 파일, 명시 경로 규칙을 따릅니다. 로컬 model을 설치한 뒤에는 cloud service를 호출하지 않고 project별 index를 만들고 증분 갱신합니다. `--limit N`은 최대 100개 결과를 선택하며 기본값은 10개입니다. `--json`은 `method`, 점수를 포함한 `results`, `scopes`, `complete`, `skipped_files`가 든 versioned 객체를 출력합니다. binary, 잘못된 UTF-8, 2 MiB 초과 파일은 건너뜁니다. 입력 32 MiB 또는 semantic 조각 66,666개에 도달하면 불완전한 결과임을 stderr에 알리고 종료 코드 2를 반환합니다.
+검색 범위는 `--code`와 같은 `.gitignore`, 숨김 파일, 명시 경로 규칙을 따릅니다. 로컬 model을 설치한 뒤에는 cloud service를 호출하지 않고 project별 index를 만들고 증분 갱신합니다. `--limit N`은 최대 100개 결과를 선택하며 기본값은 10개입니다. `--json`은 `method`, 점수를 포함한 `results`, `scopes`, `complete`, `skipped_files`가 든 versioned 객체를 출력합니다. binary, 잘못된 UTF-8, 2 MiB 초과 파일은 건너뜁니다. 입력 32 MiB 또는 semantic 조각 66,666개에 도달하면 멈추고 불완전한 결과임을 stderr에 알립니다. `--meaning`을 줬다면 종료 코드 2를 반환합니다.
 
 저장소 검색 평가: `EDC_EVAL_GREP=1 go test ./internal/edc -run '^TestGrepAskEvaluation$' -count=1 -v`. 질문은 `internal/edc/testdata/grep-ask/queries.json`에 있습니다.
 

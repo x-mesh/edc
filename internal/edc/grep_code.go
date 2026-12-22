@@ -13,10 +13,6 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 )
 
-func grepPathMatch(path string, options grepOptions) bool {
-	return options.pathRegex != nil && options.pathRegex.MatchString(path)
-}
-
 type grepPathRoot struct {
 	path      string
 	directory bool
@@ -31,66 +27,36 @@ func grepPathRoots(paths []string) []grepPathRoot {
 	return roots
 }
 
-func grepHighlightPath(path string, roots []grepPathRoot, options grepOptions, color bool) string {
-	if !color {
-		return path
-	}
-	for _, root := range roots {
-		relative := filepath.Base(path)
-		if root.directory {
-			var err error
-			relative, err = filepath.Rel(root.path, path)
-			if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-				continue
-			}
-		} else if filepath.Clean(root.path) != filepath.Clean(path) {
-			continue
-		}
-		if !strings.HasSuffix(path, relative) || options.pathRegex == nil {
-			continue
-		}
-		spans := options.pathRegex.FindAllStringIndex(filepath.ToSlash(relative), -1)
-		if len(spans) == 0 {
-			continue
-		}
-		var out strings.Builder
-		out.WriteString(viewSanitize(path[:len(path)-len(relative)]))
-		pos := 0
-		for _, span := range spans {
-			if span[0] == span[1] {
-				continue
-			}
-			out.WriteString(viewSanitize(relative[pos:span[0]]))
-			out.WriteString(richPaint(viewSanitize(relative[span[0]:span[1]]), richRed, true))
-			pos = span[1]
-		}
-		out.WriteString(viewSanitize(relative[pos:]))
-		return out.String()
-	}
-	return viewSanitize(path)
+// grepCodeScan은 코드 검색 대상과, 제외 규칙이나 숨김 규칙으로 뺀 항목 수다. 뺀 디렉터리는 안을 읽지 않으므로 하나로 센다.
+type grepCodeScan struct {
+	files, problems []string
+	directories     int
+	ignored, hidden int
 }
 
 func grepCodeTargets(paths []string, options grepOptions) ([]string, int, []string) {
-	var files, problems []string
-	directories := 0
+	scan := grepCodeScanPaths(paths, options)
+	return scan.files, scan.directories, scan.problems
+}
+
+func grepCodeScanPaths(paths []string, options grepOptions) grepCodeScan {
+	var scan grepCodeScan
 	for _, root := range paths {
 		info, err := os.Stat(root)
 		if err != nil {
-			problems = append(problems, err.Error())
+			scan.problems = append(scan.problems, err.Error())
 			continue
 		}
 		if !info.IsDir() {
-			if !options.pathMode || grepPathMatch(filepath.Base(root), options) {
-				files = append(files, root)
-			}
+			scan.files = append(scan.files, root)
 			continue
 		}
-		directories++
+		scan.directories++
 		// 하위 경로는 filepath.Join으로 정리된 형태가 된다. 루트도 정리해야 "src/"와 "src"가 같은 결과를 낸다.
 		root = filepath.Clean(root)
 		absolute, err := filepath.Abs(root)
 		if err != nil {
-			problems = append(problems, err.Error())
+			scan.problems = append(scan.problems, err.Error())
 			continue
 		}
 		base := absolute
@@ -112,14 +78,21 @@ func grepCodeTargets(paths []string, options grepOptions) ([]string, int, []stri
 		ancestors = append(ancestors, base)
 		for i := len(ancestors) - 1; i >= 1 && !options.noIgnore; i-- {
 			if err := grepReadIgnore(ancestors[i], grepIgnoreDomain(base, ancestors[i]), &patterns); err != nil {
-				problems = append(problems, err.Error())
+				scan.problems = append(scan.problems, err.Error())
 			}
 		}
+		domain := grepIgnoreDomain(base, absolute)
+		// 이름으로 준 디렉터리는 제외 규칙보다 앞선다. 상위 규칙이 이 디렉터리를 빼면 그 규칙을 버리고, 안의 .gitignore만 쓴다.
+		if len(domain) > 0 && len(patterns) > 0 && gitignore.NewMatcher(patterns).Match(domain, true) {
+			domain, patterns = nil, nil
+		}
 		walk := grepCodeWalk{options: options, spawn: make(chan struct{}, runtime.GOMAXPROCS(0)*grepCodeWalkSpawnPerCPU)}
-		result := walk.dir(root, "", grepIgnoreDomain(base, absolute), patterns)
-		files, problems = append(files, result.files...), append(problems, result.problems...)
+		result := walk.dir(root, domain, patterns)
+		scan.files, scan.problems = append(scan.files, result.files...), append(scan.problems, result.problems...)
+		scan.ignored += result.ignored
+		scan.hidden += result.hidden
 	}
-	return files, directories, problems
+	return scan
 }
 
 // grepCodeWalk는 코드 검색 대상을 이름 순서로 모은다. filepath.WalkDir 대신 디렉터리를 직접 읽어, 목록에 .gitignore가
@@ -138,11 +111,15 @@ const grepCodeWalkSpawnPerCPU = 4
 
 type grepCodeWalkResult struct {
 	files, problems []string
+	ignored, hidden int
 }
 
-// dir는 path 아래를 훑는다. relative는 검색 루트에서 본 경로, parts는 저장소 루트에서 본 경로 조각이다.
-func (walk *grepCodeWalk) dir(path, relative string, parts []string, patterns []gitignore.Pattern) grepCodeWalkResult {
+// dir는 path 아래를 훑는다. parts는 제외 규칙의 기준에서 본 경로 조각이다.
+func (walk *grepCodeWalk) dir(path string, parts []string, patterns []gitignore.Pattern) grepCodeWalkResult {
 	var result grepCodeWalkResult
+	if walk.options.stop != nil && walk.options.stop() {
+		return result
+	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		result.problems = append(result.problems, fmt.Sprintf("%s: %v", path, err))
@@ -169,17 +146,19 @@ func (walk *grepCodeWalk) dir(path, relative string, parts []string, patterns []
 	var group sync.WaitGroup
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == ".git" || (!walk.options.hidden && strings.HasPrefix(name, ".")) {
+		if name == ".git" {
+			continue
+		}
+		if !walk.options.hidden && strings.HasPrefix(name, ".") {
+			result.hidden++
 			continue
 		}
 		childParts := append(slices.Clip(parts), name)
 		if !walk.options.noIgnore && matcher.Match(childParts, entry.IsDir()) {
+			result.ignored++
 			continue
 		}
-		child, childRelative := filepath.Join(path, name), name
-		if relative != "" {
-			childRelative = relative + "/" + name
-		}
+		child := filepath.Join(path, name)
 		if entry.IsDir() {
 			pending := &grepCodeWalkResult{}
 			items = append(items, item{child: pending})
@@ -187,14 +166,14 @@ func (walk *grepCodeWalk) dir(path, relative string, parts []string, patterns []
 			case walk.spawn <- struct{}{}:
 				group.Go(func() {
 					defer func() { <-walk.spawn }()
-					*pending = walk.dir(child, childRelative, childParts, patterns)
+					*pending = walk.dir(child, childParts, patterns)
 				})
 			default:
-				*pending = walk.dir(child, childRelative, childParts, patterns)
+				*pending = walk.dir(child, childParts, patterns)
 			}
 			continue
 		}
-		if entry.Type().IsRegular() && (!walk.options.pathMode || grepPathMatch(childRelative, walk.options)) {
+		if entry.Type().IsRegular() {
 			items = append(items, item{file: child})
 		}
 	}
@@ -206,6 +185,8 @@ func (walk *grepCodeWalk) dir(path, relative string, parts []string, patterns []
 		}
 		result.files = append(result.files, item.child.files...)
 		result.problems = append(result.problems, item.child.problems...)
+		result.ignored += item.child.ignored
+		result.hidden += item.child.hidden
 	}
 	return result
 }

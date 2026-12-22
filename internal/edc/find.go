@@ -50,6 +50,8 @@ type findOptions struct {
 	// group과 inventory는 --group이다. sizeText와 changedText는 원격으로 넘길 원래 값이다.
 	group, inventory      string
 	sizeText, changedText string
+	// matcher는 pattern 대신 쓰는 판정이다. edc grep -f가 같은 후보를 글자 그대로 맞출 때 넣는다.
+	matcher findMatcher
 }
 
 // findTypeValue는 --type이다. 여러 번 주거나 쉼표로 이을 수 있다.
@@ -213,6 +215,11 @@ type findEnv struct {
 	now            func() time.Time
 	// pick은 선택 화면이다. nil이거나 /dev/tty를 열지 못하면 목록을 쓴다.
 	pick func(options findOptions, env findEnv) (int, bool)
+	// scope는 선택 화면이 여는 범위다. lineChoice는 내용과 뜻 범위에서 고른 것을 경로:줄로 쓴다. edc search가 채운다.
+	scope      findScope
+	lineChoice bool
+	// scopeHidden과 scopeIgnoreCase는 질의 없는 edc search의 --hidden과 -i다. 화면의 내용 범위에 적용한다.
+	scopeHidden, scopeIgnoreCase bool
 }
 
 func runFind(args []string, version string) int {
@@ -297,11 +304,25 @@ func (filter findFilter) keep(entry findEntry) bool {
 	return filter.since == 0 || entry.mtime >= filter.since
 }
 
-func runFindList(options findOptions, env findEnv) int {
-	matcher, truncated, err := newFindMatcher(options.pattern, options.regex)
-	if err != nil {
-		fmt.Fprintln(env.stderr, T("find.error.regex", err.Error()))
-		return 2
+// findCollected는 목록 한 번의 결과다. edc find의 목록과 edc search의 이름 구역이 함께 쓴다.
+type findCollected struct {
+	matcher            findMatcher
+	matches            []findMatch
+	report             findWalkReport
+	seen               int
+	limited, truncated bool
+	elapsed            time.Duration
+}
+
+// findCollect는 후보를 모아 맞는 것을 순서대로 돌려준다. 오류는 정규식을 읽지 못했을 때뿐이다.
+func findCollect(options findOptions, env findEnv) (findCollected, error) {
+	var collected findCollected
+	matcher, truncated := options.matcher, false
+	if matcher == nil {
+		var err error
+		if matcher, truncated, err = newFindMatcher(options.pattern, options.regex); err != nil {
+			return collected, err
+		}
 	}
 	started := env.now()
 	filter := newFindFilter(options, started)
@@ -338,7 +359,17 @@ func runFindList(options findOptions, env findEnv) int {
 		cancel()
 	}
 	findSortMatches(matches, matcher.ranked())
-	elapsed := env.now().Sub(started)
+	return findCollected{matcher: matcher, matches: matches, report: report, seen: seen, limited: limited, truncated: truncated, elapsed: env.now().Sub(started)}, nil
+}
+
+func runFindList(options findOptions, env findEnv) int {
+	collected, err := findCollect(options, env)
+	if err != nil {
+		fmt.Fprintln(env.stderr, T("find.error.regex", err.Error()))
+		return 2
+	}
+	matcher, matches, report := collected.matcher, collected.matches, collected.report
+	seen, limited, truncated, elapsed := collected.seen, collected.limited, collected.truncated, collected.elapsed
 	for _, problem := range report.Problems {
 		fmt.Fprintln(env.stderr, "edc find: "+problem)
 	}
@@ -479,6 +510,10 @@ func findWriteNotes(stderr io.Writer, options findOptions, report findWalkReport
 	if report.MountErr != nil && !errors.Is(report.MountErr, errors.ErrUnsupported) {
 		lines = append(lines, T("find.note.mount_error", report.MountErr.Error()))
 	}
+	// 제외 규칙은 저장소마다 늘 걸리므로, 터미널이 아니면 결과가 없을 때만 알린다. 그때는 규칙이 답을 가렸을 수 있다.
+	if report.Ignored > 0 && (terminal || counts.matches == 0) {
+		lines = append(lines, T("find.note.ignored", report.Ignored))
+	}
 	if report.UnreadableCount > 0 {
 		lines = append(lines, T("find.note.unreadable", report.UnreadableCount))
 	}
@@ -540,6 +575,7 @@ type findJSONReport struct {
 	Paths           []string          `json:"paths"`
 	Matches         []findJSONMatch   `json:"matches"`
 	Skipped         []findSkip        `json:"skipped"`
+	Ignored         int               `json:"ignored"`
 	Unreadable      []string          `json:"unreadable"`
 	UnreadableCount int               `json:"unreadable_count"`
 	Stalled         []string          `json:"stalled"`
@@ -566,7 +602,7 @@ func findKindName(kind findKind) string {
 func writeFindJSON(options findOptions, version string, report findWalkReport, matches []findMatch, limited, truncated bool, elapsed time.Duration) error {
 	out := findJSONReport{
 		SchemaVersion: "1.0", Tool: map[string]string{"name": "edc", "version": version}, Pattern: options.pattern, Paths: options.paths,
-		Matches: make([]findJSONMatch, 0, len(matches)), Skipped: report.Skipped, Unreadable: report.Unreadable,
+		Matches: make([]findJSONMatch, 0, len(matches)), Skipped: report.Skipped, Ignored: report.Ignored, Unreadable: report.Unreadable,
 		UnreadableCount: report.UnreadableCount, Stalled: report.Stalled, Partial: report.Partial, Limited: limited,
 		QueryCut: truncated, Problems: report.Problems, DurationMS: elapsed.Milliseconds(),
 	}

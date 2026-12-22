@@ -46,6 +46,7 @@ func TestGrepSearchOptionsAndJSONOutput(t *testing.T) {
 	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
 	defer func() { grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache }()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
@@ -88,6 +89,7 @@ func TestGrepSearchInitAndFilesUseQueryChunkBoundaries(t *testing.T) {
 	defer func() { grepSemanticCacheRoot, grepSemanticEnsure, grepSemanticEncode = oldRoot, oldEnsure, oldEncode }()
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	var calls int
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
 		calls++
@@ -136,6 +138,7 @@ func TestGrepSearchJSONSanitizesControlCharacterPaths(t *testing.T) {
 	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
 	defer func() { grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache }()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
@@ -167,6 +170,7 @@ func TestGrepSearchKeepsSnippetLines(t *testing.T) {
 	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
 	defer func() { grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache }()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
@@ -228,6 +232,7 @@ func TestGrepSemanticMultipleScopesLifecycleWarmAndCorruptRebuild(t *testing.T) 
 	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
 	defer func() { grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache }()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	var calls, queries int
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
@@ -301,6 +306,7 @@ func TestGrepSemanticMultipleScopesConcurrentNoDeadlock(t *testing.T) {
 	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
 	defer func() { grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache }()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
@@ -471,6 +477,7 @@ func TestGrepAskSemanticMultiPathAutomaticallyBuildsIndex(t *testing.T) {
 	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
 	defer func() { grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache }()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
@@ -520,6 +527,7 @@ func TestGrepSemanticOutputMarksIncompleteAndSkippedFiles(t *testing.T) {
 	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
 	defer func() { grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache }()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
@@ -588,6 +596,7 @@ func TestGrepSemanticLifecycleAndIncrementalUpdates(t *testing.T) {
 		grepSemanticEnsure = oldEnsure
 	}()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	root := t.TempDir()
 	file := filepath.Join(root, "auth.go")
@@ -679,9 +688,24 @@ func TestGrepSemanticRequiresInitializationWithoutWritingCache(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "x.go"), []byte("package x\nfunc X() {}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, stderr := searchCommand(t, "", "x", root)
+	code, out, stderr := searchCommand(t, "", "--meaning", "x", root)
 	if code != 2 || out != "" || !strings.Contains(stderr, "edc search index init") {
 		t.Fatalf("code %d out %q stderr %q", code, out, stderr)
+	}
+	// 구역을 고르지 않으면 모델을 내려받으라고 묻지 않고 키워드 순위로 찾는다. cache도 쓰지 않는다.
+	oldInstalled := grepSemanticInstalled
+	defer func() { grepSemanticInstalled = oldInstalled }()
+	grepSemanticInstalled = func() bool { return false }
+	code, out, stderr = searchCommand(t, "", "--json", "X", root)
+	var fallback grepSearchOutput
+	if err := json.Unmarshal([]byte(out), &fallback); err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 || fallback.Method != "keyword" || len(fallback.Results) != 1 || stderr != "" {
+		t.Fatalf("fallback code %d output %+v stderr %q", code, fallback, stderr)
+	}
+	if code, _, stderr = searchCommand(t, "", "X", root); code != 0 || !strings.Contains(stderr, T("grep.search.note.keyword")) {
+		t.Fatalf("fallback note: code %d stderr %q", code, stderr)
 	}
 	if _, err := os.Stat(cache); !os.IsNotExist(err) {
 		t.Fatalf("cache created: %v", err)
@@ -738,6 +762,7 @@ func TestGrepSemanticDoesNotSaveWhenFilesChangeDuringEmbedding(t *testing.T) {
 		grepSemanticEnsure = oldEnsure
 	}()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	root := t.TempDir()
 	file := filepath.Join(root, "auth.go")
@@ -785,6 +810,7 @@ func TestGrepSemanticReusesUnchangedChunksWhenLinesMove(t *testing.T) {
 	}()
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "a.go")
 	if err := os.WriteFile(path, []byte("package p\nfunc ValidateToken() {}\n"), 0600); err != nil {
@@ -823,6 +849,7 @@ func TestGrepSemanticSkipsRecollectWhenNothingWasEmbedded(t *testing.T) {
 	}()
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "a.go")
 	if err := os.WriteFile(path, []byte("package p\nfunc ValidateToken() {}\n"), 0600); err != nil {
@@ -873,6 +900,7 @@ func TestGrepSemanticFilesListsIndexedChunks(t *testing.T) {
 	}()
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticStubInstalled(t)
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {

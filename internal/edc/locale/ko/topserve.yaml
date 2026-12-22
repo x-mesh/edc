@@ -70,6 +70,7 @@ topserve:
         blocked: "불가"
       detail:
         token_replace: "serve가 다른 token으로 돌고 있어 token을 바꿉니다"
+        same_machine: "%s와 같은 머신"
         no_version: "%s가 버전을 출력하지 않았습니다"
         old: "edc %s는 install을 모릅니다. edc %s 이상이 필요합니다"
         config: "설정 디렉터리가 절대 경로가 아닙니다: %q"

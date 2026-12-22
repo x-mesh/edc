@@ -70,6 +70,7 @@ topserve:
         blocked: "blocked"
       detail:
         token_replace: "serve runs with another token; the token is replaced"
+        same_machine: "same machine as %s"
         no_version: "%s did not print its version"
         old: "edc %s does not know install; edc %s or newer is needed"
         config: "the config directory is not an absolute path: %q"

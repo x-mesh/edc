@@ -51,10 +51,11 @@ func searchCommand(t *testing.T, stdin string, args ...string) (int, string, str
 
 func grepSemanticTestSetup(t *testing.T) {
 	t.Helper()
-	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
+	oldEnsure, oldEncode, oldCache, oldInstalled := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot, grepSemanticInstalled
 	t.Cleanup(func() {
-		grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache
+		grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot, grepSemanticInstalled = oldEnsure, oldEncode, oldCache, oldInstalled
 	})
+	grepSemanticInstalled = func() bool { return true }
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
@@ -784,4 +785,18 @@ func TestGrepSearchFileReadsSysfsFile(t *testing.T) {
 			t.Fatalf("%v: code %d stdout %q stderr %q", args, code, stdout, stderr)
 		}
 	}
+}
+
+// grepSemanticSearch는 뜻 구역만 찾는다. edc search --meaning과 같다.
+func grepSemanticSearch(options searchOptions, input io.Reader, terminal bool, stdout, stderr io.Writer) int {
+	options.meaning = true
+	return runSearchSections(options, input, terminal, stdout, stderr)
+}
+
+// grepSemanticStubInstalled는 모델이 설치된 것으로 본다. grepSemanticEnsure를 바꿔 끼운 시험이 키워드 순위로 빠지지 않게 한다.
+func grepSemanticStubInstalled(t *testing.T) {
+	t.Helper()
+	old := grepSemanticInstalled
+	t.Cleanup(func() { grepSemanticInstalled = old })
+	grepSemanticInstalled = func() bool { return true }
 }

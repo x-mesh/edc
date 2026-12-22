@@ -157,7 +157,8 @@ func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if bundle {
 		return packRunBundle(ctx, paths, options)
 	}
-	// 경로가 여럿이면 결과를 표처럼 쓴다. 입력 이름 칸을 맞추고, 실패도 같은 칸에 적고, 끝에 성공과 실패 수를 적는다.
+	// 경로가 여럿이면 결과를 표처럼 쓴다. 입력 이름 칸을 맞추고, 실패도 같은 칸에 적는다. 실패나 건너뛴 경로가 있을 때만
+	// 끝에 수를 적는다. 모두 성공하면 줄마다 결과가 보이므로 수를 더하지 않는다.
 	rows := len(paths) > 1 && !options.list
 	width := 0
 	if rows {

@@ -14,6 +14,7 @@ The screen uses synthetic demo data with the current UI renderer. [Reproduce the
 | --- | --- | --- |
 | Inspect a host and its resource use | `edc info`, `edc top` | [Host information](docs/host.md#host-information), [dashboard](docs/monitoring.md#top-dashboard) |
 | Find what is broken now | `edc check`, `edc check --group <group>` | [Health check](docs/host.md#health-check-linux-and-macos), [check routines](docs/host.md#check-routines) |
+| Search by name, exact text, or meaning | `edc search ValidateToken`, `edc search` | [Search](docs/history.md#search-code-by-meaning) |
 | Find a file by name | `edc find`, `edc find nginxconf /etc` | [Find files](docs/monitoring.md#find-files) |
 | Read config files and code with color | `edc cat .env.*`, `edc cat --mask .env` | [Read files](docs/monitoring.md#read-files) |
 | Identify a file from its content | `edc file /usr/bin/ssh`, `edc file --hash app.tar.gz` | [Identify a file](docs/monitoring.md#identify-a-file) |

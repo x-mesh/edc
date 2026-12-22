@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -20,14 +21,20 @@ import (
 func TestGrepCodeAndFileSearch(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
-		".gitignore":      "ignored/\n*.gen\n!keep.gen\n",
-		"src/.gitignore":  "secret.go\n",
-		"src/auth.go":     "package src\nfunc AuthToken() {}\n",
-		"src/secret.go":   "AuthToken secret\n",
-		"src/a.gen":       "AuthToken generated\n",
-		"src/keep.gen":    "AuthToken kept\n",
-		"ignored/auth.go": "AuthToken ignored\n",
-		".hidden/auth.go": "AuthToken hidden\n",
+		".gitignore":         "ignored/\n*.gen\n!keep.gen\n",
+		"src/.gitignore":     "secret.go\n",
+		"src/auth.go":        "package src\nfunc AuthToken() {}\n",
+		"src/secret.go":      "AuthToken secret\n",
+		"src/a.gen":          "AuthToken generated\n",
+		"src/keep.gen":       "AuthToken kept\n",
+		"ignored/auth.go":    "AuthToken ignored\n",
+		".hidden/auth.go":    "AuthToken hidden\n",
+		"src/a[.txt":         "bracket\n",
+		"ignored/.gitignore": "drop.go\n",
+		"ignored/drop.go":    "AuthToken dropped\n",
+		"ignored/a.gen":      "AuthToken generated in ignored\n",
+		// edc grep -f는 edc find의 탐색을 쓰고, find는 git 작업 트리 안에서만 .gitignore를 적용한다.
+		".git/HEAD": "ref: refs/heads/main\n",
 	}
 	for name, content := range files {
 		path := filepath.Join(root, name)
@@ -44,8 +51,15 @@ func TestGrepCodeAndFileSearch(t *testing.T) {
 	}{
 		{[]string{"--code", "AuthToken", root}, []string{"src/auth.go:2:", "src/keep.gen:1:"}, []string{"secret.go", "a.gen", "ignored/", ".hidden/"}},
 		{[]string{"--code", "--hidden", "--no-ignore", "AuthToken", root}, []string{"secret.go", "a.gen", "ignored/", ".hidden/"}, nil},
-		{[]string{"--files", "auth", root}, []string{"src/auth.go"}, []string{"ignored/", ".hidden/"}},
-		{[]string{"--files", "-E", "-i", "AUTH\\.GO$", root}, []string{"src/auth.go"}, []string{"ignored/", ".hidden/"}},
+		{[]string{"--files", "auth", root}, []string{"src/auth.go", ".hidden/auth.go"}, []string{"ignored/"}},
+		{[]string{"--files", "-E", "-i", "AUTH\\.GO$", root}, []string{"src/auth.go", ".hidden/auth.go"}, []string{"ignored/"}},
+		{[]string{"--files", "--no-ignore", "auth", root}, []string{"src/auth.go", "ignored/auth.go", ".hidden/auth.go"}, []string{".git/"}},
+		// 글자 그대로 맞춘다. 정규식 문자가 든 이름도 찾는다.
+		{[]string{"--files", "[", root}, []string{"src/a[.txt"}, []string{"auth.go"}},
+		// 이름으로 준 제외 디렉터리 안에서는 그 디렉터리의 .gitignore만 따른다.
+		{[]string{"--code", "AuthToken", filepath.Join(root, "ignored")}, []string{"ignored/auth.go:1:", "ignored/a.gen:1:"}, []string{"ignored/drop.go"}},
+		{[]string{"--files", "auth", filepath.Join(root, "ignored")}, []string{"ignored/auth.go"}, nil},
+		{[]string{"--code", "AuthToken", filepath.Join(root, "ignored")}, []string{"ignored/auth.go:1:"}, nil},
 		{[]string{"--code", "-l", "AuthToken", root}, []string{"src/auth.go\n"}, []string{"src/auth.go:2:"}},
 	} {
 		code, out, err := grepCommand(t, "", tc.args...)
@@ -138,42 +152,137 @@ func TestGrepSelectsModeFromInputAndArguments(t *testing.T) {
 }
 
 func TestGrepFilePathHighlightsOnlyMatchingRelativePart(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "auth-root")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		args                  []string
 		relative, highlighted string
 	}{
-		{[]string{"-f", "auth"}, "auth/auth.go", "auth"},
+		{[]string{"-f", "auth"}, "src/auth.go", "auth"},
 		{[]string{"-f", "-i", "auth"}, "AUTH.go", "AUTH"},
 		{[]string{"-f", "-E", "[a-z]+\\.go$"}, "src/auth.go", "auth.go"},
-		{[]string{"-f", "-i", "K"}, "K.go", "K"},
+		{[]string{"-f", "-i", "K"}, "K.go", "K"},
 	} {
 		options, _, err := parseGrepOptions(tc.args, io.Discard, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(root, filepath.FromSlash(tc.relative))
-		plain := grepHighlightPath(path, grepPathRoots([]string{root}), options, false)
-		if plain != path {
+		matcher, err := newGrepPathMatcher(options, []string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := root + "/" + tc.relative
+		if plain := findHighlight(path, matcher, false); plain != path {
 			t.Fatalf("plain %q != %q", plain, path)
 		}
-		colored := grepHighlightPath(path, grepPathRoots([]string{root}), options, true)
-		if ansi.Strip(colored) != path || !strings.Contains(colored, richPaint(tc.highlighted, richRed, true)) {
+		colored := findHighlight(path, matcher, true)
+		// 시작 디렉터리 이름의 auth는 칠하지 않는다.
+		if ansi.Strip(colored) != path || strings.Count(colored, richPaint(tc.highlighted, richRed, true)) != 1 {
 			t.Errorf("%v: %q", tc.args, colored)
 		}
 	}
-	rootWithMatch := filepath.Join(root, "auth-root")
-	if err := os.Mkdir(rootWithMatch, 0700); err != nil {
-		t.Fatal(err)
-	}
-	options, _, err := parseGrepOptions([]string{"-f", "auth"}, io.Discard, time.Now())
+	options, _, err := parseGrepOptions([]string{"-f", "auth-root"}, io.Discard, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(rootWithMatch, "auth.go")
-	colored := grepHighlightPath(path, grepPathRoots([]string{rootWithMatch}), options, true)
-	if strings.Count(colored, richPaint("auth", richRed, true)) != 1 {
-		t.Fatalf("root highlighted: %q", colored)
+	matcher, err := newGrepPathMatcher(options, []string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := matcher.score(root+"/src/main.go", findBase(root+"/src/main.go")); ok {
+		t.Fatal("the name of the start directory matched")
+	}
+	// 파일을 직접 주면 이름만 본다.
+	file, err := newGrepPathMatcher(options, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := file.score(root+"/main.go", findBase(root+"/main.go")); ok {
+		t.Fatal("the directory of a named file matched")
+	}
+}
+
+// 제외 규칙이나 숨김 규칙이 뺀 항목이 있고 결과가 없으면, 터미널이 아니어도 그 사실을 알린다.
+func TestGrepCodeAndFilesReportIgnoredPathsWithoutAMatch(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		".gitignore":    "build/\n",
+		".git/HEAD":     "ref: refs/heads/main\n",
+		"build/out.txt": "needle\n",
+		".hid/h.txt":    "needle\n",
+		"src/a.go":      "package src\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, stderr := grepCommand(t, "", "--code", "needle", root)
+	if code != 1 || out != "" || stderr != T("grep.note.both", 1, 2)+"\n" {
+		t.Fatalf("code: %d %q %q", code, out, stderr)
+	}
+	code, out, stderr = grepCommand(t, "", "--code", "package", root)
+	if code != 0 || stderr != "" {
+		t.Fatalf("a match must not add a note off a terminal: %d %q %q", code, out, stderr)
+	}
+	code, out, stderr = grepCommand(t, "", "-f", "out.txt", root)
+	if code != 1 || out != "" || !strings.Contains(stderr, T("find.note.ignored", 1)) {
+		t.Fatalf("files: %d %q %q", code, out, stderr)
+	}
+	// 시작 경로가 하나라도 없으면 grep의 종료 코드는 2다.
+	if code, out, _ = grepCommand(t, "", "-f", "a.go", root, filepath.Join(root, "missing")); code != 2 || !strings.Contains(out, "a.go") {
+		t.Fatalf("missing path: %d %q", code, out)
+	}
+}
+
+// 터미널, /dev/null, 닫힌 stdin만 입력이 없는 것이다. 소켓으로 받은 로그를 버리고 현재 디렉터리를 찾지 않는다.
+func TestGrepNoInputIsOnlyATerminalNullOrAClosedStdin(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stdin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := os.NewFile(uintptr(pair[0]), "socket")
+	defer socket.Close()
+	defer syscall.Close(pair[1])
+	closed, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	// /dev/zero는 문자 장치지만 읽을 데이터가 있다.
+	zero, err := os.Open("/dev/zero")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero.Close()
+	for name, tc := range map[string]struct {
+		stdin *os.File
+		want  bool
+	}{"null": {null, true}, "closed": {closed, true}, "pipe": {reader, false}, "file": {file, false}, "socket": {socket, false}, "zero": {zero, false}} {
+		if got := grepNoInput(tc.stdin); got != tc.want {
+			t.Errorf("%s: no input = %t, want %t", name, got, tc.want)
+		}
 	}
 }
 
@@ -228,7 +337,9 @@ func TestSearchLifecycleWordsDispatchInAnyPosition(t *testing.T) {
 
 func TestSearchBareLifecycleWordPrintsUsageInsteadOfSearching(t *testing.T) {
 	oldEnsure := grepSemanticEnsure
-	t.Cleanup(func() { grepSemanticEnsure = oldEnsure })
+	oldInstalled := grepSemanticInstalled
+	t.Cleanup(func() { grepSemanticEnsure, grepSemanticInstalled = oldEnsure, oldInstalled })
+	grepSemanticInstalled = func() bool { return true }
 	searched := false
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error {
 		searched = true
@@ -255,6 +366,18 @@ func TestSearchBareLifecycleWordPrintsUsageInsteadOfSearching(t *testing.T) {
 		searchCommand(t, "", args...)
 		if !searched {
 			t.Fatalf("%v: query was not searched", args)
+		}
+	}
+	// 이름이나 글자만 찾을 때는 임베딩이 시작되지 않으므로 그 단어를 그대로 찾는다.
+	if err := os.WriteFile(filepath.Join(dir, "model.go"), []byte("package index\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	for _, args := range [][]string{{"--name", "model"}, {"--text", "index"}, {"--name=true", "model"}, {"--text=true", "index"}} {
+		searched = false
+		code, out, stderr := searchCommand(t, "", args...)
+		if code != 0 || searched || !strings.Contains(out, "model.go") {
+			t.Fatalf("%v: code %d searched %t out %q stderr %q", args, code, searched, out, stderr)
 		}
 	}
 }

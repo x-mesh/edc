@@ -163,6 +163,30 @@ func TestFindWalkAppliesGitignoreOnlyInsideARepository(t *testing.T) {
 	}
 }
 
+// 이름으로 준 디렉터리는 상위 제외 규칙이 빼도 찾는다. 그 안의 .gitignore는 그대로 따른다.
+func TestFindWalkSearchesANamedDirectoryThatARuleIgnores(t *testing.T) {
+	root := t.TempDir()
+	writeFindTree(t, root, "app/.git/HEAD", "app/.gitignore", "app/build/out.txt", "app/build/.gitignore", "app/build/tmp/x.o", "app/build/deep/y.txt", "app/main.go")
+	for path, rules := range map[string]string{"app/.gitignore": "build/\n", "app/build/.gitignore": "tmp/\n"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte(rules), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole, report := collectFind(t, findWalkOptions{roots: []string{filepath.Join(root, "app")}}, testFindSources(nil))
+	if report.Ignored != 1 || slices.ContainsFunc(whole, func(entry string) bool { return strings.Contains(entry, "build") }) {
+		t.Fatalf("whole = %v, ignored = %d", whole, report.Ignored)
+	}
+	for _, start := range []string{"app/build", "app/build/deep"} {
+		named, report := collectFind(t, findWalkOptions{roots: []string{filepath.Join(root, start)}}, testFindSources(nil))
+		if !slices.ContainsFunc(named, func(entry string) bool { return strings.HasSuffix(entry, "y.txt:f") }) {
+			t.Errorf("%s = %v", start, named)
+		}
+		if start == "app/build" && (report.Ignored != 1 || slices.ContainsFunc(named, func(entry string) bool { return strings.Contains(entry, "x.o") })) {
+			t.Errorf("%s keeps its own rules: %v, ignored = %d", start, named, report.Ignored)
+		}
+	}
+}
+
 func TestFindWalkReportsAStalledDirectory(t *testing.T) {
 	root := t.TempDir()
 	writeFindTree(t, root, "nfs/a", "local/b", "local/c")

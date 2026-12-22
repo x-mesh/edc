@@ -889,7 +889,7 @@ For other files, edc uses the [chroma](https://github.com/alecthomas/chroma) lex
 
 If you give no path and stdin is a pipe, `edc cat` reads stdin. The path `-` also reads stdin. stdin has no file name, so give the format with `--as`.
 
-For a directory, `edc cat` prints the files directly in it in name order. It also reads a file that a symbolic link points to. `--hidden` adds hidden files. `-r` reads subdirectories too. With `-r`, it applies `.gitignore` and does not follow symbolic links. `--no-ignore` turns off the `.gitignore` rules.
+For a directory, `edc cat` prints the files directly in it in name order. It also reads a file that a symbolic link points to. `--hidden` adds hidden files. `-r` reads subdirectories too. With `-r`, it applies `.gitignore` and does not follow symbolic links. It reads a directory that you name, even if a `.gitignore` rule excludes it. `--no-ignore` turns off the `.gitignore` rules.
 
 `--mask` keeps the keys and the structure and replaces each value with `••••••••`. It hides all values, not only the values with a secret name. It also hides a comment that comes after a value on the same line. An `ini` file has three cases where it hides the whole line. The line has an indent, has no value, or continues a line that ends with `\`. Such a line can be a part of the value before it.
 
@@ -1058,6 +1058,7 @@ Type to filter the list. The top line shows the number of matches and candidates
 | `Esc`, `ctrl+c` | Exit without output, with exit code 130. |
 | `↑` `↓`, `ctrl+p` `ctrl+n`, `PgUp` `PgDn`, `Home` `End` | Move the selection. |
 | `Backspace`, `ctrl+w`, `ctrl+u` | Delete a letter, a word, or the query. |
+| `←` `→` | Change the scope: name, text, or meaning. The query stays. |
 | `ctrl+o` | Open the selection in `$VISUAL` or `$EDITOR`. If both are empty, `vi` opens it. |
 | `ctrl+v` | Open the selected file in `edc view`. |
 | `ctrl+f` | Type a pattern, and read the `edc grep` result for the selection in `edc view`. |
@@ -1065,6 +1066,8 @@ Type to filter the list. The top line shows the number of matches and candidates
 | `Tab` | Show or hide the preview of the selection. |
 
 The preview shows the mode, the size, and the age of the selection. For a regular file, it shows the lines in the first 64 KiB. A file with a NUL byte shows as binary. For a directory, it shows the first 200 names, and for a symlink, its target. The preview does not open a FIFO, a socket, or a device file, because a read can block or change the device. If the terminal is 120 columns or wider, the preview is on the right. Otherwise it is below the list.
+
+The scope line below the query shows the three scopes. The name scope filters the paths that `edc find` read. The text scope searches the file contents for the query, with the engine of `edc grep --code`. A query in lower case ignores case. The meaning scope ranks code by meaning, with the engine of `edc search --meaning`. The picker does not download the semantic model: without the model, the meaning scope ranks by keywords and the status line says so. The text and meaning scopes search after you stop typing, and they need two letters or more. A row shows the path, the line number, and the line. The preview shows the lines around the match. With the ignore rules off (`ctrl+r`), the text scope also searches hidden files. `edc find` writes only the path in every scope. A pipe on stdin has no files to search, so the picker shows only the name scope.
 
 When the editor or `edc view` exits, the picker comes back. If stdout is not a terminal, `ctrl+o`, `ctrl+v`, `ctrl+f`, and `ctrl+t` do nothing, because the output goes to the command that called `edc find`.
 

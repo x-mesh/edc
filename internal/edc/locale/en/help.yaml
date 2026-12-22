@@ -290,7 +290,7 @@ command:
       - "In a pipe, it writes the bytes unchanged, like cat. -n adds numbers in the form of cat -n. With NO_COLOR, it prints the path line and the content without color."
       - "--mask hides values in a pipe too. It skips input that is not env, json, yaml, toml, or ini and exits with status 1."
   grep:
-    summary: "Filter log lines and piped input, and search exact text"
+    summary: "Filter log lines and piped input by exact text or pattern"
     option:
       code: "search code contents with .gitignore rules"
       paths: "search file paths instead of file contents, with the rules of edc find"
@@ -330,7 +330,7 @@ command:
       - "Every search tells on stderr whether it used, built, or skipped the index, when stderr is a terminal."
       - "In a pipe or with NO_COLOR, the bytes of a line stay unchanged. Exit codes: 0 found, 1 none, 2 error."
   find:
-    summary: "Find files and directories by name, with a picker"
+    summary: "Find files and directories by name, and pick one path"
     option:
       type: "only this type: f file, d directory, l symlink; repeat or join with commas"
       size: "files of N or more (+N or N) or less than N (-N); K, M, G, T are powers of 1024"
@@ -367,7 +367,7 @@ command:
       - "For a Homebrew file, edc names the formula but does not compare the content, because Homebrew keeps no checksum for each file."
       - "On Linux, if the kernel has no inode line in fdinfo, edc can miss processes that opened the file through another name."
   search:
-    summary: "Search file names, exact text, and meaning in one command"
+    summary: "Search by name, exact text, and meaning in one command"
     option:
       name: "search file and directory names, with the rules and the output of edc find"
       text: "search exact text in code, with the rules and the output of edc grep --code"

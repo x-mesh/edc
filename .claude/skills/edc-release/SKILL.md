@@ -47,8 +47,8 @@ Stop and report only when a step cannot continue: a failed check that the PR can
 ## Steps
 
 1. Orient. Run `git-kit context --include=diff,log,precheck,remotes --fetch`.
-   - Work on `develop`. Do not switch to `main`: another worktree (`~/.gk/worktree/edc/main`) holds it, and its dirty tree can stay as it is.
-   - Do not use `git-kit land`. Its last step merges `develop` into the local `main` and fails on that dirty worktree. Use `git-kit pull` and `git-kit push`.
+   - Work on `develop`. Do not switch to `main`: the tag goes on `origin/main` in step 10, so the release needs no local `main`.
+   - Do not use `git-kit land`. Its last step merges `develop` into the local `main`, and `main` changes only through the release PR. Use `git-kit pull` and `git-kit push`.
    - If `develop` has local commits that the release must carry, run `git-kit pull`, then `git-kit push`. The release uses `origin/develop`.
 2. Pick the version. Do not ask the user.
    ```bash
@@ -96,15 +96,15 @@ Stop and report only when a step cannot continue: a failed check that the PR can
    - Fix a blocker in a separate branch from `develop` and open a PR into `develop`. Do not commit to the release PR. Wait for its checks, merge it, then run `git-kit pull`.
    - The head of the release PR moves with `develop`. Run steps 3, 6 (body SHA and PR list) and 7 again.
    - The `reviewer` check keeps the old result until the review of the new head appears. Compare `commit_id` of the last review with the head SHA before you trust the result.
-   - Other people can push to `develop` while you wait. Read `git log <old-head>..origin/develop` after each wait and add what is new to the body.
+   - Other people can push to `develop` while you wait. Read `git-kit log <old-head>..origin/develop` after each wait and add what is new to the body.
 9. Merge the release PR with a merge commit. Never squash: the tag must sit on a merge commit of `main`.
    ```bash
    gh pr merge <n> --merge
    ```
-10. Tag the merge commit. Do not switch branches. Check that the commit subject is `Merge pull request #<n> from x-mesh/develop`.
+10. Tag the merge commit. Do not switch branches. Check that `subject` in the log output is `Merge pull request #<n> from x-mesh/develop`.
     ```bash
     git fetch origin --tags
-    git log -1 --format=%s origin/main
+    GK_AGENT=1 git-kit log -n 1 origin/main
     git tag -a v<version> -m "edc v<version>" "$(git rev-parse origin/main)"
     git push origin v<version>
     ```

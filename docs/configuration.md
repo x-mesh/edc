@@ -238,4 +238,4 @@ edc agents check                # exit 1 when a block is missing, old, or edited
 
 Without `--local` or `--file PATH`, edc uses the global files. If the directory of an agent does not exist, edc skips its file. With `--local`, edc skips `CLAUDE.md` when it contains the line `@AGENTS.md`, because Claude Code then reads the block from `AGENTS.md`. `install` changes only the text between the `edc:agents` markers. It refuses a file with broken or repeated markers. Use `--dry-run` to see the change before edc writes it.
 
-When edc adds a section to the block, the block gets a new version. `edc agents check` reports a block of an older version as drift, for example `v2, want v3`. Run `edc agents install` to update it.
+When edc adds a section to the block, the block gets a new version. `edc agents check` reports a block of an older version as drift, for example `v3, want v4`. Run `edc agents install` to update it.

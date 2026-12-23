@@ -2,7 +2,10 @@ package edc
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,6 +27,23 @@ func agentsRead(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// agents_block.md를 바꾸면 이 시험이 실패한다. agentsBlockVersion을 올린 뒤 아래 버전과 해시를 함께 바꾼다.
+// 버전을 올리지 않으면 check가 새 블록과 예전 블록을 구분하지 못하고 "the block was edited"로 알린다.
+func TestAgentsBlockVersionChangesWithContent(t *testing.T) {
+	const (
+		version = 4
+		sum     = "d5b06c7dc431cb910e0dbcc2fcf79b53f0aaab5f7ca132e6afb10a9dd3e3b94c"
+	)
+	digest := sha256.Sum256([]byte(agentsBlockBody))
+	got := hex.EncodeToString(digest[:])
+	if got != sum && agentsBlockVersion == version {
+		t.Fatalf("agents_block.md changed (sha256 %s) but agentsBlockVersion is still %d: raise the version, then update this test", got, version)
+	}
+	if got != sum || agentsBlockVersion != version {
+		t.Fatalf("this test pins version %d to sha256 %s; the code has version %d and sha256 %s", version, sum, agentsBlockVersion, got)
+	}
 }
 
 func TestAgentsInstallKeepsTextOutsideTheBlock(t *testing.T) {
@@ -48,13 +68,13 @@ func TestAgentsInstallKeepsTextOutsideTheBlock(t *testing.T) {
 		t.Fatalf("check: code = %d, stdout = %q", code, stdout)
 	}
 
-	old := strings.Replace(agentsBlock(), agentsBeginPrefix+"3 ", agentsBeginPrefix+"9 ", 1)
+	old := strings.Replace(agentsBlock(), agentsBeginPrefix+fmt.Sprint(agentsBlockVersion)+" ", agentsBeginPrefix+"9 ", 1)
 	old = strings.Replace(old, "## Search, diagnosis and session analysis (edc)", "## old text", 1)
 	if err := os.WriteFile(path, []byte("before\n"+old+"after\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, stdout, _ := agentsRun(t, "check", "--file", path)
-	if code != 1 || !strings.HasPrefix(stdout, "drift\t") || !strings.Contains(stdout, "v9, want v3") || !strings.Contains(stdout, "edc agents install --file") {
+	if code != 1 || !strings.HasPrefix(stdout, "drift\t") || !strings.Contains(stdout, fmt.Sprintf("v9, want v%d", agentsBlockVersion)) || !strings.Contains(stdout, "edc agents install --file") {
 		t.Fatalf("drift check: code = %d, stdout = %q", code, stdout)
 	}
 	if code, stdout, _ := agentsRun(t, "install", "--file", path); code != 0 || !strings.HasPrefix(stdout, "updated\t") {
@@ -67,12 +87,12 @@ func TestAgentsInstallKeepsTextOutsideTheBlock(t *testing.T) {
 
 func TestAgentsBlockDescribesAIHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "AGENTS.md")
-	old := strings.Replace(agentsBlock(), agentsBeginPrefix+"3 ", agentsBeginPrefix+"2 ", 1)
+	old := strings.Replace(agentsBlock(), agentsBeginPrefix+fmt.Sprint(agentsBlockVersion)+" ", agentsBeginPrefix+"2 ", 1)
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, stdout, _ := agentsRun(t, "check", "--file", path)
-	if code != 1 || !strings.HasPrefix(stdout, "drift\t") || !strings.Contains(stdout, "v2, want v3") {
+	if code != 1 || !strings.HasPrefix(stdout, "drift\t") || !strings.Contains(stdout, fmt.Sprintf("v2, want v%d", agentsBlockVersion)) {
 		t.Fatalf("text check: code = %d, stdout = %q", code, stdout)
 	}
 	code, stdout, _ = agentsRun(t, "check", "--json", "--file", path)
@@ -86,7 +106,7 @@ func TestAgentsBlockDescribesAIHistory(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
 		t.Fatalf("json: %v: %q", err, stdout)
 	}
-	if code != 1 || len(report.Files) != 1 || report.Files[0].State != "drift" || report.Files[0].Have != 2 || report.Files[0].Want != 3 {
+	if code != 1 || len(report.Files) != 1 || report.Files[0].State != "drift" || report.Files[0].Have != 2 || report.Files[0].Want != agentsBlockVersion {
 		t.Fatalf("json check: code = %d, report = %+v", code, report)
 	}
 	block := agentsBlock()
@@ -143,7 +163,7 @@ func TestAgentsWritesThroughSymlinkAndRefusesBadVersion(t *testing.T) {
 	}
 
 	bad := filepath.Join(dir, "bad.md")
-	text := strings.Replace(agentsBlock(), agentsBeginPrefix+"3 ", agentsBeginPrefix+"x ", 1)
+	text := strings.Replace(agentsBlock(), agentsBeginPrefix+fmt.Sprint(agentsBlockVersion)+" ", agentsBeginPrefix+"x ", 1)
 	if err := os.WriteFile(bad, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}

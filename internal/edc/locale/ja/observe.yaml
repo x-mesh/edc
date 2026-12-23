@@ -227,6 +227,14 @@ observe:
     summary: "%d 回測定: pass %d、warn %d、fail %d・%s"
     latency_summary: "遅延 min/avg/p95/max %d/%d/%d/%dms・最長連続失敗 %s"
 
+  dns_lookup:
+    one_resolver: "lookup に指定できる --resolver は 1 つです。複数のサーバーは edc dns compare で比較します"
+    missing: "システムの応答に %s なし、DNS サーバー %s の応答"
+    system_failed: "%s · DNS サーバー %s の応答: %s"
+    server_failed: "DNS サーバー %s、%s: %s"
+    server_empty: "DNS サーバー %s に %s の A、AAAA レコードがありません"
+    server: "DNS サーバー %s"
+
   dns_compare:
     resolver_ip: "resolver は IP アドレスを指定してください: %s"
     summary: "resolver %d 件を比較、一致=%t"

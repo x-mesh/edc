@@ -18,22 +18,6 @@ import (
 	"time"
 )
 
-func probeDNS(ctx context.Context, name string) Result {
-	started := time.Now()
-	addresses, err := net.DefaultResolver.LookupHost(ctx, name)
-	if err != nil {
-		return resultFromError("dns.lookup", started, "dns", err)
-	}
-	sort.Strings(addresses)
-	cname, _ := net.DefaultResolver.LookupCNAME(ctx, name)
-	return Result{
-		Probe: "dns.lookup", Status: StatusPass, StartedAt: started.UTC(),
-		DurationMS: time.Since(started).Milliseconds(),
-		Summary:    fmt.Sprintf("%s → %s", name, strings.Join(addresses, ", ")),
-		Metrics:    map[string]interface{}{"name": name, "addresses": addresses, "cname": cname},
-	}
-}
-
 func probeTCP(ctx context.Context, address string) Result {
 	return probeTCPInspect(ctx, address, nil)
 }

@@ -228,4 +228,4 @@ edc agents check                # 블록이 없거나 예전 것이거나 고쳐
 
 `--local`이나 `--file PATH`가 없으면 전역 파일을 씁니다. 에이전트의 디렉터리가 없으면 그 파일은 건너뜁니다. `--local`에서 `CLAUDE.md`에 `@AGENTS.md` 줄이 있으면, Claude Code가 `AGENTS.md`에서 블록을 읽으므로 `CLAUDE.md`는 건너뜁니다. `install`은 `edc:agents` 표시 사이의 글만 바꾸며, 표시가 깨졌거나 여러 개인 파일은 거부합니다. 쓰기 전에 바뀔 내용을 보려면 `--dry-run`을 붙입니다.
 
-edc가 블록에 절을 더하면 블록 버전이 올라갑니다. `edc agents check`는 예전 버전의 블록을 drift로 보고합니다(예: `v2, want v3`). `edc agents install`을 실행하면 갱신됩니다.
+edc가 블록에 절을 더하면 블록 버전이 올라갑니다. `edc agents check`는 예전 버전의 블록을 drift로 보고합니다(예: `v3, want v4`). `edc agents install`을 실행하면 갱신됩니다.

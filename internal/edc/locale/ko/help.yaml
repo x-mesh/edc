@@ -37,14 +37,15 @@ command:
   dns:
     summary: "이름 조회와 resolver 설정"
     sub:
-      lookup: "시스템 resolver가 돌려주는 주소"
+      lookup: "이름의 IPv4와 IPv6 주소"
       compare: "시스템 DNS를 1.1.1.1이나 --resolver와 비교"
       config: "이 host의 resolver 설정"
     option:
-      resolver: "비교할 DNS 서버; 여러 번 지정할 수 있습니다"
+      resolver: "lookup은 이 DNS 서버에 묻고, compare는 이 서버와 비교합니다. compare에는 여러 번 지정할 수 있습니다"
     notes:
       - "lookup은 주소를, compare는 system DNS와 다른 resolver를 비교합니다."
       - "compare는 --resolver가 없으면 1.1.1.1을 사용합니다."
+      - "시스템 답에 IPv4나 IPv6가 없으면 lookup은 이 host에 설정된 DNS 서버에도 묻습니다."
   tcp:
     summary: "TCP 연결 확인"
     option:

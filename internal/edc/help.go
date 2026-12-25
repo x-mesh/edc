@@ -134,7 +134,7 @@ var commandDocs = []commandDoc{
 	},
 	{
 		name: "dns", group: "diagnose",
-		usage:      []string{"edc dns lookup [options] <host>", "edc dns compare [--resolver IP] [options] <host>", "edc dns config [options]"},
+		usage:      []string{"edc dns lookup [--resolver IP] [options] <host>", "edc dns compare [--resolver IP] [options] <host>", "edc dns config [options]"},
 		options:    []optionDoc{{"--resolver IP[:port]", "command.dns.option.resolver"}},
 		usesCommon: true,
 		subcommands: []subcommandDoc{
@@ -144,6 +144,7 @@ var commandDocs = []commandDoc{
 		},
 		examples: []string{
 			"edc dns lookup example.com",
+			"edc dns lookup --resolver 8.8.8.8 example.com",
 			"edc dns compare --resolver 1.1.1.1 example.com",
 			"edc dns config",
 		},

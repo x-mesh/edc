@@ -259,3 +259,21 @@ func TestSearchMeaningUsesTheModelWhenInstalled(t *testing.T) {
 		t.Fatalf("code %d method %q results %d stderr %q", code, output.Method, len(output.Results), stderr)
 	}
 }
+
+type searchFullWriter struct{}
+
+func (searchFullWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+// 결과를 다 쓰지 못했으면 찾았더라도 성공이 아니다.
+func TestSearchTextReportsAFailedWrite(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("needle\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--text", "needle", root}, {"--text", "-m", "5", "needle", root}} {
+		var stderr strings.Builder
+		if code := runSearchWithInput(args, strings.NewReader(""), false, searchFullWriter{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "no space left") {
+			t.Errorf("%v: code %d stderr %q", args, code, stderr.String())
+		}
+	}
+}

@@ -3,6 +3,7 @@ package edc
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -109,9 +110,40 @@ type grepCodeWalk struct {
 // 디렉터리를 읽는 goroutine이 CPU 수보다 넉넉하도록 몇 배로 둔다.
 const grepCodeWalkSpawnPerCPU = 4
 
+// grepCodeReadEntries는 stop을 볼 때 디렉터리에서 한 번에 읽는 항목 수다.
+const grepCodeReadEntries = 1024
+
 type grepCodeWalkResult struct {
 	files, problems []string
 	ignored, hidden int
+}
+
+// grepReadDir는 os.ReadDir처럼 이름 순서로 읽되, stop이 켜지면 남은 항목을 읽지 않고 빈 목록을 돌려준다. 항목이 수십만 개인
+// 디렉터리는 목록을 읽는 데만 몇 초가 걸린다.
+func grepReadDir(path string, stop func() bool) ([]os.DirEntry, error) {
+	if stop == nil {
+		return os.ReadDir(path)
+	}
+	directory, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	var entries []os.DirEntry
+	for {
+		part, err := directory.ReadDir(grepCodeReadEntries)
+		entries = append(entries, part...)
+		if err != nil {
+			slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+			if err == io.EOF {
+				err = nil
+			}
+			return entries, err
+		}
+		if stop() {
+			return nil, nil
+		}
+	}
 }
 
 // dir는 path 아래를 훑는다. parts는 제외 규칙의 기준에서 본 경로 조각이다.
@@ -120,7 +152,7 @@ func (walk *grepCodeWalk) dir(path string, parts []string, patterns []gitignore.
 	if walk.options.stop != nil && walk.options.stop() {
 		return result
 	}
-	entries, err := os.ReadDir(path)
+	entries, err := grepReadDir(path, walk.options.stop)
 	if err != nil {
 		result.problems = append(result.problems, fmt.Sprintf("%s: %v", path, err))
 	}
@@ -145,6 +177,9 @@ func (walk *grepCodeWalk) dir(path string, parts []string, patterns []gitignore.
 	var items []item
 	var group sync.WaitGroup
 	for _, entry := range entries {
+		if walk.options.stop != nil && walk.options.stop() {
+			break
+		}
 		name := entry.Name()
 		if name == ".git" {
 			continue

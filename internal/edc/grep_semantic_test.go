@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -48,7 +49,7 @@ func TestGrepSearchOptionsAndJSONOutput(t *testing.T) {
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
 			vectors[i] = make([]float32, grepSemanticDimensions)
@@ -91,7 +92,7 @@ func TestGrepSearchInitAndFilesUseQueryChunkBoundaries(t *testing.T) {
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticStubInstalled(t)
 	var calls int
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		calls++
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
@@ -140,7 +141,7 @@ func TestGrepSearchJSONSanitizesControlCharacterPaths(t *testing.T) {
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
 			vectors[i] = make([]float32, grepSemanticDimensions)
@@ -172,7 +173,7 @@ func TestGrepSearchKeepsSnippetLines(t *testing.T) {
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
 			vectors[i] = make([]float32, grepSemanticDimensions)
@@ -235,7 +236,7 @@ func TestGrepSemanticMultipleScopesLifecycleWarmAndCorruptRebuild(t *testing.T) 
 	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
 	var calls, queries int
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		calls++
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
@@ -308,7 +309,7 @@ func TestGrepSemanticMultipleScopesConcurrentNoDeadlock(t *testing.T) {
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
 			vectors[i] = make([]float32, grepSemanticDimensions)
@@ -479,7 +480,7 @@ func TestGrepAskSemanticMultiPathAutomaticallyBuildsIndex(t *testing.T) {
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
 			vectors[i] = make([]float32, grepSemanticDimensions)
@@ -529,7 +530,7 @@ func TestGrepSemanticOutputMarksIncompleteAndSkippedFiles(t *testing.T) {
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticStubInstalled(t)
 	grepSemanticCacheRoot = t.TempDir()
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
 			vectors[i] = make([]float32, grepSemanticDimensions)
@@ -604,7 +605,7 @@ func TestGrepSemanticLifecycleAndIncrementalUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls [][]string
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		calls = append(calls, append([]string(nil), texts...))
 		out := make([][]float32, len(texts))
 		for i := range out {
@@ -653,7 +654,7 @@ func TestGrepSemanticLifecycleAndIncrementalUpdates(t *testing.T) {
 	if err := os.WriteFile(file, []byte("package app\nfunc Changed() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	grepSemanticEncode = func([]string, io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func([]string, io.Writer, func() bool) (grepSemanticEncoded, error) {
 		return grepSemanticEncoded{}, errors.New("backend failed")
 	}
 	code, _, errout = searchCommand(t, "", "token", root)
@@ -715,7 +716,7 @@ func TestGrepSemanticRequiresInitializationWithoutWritingCache(t *testing.T) {
 func TestGrepSemanticRejectsModelRevisionChanges(t *testing.T) {
 	oldEncode := grepSemanticEncode
 	defer func() { grepSemanticEncode = oldEncode }()
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		out := make([][]float32, len(texts))
 		for i := range out {
 			out[i] = make([]float32, 384)
@@ -769,7 +770,7 @@ func TestGrepSemanticDoesNotSaveWhenFilesChangeDuringEmbedding(t *testing.T) {
 	if err := os.WriteFile(file, []byte("package x\nfunc Old() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		if err := os.WriteFile(file, []byte("package x\nfunc New() {}\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -817,7 +818,7 @@ func TestGrepSemanticReusesUnchangedChunksWhenLinesMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls [][]string
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		calls = append(calls, append([]string(nil), texts...))
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
@@ -856,7 +857,7 @@ func TestGrepSemanticSkipsRecollectWhenNothingWasEmbedded(t *testing.T) {
 		t.Fatal(err)
 	}
 	searching := false
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		if searching {
 			if err := os.WriteFile(path, []byte("package p\nfunc Changed() {}\n"), 0600); err != nil {
 				t.Fatal(err)
@@ -901,7 +902,7 @@ func TestGrepSemanticFilesListsIndexedChunks(t *testing.T) {
 	grepSemanticCacheRoot = t.TempDir()
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticStubInstalled(t)
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
 			vectors[i] = make([]float32, 384)
@@ -997,5 +998,60 @@ func TestGrepSemanticRejectsGobIndex(t *testing.T) {
 	}
 	if _, err := grepSemanticRead(path, root); err == nil || !strings.Contains(err.Error(), "edc search index init") {
 		t.Fatalf("old format accepted or missing instruction: %v", err)
+	}
+}
+
+// 임베딩하다가 멈추면 끝낸 벡터를 저장하고, 다음 검색은 남은 것만 임베딩한다. 파일을 읽다가 멈추면 색인을 건드리지 않는다.
+func TestSearchMeaningStopKeepsFinishedVectors(t *testing.T) {
+	oldEnsure, oldEncode, oldCache := grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
+	defer func() { grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldEnsure, oldEncode, oldCache }()
+	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticCacheRoot = t.TempDir()
+	root := t.TempDir()
+	const files = 6
+	for i := range files {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("f%d.txt", i)), []byte(fmt.Sprintf("content %d\n", i)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// finish는 멈추기 전에 끝내는 벡터 수다. 음수면 모두 끝낸다. 실제 인코더처럼 짧은 질의는 마지막에 끝난다.
+	finish, encoded, stopped := 2, 0, false
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
+		encoded = len(texts)
+		vectors := make([][]float32, len(texts))
+		for i := range vectors {
+			if finish >= 0 && (i == 0 || i > finish) {
+				continue
+			}
+			vectors[i] = make([]float32, grepSemanticDimensions)
+			vectors[i][0] = 1
+		}
+		if finish >= 0 {
+			stopped = true
+			return grepSemanticEncoded{Revision: "stop", Vectors: vectors}, errGrepSearchStopped
+		}
+		return grepSemanticEncoded{Revision: "stop", Vectors: vectors}, nil
+	}
+	search := func(stop func() bool) searchMeaningResult {
+		return searchMeaning(searchOptions{query: "content", limit: 100, paths: []string{root}, stop: stop}, false, nil, false, io.Discard)
+	}
+	halted := search(func() bool { return stopped })
+	if halted.complete || halted.failed || halted.code != 0 || len(halted.results) != 0 || encoded != files+1 {
+		t.Fatalf("stopped while embedding: %+v, encoded %d", halted, encoded)
+	}
+	finish = -1
+	if whole := search(func() bool { return false }); !whole.complete || len(whole.results) != files || encoded != files-2+1 {
+		t.Fatalf("after a stop: complete %t, %d results, encoded %d", whole.complete, len(whole.results), encoded)
+	}
+	for _, allowed := range []int{0, 1, 3, 5, 9, 12} {
+		calls := 0
+		encoded = 0
+		if early := search(func() bool { calls++; return calls > allowed }); early.complete || early.failed || len(early.results) != 0 || encoded != 0 {
+			t.Fatalf("stopped after %d checks: %+v, encoded %d", allowed, early, encoded)
+		}
+	}
+	encoded = 0
+	if again := search(nil); !again.complete || len(again.results) != files || encoded != 1 {
+		t.Fatalf("a stopped read changed the index: %d results, encoded %d", len(again.results), encoded)
 	}
 }

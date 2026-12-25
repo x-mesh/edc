@@ -946,3 +946,46 @@ func TestFindScopeTimeLimitAppliesToTextOnly(t *testing.T) {
 		}
 	}
 }
+
+// 화면의 stop은 파일 읽기와 임베딩까지 닿는다. 닿지 않으면 새 질의가 앞 검색이 끝날 때까지 기다린다.
+func TestFindScopeMeaningSearchStopsWhenAsked(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\n// ValidateToken checks the token.\nfunc ValidateToken() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldInstalled, oldEnsure, oldEncode, oldCache := grepSemanticInstalled, grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot
+	t.Cleanup(func() {
+		grepSemanticInstalled, grepSemanticEnsure, grepSemanticEncode, grepSemanticCacheRoot = oldInstalled, oldEnsure, oldEncode, oldCache
+	})
+	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
+	grepSemanticCacheRoot = t.TempDir()
+	halted, encoding := false, false
+	grepSemanticEncode = func(texts []string, _ io.Writer, stop func() bool) (grepSemanticEncoded, error) {
+		encoding = true
+		// 임베딩하는 사이에 새 질의가 온 상황이다.
+		halted = true
+		if stop == nil || !stop() {
+			t.Error("the encoder did not see the stop of the picker")
+		}
+		return grepSemanticEncoded{Revision: "stop", Vectors: make([][]float32, len(texts))}, errGrepSearchStopped
+	}
+	search := func() findScopeResult {
+		return findScopeSearchHost(findScopeRequest{scope: findScopeMeaning, query: "ValidateToken", paths: []string{root}, stop: func() bool { return halted }})
+	}
+	for _, installed := range []bool{false, true} {
+		grepSemanticInstalled = func() bool { return installed }
+		halted, encoding = true, false
+		if stopped := search(); len(stopped.hits) != 0 || encoding {
+			t.Fatalf("installed %t: a stopped search returned %+v, encoded %t", installed, stopped, encoding)
+		}
+	}
+	halted, encoding = false, false
+	if stopped := search(); len(stopped.hits) != 0 || !encoding {
+		t.Fatalf("stopped while embedding: %+v, encoded %t", stopped, encoding)
+	}
+	grepSemanticInstalled = func() bool { return false }
+	halted = false
+	if whole := search(); len(whole.hits) != 1 {
+		t.Fatalf("a live stop changed the result: %+v", whole)
+	}
+}

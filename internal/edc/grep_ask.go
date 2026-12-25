@@ -514,10 +514,15 @@ func searchMeaning(options searchOptions, keyword bool, input io.Reader, termina
 		return outcome
 	}
 	var all []grepAskResult
-	query := &grepSemanticQuery{text: options.query}
+	query := &grepSemanticQuery{text: options.query, stop: options.stop}
 	for _, scope := range scopes {
-		askOptions := grepOptions{pattern: options.query, askMode: true, semantic: !keyword, askLimit: options.limit}
+		askOptions := grepOptions{pattern: options.query, askMode: true, semantic: !keyword, askLimit: options.limit, stop: options.stop}
 		chunks, skippedCount, problems := grepAskCollect([]string{scope.path}, askOptions)
+		// 멈춘 수집은 파일 일부만 담는다. 그대로 색인과 맞추면 빠진 파일의 벡터를 지우므로 여기서 끝낸다.
+		if options.stop != nil && options.stop() {
+			outcome.complete = false
+			return outcome
+		}
 		outcome.skipped += skippedCount
 		if len(problems) > 0 {
 			outcome.complete = false
@@ -531,6 +536,10 @@ func searchMeaning(options searchOptions, keyword bool, input io.Reader, termina
 			continue
 		}
 		results, rankErr := grepSemanticRankAuto(scope.path, askOptions, chunks, query, stderr)
+		if errors.Is(rankErr, errGrepSearchStopped) {
+			outcome.complete = false
+			return outcome
+		}
 		if rankErr != nil {
 			outcome.complete, outcome.failed = false, true
 			fmt.Fprintln(stderr, T("grep.failed", rankErr))
@@ -674,6 +683,9 @@ func grepAskCollect(paths []string, options grepOptions) ([]grepAskChunk, int, [
 	skipped := 0
 	scanned := 0
 	for _, path := range targets {
+		if options.stop != nil && options.stop() {
+			return nil, skipped, problems
+		}
 		relative, walked := grepAskWalkedPath(roots, path)
 		if walked && grepAskExcludedPath(relative) {
 			continue

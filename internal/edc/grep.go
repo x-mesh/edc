@@ -93,6 +93,8 @@ type searchOptions struct {
 	name, text, meaning bool
 	hidden, noIgnore    bool
 	regex, ignoreCase   bool
+	// stop이 true를 돌려주면 뜻 검색이 남은 일을 멈춘다. 선택 화면이 새 질의를 받았을 때 쓴다.
+	stop func() bool
 }
 
 const searchUsage = "edc search [--name] [--text] [--meaning] [-m N|--limit N] [--json] <query> [path...]"
@@ -186,7 +188,7 @@ func runSearchWithInput(args []string, input io.Reader, terminal bool, stdout, s
 var errSearchNoQuery = errors.New("search: no query")
 
 // searchPick은 질의 없는 edc search의 선택 화면이다. edc find와 같은 화면을 --text나 --meaning이 고른 범위로 열고,
-// 내용과 뜻 범위에서 고른 것은 경로:줄로 쓴다. 터미널이 아니거나 --json이면 열지 않는다.
+// 범위를 고르지 않았으면 내용 범위에만 쓰는 -E, -i, --hidden도 내용 범위로 연다. 내용과 뜻 범위에서 고른 것은 경로:줄로 쓴다. 터미널이 아니거나 --json이면 열지 않는다.
 func searchPick(options searchOptions, terminal bool, stdout, stderr io.Writer) (int, bool) {
 	if !terminal || options.json || findPicker == nil {
 		return 0, false
@@ -212,7 +214,7 @@ func searchPick(options searchOptions, terminal bool, stdout, stderr io.Writer) 
 	switch {
 	case options.meaning:
 		env.scope = findScopeMeaning
-	case options.text:
+	case options.text, !options.name && (options.regex || options.ignoreCase || options.hidden):
 		env.scope = findScopeText
 	}
 	return findPicker(picked, env)
@@ -554,7 +556,10 @@ func grepCodeSearch(options grepOptions, paths []string, out io.Writer, color, n
 			fmt.Fprintln(stderr, T("grep.failed", fmt.Sprintf("%s: %v", path, err)))
 		}
 	}
-	writer.Flush()
+	if err := writer.Flush(); err != nil {
+		failed = true
+		fmt.Fprintln(stderr, T("grep.failed", err))
+	}
 	return found, failed, scan
 }
 

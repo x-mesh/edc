@@ -178,10 +178,12 @@ func (model findModel) startScope() (tea.Model, tea.Cmd) {
 	cancel, deadline := new(atomic.Bool), model.config.now().Add(findScopeTimeout)
 	model.scopeCancel = cancel
 	now := model.config.now
+	// 뜻 검색에는 시간 한도를 두지 않는다. 첫 검색은 디렉터리를 임베딩하느라 한도보다 오래 걸린다.
+	timed := model.scope == findScopeText
 	request := findScopeRequest{
 		scope: model.scope, query: model.query, paths: model.options.paths, noIgnore: model.options.noIgnore, regex: model.options.regex,
 		hidden: model.config.scopeHidden, ignoreCase: model.config.scopeIgnoreCase,
-		stop: func() bool { return cancel.Load() || now().After(deadline) },
+		stop: func() bool { return cancel.Load() || timed && now().After(deadline) },
 	}
 	return model, func() tea.Msg { return findScopeMsg{generation: generation, result: search(request)} }
 }
@@ -399,7 +401,7 @@ func findScopeSearchHost(request findScopeRequest) findScopeResult {
 	}
 	// 화면은 모델을 내려받지 않는다. 설치되어 있을 때만 모델을 쓰고, 없으면 키워드 순위로 찾는다.
 	keyword := !grepSemanticInstalled()
-	outcome := searchMeaning(searchOptions{query: request.query, paths: paths, limit: findScopeMeaningTop}, keyword, nil, false, io.Discard)
+	outcome := searchMeaning(searchOptions{query: request.query, paths: paths, limit: findScopeMeaningTop, stop: request.stop}, keyword, nil, false, io.Discard)
 	result := findScopeResult{total: len(outcome.results)}
 	var notes []string
 	if keyword {

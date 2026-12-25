@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -492,5 +493,28 @@ func TestGrepCodeWalkBoundsGoroutines(t *testing.T) {
 	// 탐색을 부른 이 goroutine도 스택에 탐색 함수가 있으므로 하나를 더한다.
 	if limit := int64(1 + runtime.GOMAXPROCS(0)*grepCodeWalkSpawnPerCPU); peak.Load() > limit {
 		t.Fatalf("walk ran %d goroutines, limit %d", peak.Load(), limit)
+	}
+}
+
+// 디렉터리 하나에 항목이 많아도 stop이 켜지면 나머지를 읽지 않는다.
+func TestGrepCodeWalkStopsInsideALargeDirectory(t *testing.T) {
+	root := t.TempDir()
+	const count = 3 * grepCodeReadEntries
+	for i := range count {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("f%05d", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, allowed := range []int64{1, 2, 10} {
+		var calls atomic.Int64
+		files, _, problems := grepCodeTargets([]string{root}, grepOptions{stop: func() bool { return calls.Add(1) > allowed }})
+		if len(files) > int(allowed) || len(problems) != 0 {
+			t.Fatalf("allowed %d: %d files, problems %v", allowed, len(files), problems)
+		}
+	}
+	files, _, problems := grepCodeTargets([]string{root}, grepOptions{stop: func() bool { return false }})
+	whole, _, _ := grepCodeTargets([]string{root}, grepOptions{})
+	if len(whole) != count || !slices.Equal(files, whole) || len(problems) != 0 {
+		t.Fatalf("live stop changed the result: %d and %d files, problems %v", len(files), len(whole), problems)
 	}
 }

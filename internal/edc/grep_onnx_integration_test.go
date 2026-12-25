@@ -123,7 +123,7 @@ func TestGrepNativeModelInstallAndSearch(t *testing.T) {
 	if code := runSearchWithInput([]string{"index", "init", "--yes", root}, strings.NewReader(""), false, &stdout, &stderr); code != 0 || requests.Load() != 3 {
 		t.Fatalf("init=%d calls=%d out=%s err=%s", code, requests.Load(), stdout.String(), stderr.String())
 	}
-	encoded, err := grepSemanticNative([]string{"hello world", "a considerably longer sentence to test reordered batches and padding", "hello world"}, io.Discard)
+	encoded, err := grepSemanticNative([]string{"hello world", "a considerably longer sentence to test reordered batches and padding", "hello world"}, io.Discard, nil)
 	if err != nil || len(encoded.Vectors) != 3 {
 		t.Fatalf("native encoding: %v", err)
 	}

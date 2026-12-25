@@ -657,7 +657,18 @@ func TestSearchWithoutAQueryOpensThePickerOnATerminal(t *testing.T) {
 	for _, test := range []struct {
 		args  []string
 		scope findScope
-	}{{nil, findScopeName}, {[]string{"--text"}, findScopeText}, {[]string{"--meaning"}, findScopeMeaning}} {
+	}{
+		{nil, findScopeName},
+		{[]string{"--text"}, findScopeText},
+		{[]string{"--meaning"}, findScopeMeaning},
+		// -E, -i, --hidden은 내용 범위의 옵션이므로 내용 범위로 연다. 직접 고른 범위가 앞선다.
+		{[]string{"-E"}, findScopeText},
+		{[]string{"-i"}, findScopeText},
+		{[]string{"--hidden"}, findScopeText},
+		{[]string{"--no-ignore"}, findScopeName},
+		{[]string{"--name", "-E"}, findScopeName},
+		{[]string{"--meaning", "--hidden"}, findScopeMeaning},
+	} {
 		seen = nil
 		if code := runSearchWithInput(test.args, strings.NewReader(""), true, &out, &errout); code != 0 || len(seen) != 1 || seen[0].scope != test.scope || !seen[0].lineChoice {
 			t.Fatalf("%v: code %d env %+v", test.args, code, seen)
@@ -829,6 +840,18 @@ func TestFindScopeMeaningSearchReportsItsState(t *testing.T) {
 	if len(found.hits) != 1 || found.hits[0].path != "a.go" || found.hits[0].line == 0 || found.note != T("find.picker.scope_keyword") {
 		t.Fatalf("keyword: %+v", found)
 	}
+	if err := os.Mkdir("big", 0700); err != nil {
+		t.Fatal(err)
+	}
+	half := strings.Repeat("x\n", grepAskMaxChunks/2*grepAskChunkLines)
+	for _, name := range []string{"1.txt", "2.txt", "3.txt"} {
+		if err := os.WriteFile(filepath.Join("big", name), []byte(half), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if big := findScopeSearchHost(findScopeRequest{scope: findScopeMeaning, query: "missing", paths: []string{"big"}}); big.note != T("find.picker.scope_keyword")+" · "+T("grep.ask.budget") {
+		t.Fatalf("budget note: %q", big.note)
+	}
 	if long := findScopeSearchHost(findScopeRequest{scope: findScopeMeaning, query: strings.Repeat("term ", 33), paths: []string{"."}}); len(long.hits) != 0 || long.note != T("grep.ask.query_limit") {
 		t.Fatalf("long query: %+v", long)
 	}
@@ -885,5 +908,41 @@ func TestLoadFindPreviewAtReportsAMatchPastTheReadLimit(t *testing.T) {
 	preview = loadFindPreviewAt(long, 3, 3, findTestNow)
 	if len(preview.lines) != 3 || len(preview.lines[1]) > findScopePreviewLine+16 || !strings.HasSuffix(preview.lines[2], "third") || preview.hitFrom != 2 {
 		t.Fatalf("lines %d second %d bytes hit %d", len(preview.lines), len(preview.lines[1]), preview.hitFrom)
+	}
+}
+
+// 시간 한도는 내용 범위에만 있다. 뜻 범위의 첫 검색은 색인을 만드느라 한도보다 오래 걸리므로, 새 질의가 올 때만 멈춘다.
+func TestFindScopeTimeLimitAppliesToTextOnly(t *testing.T) {
+	for _, test := range []struct {
+		keys  int
+		scope findScope
+		timed bool
+	}{{1, findScopeText, true}, {2, findScopeMeaning, false}} {
+		var requests []findScopeRequest
+		now := findTestNow
+		model := testFindModel(false)
+		model.config.now = func() time.Time { return now }
+		model = findScopeStub(model, &requests)
+		model = findType(t, model, "ab")
+		var cmd tea.Cmd
+		for range test.keys {
+			model, cmd = findKey(t, model, tea.KeyRight)
+			if model.scope != test.scope {
+				model, _ = findUpdate(t, model, cmd())
+			}
+		}
+		cmd()
+		request := requests[len(requests)-1]
+		if request.scope != test.scope || request.stop() {
+			t.Fatalf("scope %d stopped at the start: %+v", test.scope, request)
+		}
+		now = now.Add(findScopeTimeout + time.Second)
+		if request.stop() != test.timed {
+			t.Fatalf("scope %d past the limit: stop %t", test.scope, request.stop())
+		}
+		findUpdate(t, model, tea.KeyPressMsg{Code: 'c', Text: "c"})
+		if !request.stop() {
+			t.Fatalf("scope %d: a new query did not stop the search", test.scope)
+		}
 	}
 }

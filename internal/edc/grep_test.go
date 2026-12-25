@@ -58,7 +58,7 @@ func grepSemanticTestSetup(t *testing.T) {
 	grepSemanticInstalled = func() bool { return true }
 	grepSemanticEnsure = func(io.Reader, bool, bool, io.Writer) error { return nil }
 	grepSemanticCacheRoot = t.TempDir()
-	grepSemanticEncode = func(texts []string, _ io.Writer) (grepSemanticEncoded, error) {
+	grepSemanticEncode = func(texts []string, _ io.Writer, _ func() bool) (grepSemanticEncoded, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
 			vectors[i] = make([]float32, grepSemanticDimensions)

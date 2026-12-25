@@ -41,7 +41,11 @@ type grepSemanticEncoded struct {
 
 var grepSemanticEncode = grepSemanticNative
 
-func grepSemanticNative(texts []string, progress io.Writer) (grepSemanticEncoded, error) {
+// errGrepSearchStopped는 stop이 켜져 뜻 검색을 멈췄다는 뜻이다.
+var errGrepSearchStopped = errors.New("search stopped")
+
+// grepSemanticNative는 stop이 켜지면 끝낸 벡터와 errGrepSearchStopped를 함께 돌려준다. 끝내지 못한 벡터는 nil이다.
+func grepSemanticNative(texts []string, progress io.Writer, stop func() bool) (grepSemanticEncoded, error) {
 	dir, err := grepModelDir()
 	if err != nil {
 		return grepSemanticEncoded{}, err
@@ -79,9 +83,12 @@ func grepSemanticNative(texts []string, progress io.Writer) (grepSemanticEncoded
 		items[i] = tokenizedText{index: i, ids: tokenizer.encode(text)}
 	}
 	sort.SliceStable(items, func(i, j int) bool { return len(items[i].ids) > len(items[j].ids) })
-	vectors := make([][]float32, len(texts))
+	result := grepSemanticEncoded{Revision: grepMiniLMRevision + ":onnx-" + grepRuntimeVersion + ":wordpiece-v1:chunk-content-v1", Vectors: make([][]float32, len(texts))}
 	lastProgress := time.Now()
 	for start := 0; start < len(items); start += 32 {
+		if stop != nil && stop() {
+			return result, errGrepSearchStopped
+		}
 		end := min(len(items), start+32)
 		batch := make([][]int64, 0, end-start)
 		for _, item := range items[start:end] {
@@ -92,14 +99,14 @@ func grepSemanticNative(texts []string, progress io.Writer) (grepSemanticEncoded
 			return grepSemanticEncoded{}, fmt.Errorf("%s: %w", T("grep.semantic.backend_error"), err)
 		}
 		for i, vector := range encoded {
-			vectors[items[start+i].index] = vector
+			result.Vectors[items[start+i].index] = vector
 		}
 		if end < len(items) && time.Since(lastProgress) >= 5*time.Second {
 			fmt.Fprintln(progress, T("grep.model.embedding_progress", end, len(items)))
 			lastProgress = time.Now()
 		}
 	}
-	return grepSemanticEncoded{Revision: grepMiniLMRevision + ":onnx-" + grepRuntimeVersion + ":wordpiece-v1:chunk-content-v1", Vectors: vectors}, nil
+	return result, nil
 }
 
 func grepSemanticRoot(paths []string) (string, error) {
@@ -346,8 +353,11 @@ type grepSemanticQuery struct {
 	text     string
 	vector   []float32
 	revision string
+	stop     func() bool
 }
 
+// grepSemanticSync는 색인에 없는 청크를 임베딩한다. 도중에 멈추면 끝낸 벡터를 index에 넣고 errGrepSearchStopped를
+// 돌려준다. 버리면 첫 색인을 만드는 동안 질의를 고칠 때마다 처음부터 다시 임베딩한다.
 func grepSemanticSync(root string, chunks []grepAskChunk, index *grepSemanticIndex, query *grepSemanticQuery, progress io.Writer) ([]float32, int, bool, error) {
 	texts := []string{}
 	embedQuery := query != nil && query.text != "" && query.vector == nil
@@ -375,14 +385,21 @@ func grepSemanticSync(root string, chunks []grepAskChunk, index *grepSemanticInd
 	cached := query != nil && query.vector != nil
 	var vectors [][]float32
 	revision := ""
+	var stopped error
 	if len(texts) == 0 && cached {
 		revision = query.revision
 	} else {
 		if len(texts) == 0 {
 			texts = append(texts, "initialize")
 		}
-		encoded, err := grepSemanticEncode(texts, progress)
-		if err != nil {
+		var stop func() bool
+		if query != nil {
+			stop = query.stop
+		}
+		encoded, err := grepSemanticEncode(texts, progress, stop)
+		if errors.Is(err, errGrepSearchStopped) {
+			stopped = err
+		} else if err != nil {
 			return nil, 0, false, err
 		}
 		revision, vectors = encoded.Revision, encoded.Vectors
@@ -397,13 +414,22 @@ func grepSemanticSync(root string, chunks []grepAskChunk, index *grepSemanticInd
 	changed := len(missing) > 0 || len(index.Vectors) != len(active)
 	offset := 0
 	if embedQuery {
-		query.vector, query.revision = vectors[0], revision
+		if vectors[0] != nil {
+			query.vector, query.revision = vectors[0], revision
+		}
 		offset = 1
 	} else if len(missing) == 0 {
 		offset = 1
 	}
+	embedded := 0
 	for i, key := range missing {
-		index.Vectors[key] = vectors[i+offset]
+		if vector := vectors[i+offset]; stopped == nil || vector != nil {
+			index.Vectors[key] = vector
+			embedded++
+		}
+	}
+	if stopped != nil {
+		return nil, embedded, embedded > 0, stopped
 	}
 	for key := range index.Vectors {
 		if !active[key] {
@@ -414,7 +440,7 @@ func grepSemanticSync(root string, chunks []grepAskChunk, index *grepSemanticInd
 	if query != nil {
 		queryVector = query.vector
 	}
-	return queryVector, len(missing), changed, nil
+	return queryVector, embedded, changed, nil
 }
 
 func grepSemanticVerify(root string, chunks []grepAskChunk, options grepOptions) error {
@@ -527,10 +553,20 @@ func grepSemanticPrepareAuto(root string, options grepOptions, chunks []grepAskC
 	}
 	fmt.Fprintln(stderr, T("grep.semantic.loading"))
 	vector, embedded, changed, err := grepSemanticSync(root, chunks, index, query, stderr)
+	if errors.Is(err, errGrepSearchStopped) {
+		if changed {
+			if saveErr := grepSemanticSave(path, index); saveErr != nil {
+				return nil, saveErr
+			}
+		}
+		return nil, err
+	}
 	if err != nil {
 		return nil, err
 	}
 	if embedded > 0 {
+		// 멈춘 대조는 파일이 바뀐 것으로 보인다. 임베딩을 마쳤으므로 끝까지 대조하고 저장한다.
+		options.stop = nil
 		if err := grepSemanticVerify(root, chunks, options); err != nil {
 			return nil, err
 		}

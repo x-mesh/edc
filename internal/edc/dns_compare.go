@@ -50,10 +50,11 @@ func runDNSCompare(args []string, version string) int {
 	bindCommon(set, &options)
 	var resolvers resolverFlags
 	set.Var(&resolvers, "resolver", T("command.dns.option.resolver"))
-	if err := set.Parse(args); err != nil {
+	positional, err := parseInterspersed(set, args)
+	if err != nil {
 		return 2
 	}
-	if set.NArg() != 1 {
+	if len(positional) != 1 {
 		fmt.Fprintln(os.Stderr, T("cli.usage", "edc dns compare [--resolver IP[:port]] [options] <host>"))
 		return 2
 	}
@@ -63,8 +64,9 @@ func runDNSCompare(args []string, version string) int {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
-	result := probeDNSCompare(ctx, set.Arg(0), resolvers)
-	return emit(options, buildReport(version, started, map[string]interface{}{"host": set.Arg(0), "resolvers": []string(resolvers)}, []Result{result}, options.redact))
+	host := positional[0]
+	result := probeDNSCompare(ctx, host, resolvers)
+	return emit(options, buildReport(version, started, map[string]interface{}{"host": host, "resolvers": []string(resolvers)}, []Result{result}, options.redact))
 }
 
 func probeDNSCompare(ctx context.Context, host string, resolvers []string) Result {
@@ -95,7 +97,7 @@ func probeDNSCompare(ctx context.Context, host string, resolvers []string) Resul
 	} else if !matched {
 		status = StatusWarn
 	}
-	summary := T("observe.dns_compare.summary", len(rows), matched)
+	summary := dnsCompareSummary(host, rows, matched)
 	result := Result{Probe: "dns.compare", Status: status, StartedAt: started.UTC(), DurationMS: time.Since(started).Milliseconds(), Summary: summary,
 		Metrics: map[string]interface{}{"rows": rows, "matched": matched}, Evidence: []Evidence{{Label: T("observe.dns_compare.details"), Value: dnsCompareTable(rows)}}}
 	if status == StatusFail {
@@ -186,7 +188,8 @@ func dnsLookupError(err error) (string, string) {
 	if errors.As(err, &dnsError) && dnsError.IsNotFound {
 		return "NXDOMAIN", err.Error()
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	var networkError net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkError) && networkError.Timeout()) {
 		return "timeout", err.Error()
 	}
 	return "error", err.Error()
@@ -201,23 +204,4 @@ func normalizeCNAME(cname, host string) string {
 
 func dnsRowSignature(row dnsCompareRow) string {
 	return row.Status + "|" + strings.Join(row.IPv4, ",") + "|" + strings.Join(row.IPv6, ",") + "|" + row.CNAME
-}
-
-func dnsCompareTable(rows []dnsCompareRow) string {
-	var table strings.Builder
-	for _, row := range rows {
-		ttl := "—"
-		if row.TTLSeconds != nil {
-			ttl = fmt.Sprintf("%ds", *row.TTLSeconds)
-		}
-		fmt.Fprintf(&table, "%s  %s  TTL %s\n", row.Resolver, row.Status, ttl)
-		fmt.Fprintf(&table, "  A %s\n  AAAA %s\n", strings.Join(row.IPv4, ", "), strings.Join(row.IPv6, ", "))
-		if row.CNAME != "" {
-			fmt.Fprintf(&table, "  CNAME %s\n", row.CNAME)
-		}
-		if row.Error != "" && row.Status != "NXDOMAIN" {
-			fmt.Fprintf(&table, "  %s\n", firstLine(row.Error))
-		}
-	}
-	return strings.TrimRight(table.String(), "\n")
 }

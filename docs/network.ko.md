@@ -35,11 +35,11 @@ edc report diff before.json after.json
 
 기본적으로 터미널과 JSON에 실제 IP 주소를 보여줍니다. `--redact`를 주면 `<ip:...>`로 가립니다.
 
-`edc dns lookup`은 시스템 답을 읽습니다. 그 답에 IPv4나 IPv6 주소가 없으면 이 host에 설정된 DNS 서버(macOS는 `scutil --dns`, Linux는 `/etc/resolv.conf`)에도 물어 빠진 주소를 더합니다. IPv4가 빠졌으면 WARN입니다. 이 host의 프로그램은 시스템 답을 쓰므로 접속에 실패할 수 있기 때문입니다. JSON에서는 전체 주소가 `addresses`에, 시스템 답이 `system_addresses`에 있습니다. 더한 주소에는 답한 DNS 서버를 함께 적습니다. `/etc/hosts`나 사내 DNS 영역에 있는 이름이면 그 서버가 다른 host의 주소를 답할 수 있습니다. 점이 없는 이름, `.local` 이름, IP 주소는 시스템 답만 씁니다.
+`edc dns lookup`은 시스템 답을 읽습니다. 그 답에 IPv4나 IPv6 주소가 없으면 이 host에 설정된 DNS 서버(macOS는 `scutil --dns`, Linux는 `/etc/resolv.conf`)에도 물어 빠진 주소를 더합니다. IPv4가 빠졌으면 WARN입니다. 이 host의 프로그램은 시스템 답을 쓰므로 접속에 실패할 수 있기 때문입니다. JSON에서는 전체 주소가 `addresses`에, 시스템 답이 `system_addresses`에 있습니다. 더한 주소에는 답한 DNS 서버를 함께 적습니다. `/etc/hosts`나 사내 DNS 영역에 있는 이름이면 그 서버가 다른 host의 주소를 답할 수 있습니다. 점이 없는 이름, `.local` 이름, IP 주소는 시스템 답만 씁니다. 터미널이 좁아 결과 줄이 잘리면 그 아래 표에 모든 주소를 보여 줍니다.
 
 시스템 답 대신 DNS 서버 하나에 직접 물으려면 `edc dns lookup --resolver 8.8.8.8 example.com`을 씁니다. host의 DNS 설정은 바꾸지 않습니다.
 
-`edc dns compare example.com`은 system resolver와 `1.1.1.1`을 비교합니다. 다른 DNS 서버를 쓰려면 `--resolver IP[:port]`를 반복해서 지정합니다. A, AAAA, CNAME, 응답 상태를 비교하고, 직접 지정한 resolver의 TTL도 보여 주되 TTL 차이만으로 불일치 처리하지는 않습니다. 응답이 다르면 WARN, system 조회가 실패하면 FAIL입니다.
+`edc dns compare example.com`은 system resolver와 `1.1.1.1`을 비교합니다. 다른 DNS 서버를 쓰려면 `--resolver IP[:port]`를 반복해서 지정합니다. A, AAAA, CNAME, 응답 상태를 비교하고, 답을 레코드 종류별로 묶어 모두 같은 답은 한 번만 적습니다. 직접 지정한 resolver의 TTL도 보여 주되 TTL 차이만으로 불일치 처리하지는 않습니다. 응답이 다르면 WARN, system 조회가 실패하면 FAIL입니다.
 
 ### 연결 확인
 

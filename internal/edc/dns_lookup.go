@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 	"sort"
@@ -23,7 +24,10 @@ const (
 	dnsContradictionRounds = 2
 )
 
-func init() { warnEvidenceProbes["dns.lookup"] = true }
+func init() {
+	warnEvidenceProbes["dns.lookup"] = true
+	cutEvidenceProbes["dns.lookup"] = true
+}
 
 func runDNSLookup(args []string, version string) int {
 	var resolvers resolverFlags
@@ -83,7 +87,7 @@ func probeDNSWith(ctx context.Context, host string, lookupSystem func(context.Co
 	addresses := joinDNSAddresses(ipv4, ipv6)
 	metrics := map[string]interface{}{
 		"name": host, "addresses": addresses, "cname": system.CNAME,
-		"system_addresses": joinDNSAddresses(system.IPv4, system.IPv6),
+		"system_addresses": joinDNSAddresses(system.IPv4, system.IPv6), "answers": rows,
 	}
 	evidence := []Evidence{{Label: T("observe.dns_compare.details"), Value: dnsCompareTable(rows)}}
 	if system.Status != "ok" {
@@ -122,15 +126,16 @@ func probeDNSServer(ctx context.Context, host, server string) Result {
 	return Result{
 		Probe: "dns.lookup", Status: StatusPass, StartedAt: started.UTC(), DurationMS: time.Since(started).Milliseconds(),
 		Summary:  fmt.Sprintf("%s → %s · %s", host, strings.Join(addresses, ", "), T("observe.dns_lookup.server", server)),
-		Metrics:  map[string]interface{}{"name": host, "addresses": addresses, "cname": row.CNAME, "resolver": server},
+		Metrics:  map[string]interface{}{"name": host, "addresses": addresses, "cname": row.CNAME, "resolver": server, "answers": []dnsCompareRow{row}},
 		Evidence: []Evidence{{Label: T("observe.dns_compare.details"), Value: dnsCompareTable([]dnsCompareRow{row})}},
 	}
 }
 
 func configuredDNSServers(ctx context.Context) []string {
 	if runtime.GOOS == "darwin" {
-		if output, err := commandOutput(ctx, "/usr/sbin/scutil", "--dns"); err == nil {
-			if servers := parseScutilNameservers(output); len(servers) > 0 {
+		// commandOutput은 출력을 진행 줄에 내보낸다. 이 설정은 조회의 진행 상황이 아니므로 직접 실행한다.
+		if output, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--dns").Output(); err == nil {
+			if servers := parseScutilNameservers(string(output)); len(servers) > 0 {
 				return servers
 			}
 		}

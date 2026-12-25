@@ -297,7 +297,7 @@ func runDNS(args []string, version string) int {
 	case "compare":
 		return runDNSCompare(args[1:], version)
 	default:
-		fmt.Fprintln(os.Stderr, T("cli.usage", subcommandUsage("dns")+" ..."))
+		printDNSSubcommandHint(os.Stderr, args[0])
 		return 2
 	}
 }

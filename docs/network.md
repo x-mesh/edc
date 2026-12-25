@@ -35,11 +35,11 @@ The common options are `--timeout`, `--json <path|->`, `--verbose`, and `--redac
 
 Terminal and JSON output show actual IP addresses by default. Add `--redact` to hide them as `<ip:...>`.
 
-`edc dns lookup` reads the system answer. If that answer has no IPv4 or no IPv6 address, it also asks the DNS servers configured on this host (`scutil --dns` on macOS, `/etc/resolv.conf` on Linux) and adds the missing addresses. A missing IPv4 address is WARN, because programs on this host use the system answer and can fail to connect. JSON has all addresses in `addresses` and the system answer in `system_addresses`. The output names the DNS server that gave the added addresses. For a name in `/etc/hosts` or in a private DNS zone, that server can answer for a different host. Names without a dot, `.local` names, and IP addresses use only the system answer.
+`edc dns lookup` reads the system answer. If that answer has no IPv4 or no IPv6 address, it also asks the DNS servers configured on this host (`scutil --dns` on macOS, `/etc/resolv.conf` on Linux) and adds the missing addresses. A missing IPv4 address is WARN, because programs on this host use the system answer and can fail to connect. JSON has all addresses in `addresses` and the system answer in `system_addresses`. The output names the DNS server that gave the added addresses. For a name in `/etc/hosts` or in a private DNS zone, that server can answer for a different host. Names without a dot, `.local` names, and IP addresses use only the system answer. If the terminal is too narrow for the result line, a table below it shows every address.
 
 To ask one DNS server and skip the system answer, use `edc dns lookup --resolver 8.8.8.8 example.com`. This does not change the DNS settings of the host.
 
-`edc dns compare example.com` compares the system resolver with `1.1.1.1`. Repeat `--resolver IP[:port]` to choose other DNS servers. It compares A, AAAA, CNAME, and response status; TTL is shown for explicit resolvers but not used to mark a mismatch. A different answer is WARN, and a failed system lookup is FAIL.
+`edc dns compare example.com` compares the system resolver with `1.1.1.1`. Repeat `--resolver IP[:port]` to choose other DNS servers. It compares A, AAAA, CNAME, and response status; the output groups the answers by record type, and prints an answer once if all resolvers give it. TTL is shown for explicit resolvers but not used to mark a mismatch. A different answer is WARN, and a failed system lookup is FAIL.
 
 ### Connection check
 

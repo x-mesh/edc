@@ -227,9 +227,13 @@ observe:
     summary: "%d회 측정: pass %d, warn %d, fail %d · %s"
     latency_summary: "지연 min/avg/p95/max %d/%d/%d/%dms · 최장 연속 실패 %s"
 
+  dns_hint:
+    host: "host 앞에 edc dns의 하위 명령이 필요합니다:"
+    unknown: "edc dns에 %s 하위 명령이 없습니다. 다음 중에서 고릅니다:"
+
   dns_lookup:
     one_resolver: "lookup에는 --resolver를 하나만 지정합니다. 여러 서버는 edc dns compare로 비교합니다"
-    missing: "시스템 답에 %s 없음, DNS 서버 %s의 답"
+    missing: "시스템 답에 %s 없음 (%s의 답)"
     system_failed: "%s · DNS 서버 %s의 답: %s"
     server_failed: "DNS 서버 %s, %s: %s"
     server_empty: "DNS 서버 %s에 %s의 A, AAAA 레코드가 없습니다"
@@ -237,7 +241,12 @@ observe:
 
   dns_compare:
     resolver_ip: "resolver는 IP 주소여야 합니다: %s"
-    summary: "resolver %d개 비교, 일치=%t"
+    same_summary: "%s · resolver %d개의 답이 같습니다"
+    differs_summary: "%s · 다름: %s"
+    same: "같음"
+    differs: "다름"
+    failed: "실패"
+    none: "없음"
     details: "resolver별 응답"
 
   tcp_wait:

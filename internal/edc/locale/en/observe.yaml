@@ -227,9 +227,13 @@ observe:
     summary: "%d samples: %d pass, %d warn, %d fail in %s"
     latency_summary: "latency min/avg/p95/max %d/%d/%d/%dms · longest failure %s"
 
+  dns_hint:
+    host: "edc dns needs a subcommand before the host:"
+    unknown: "unknown edc dns subcommand %s. Use one of these:"
+
   dns_lookup:
     one_resolver: "lookup takes one --resolver; use edc dns compare for more"
-    missing: "no %s in the system answer, taken from DNS server %s"
+    missing: "system has no %s (from %s)"
     system_failed: "%s · DNS server %s answers %s"
     server_failed: "DNS server %s, %s: %s"
     server_empty: "DNS server %s has no A or AAAA record for %s"
@@ -237,7 +241,12 @@ observe:
 
   dns_compare:
     resolver_ip: "resolver must be an IP address: %s"
-    summary: "%d resolvers compared, matching=%t"
+    same_summary: "%s · %d resolvers give the same answer"
+    differs_summary: "%s · differs: %s"
+    same: "same"
+    differs: "differs"
+    failed: "failed"
+    none: "none"
     details: "resolver answers"
 
   tcp_wait:

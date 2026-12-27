@@ -1055,3 +1055,47 @@ func TestSearchMeaningStopKeepsFinishedVectors(t *testing.T) {
 		t.Fatalf("a stopped read changed the index: %d results, encoded %d", len(again.results), encoded)
 	}
 }
+
+// 묶음을 처리하는 사이에 stop이 켜지면 그 묶음까지만 끝낸다. 마지막 묶음에서 켜져도 멈춘 것으로 알린다.
+func TestGrepSemanticBatchesStopAfterTheRunningBatch(t *testing.T) {
+	const count = 2*grepSemanticBatch + 5
+	tokens := make([][]int64, count)
+	for i := range tokens {
+		tokens[i] = make([]int64, i+1)
+	}
+	for _, test := range []struct{ stopIn, batches, done int }{
+		{0, 0, 0},
+		{1, 1, grepSemanticBatch},
+		{2, 2, 2 * grepSemanticBatch},
+		{3, 3, count},
+		{-1, 3, count},
+	} {
+		batches, halted := 0, test.stopIn == 0
+		vectors, err := grepSemanticBatches(tokens, func(batch [][]int64) ([][]float32, error) {
+			batches++
+			halted = halted || batches == test.stopIn
+			encoded := make([][]float32, len(batch))
+			for i, ids := range batch {
+				encoded[i] = []float32{float32(len(ids))}
+			}
+			return encoded, nil
+		}, io.Discard, func() bool { return halted })
+		done := 0
+		for i, vector := range vectors {
+			if vector == nil {
+				continue
+			}
+			done++
+			if vector[0] != float32(i+1) {
+				t.Fatalf("stop in batch %d: vector %d belongs to another text", test.stopIn, i)
+			}
+		}
+		if errors.Is(err, errGrepSearchStopped) != (test.stopIn >= 0) || batches != test.batches || done != test.done {
+			t.Errorf("stop in batch %d: %d batches, %d vectors, error %v", test.stopIn, batches, done, err)
+		}
+	}
+	failure := errors.New("backend")
+	if vectors, err := grepSemanticBatches(tokens, func([][]int64) ([][]float32, error) { return nil, failure }, io.Discard, nil); !errors.Is(err, failure) || vectors != nil {
+		t.Errorf("backend failure: %d vectors, error %v", len(vectors), err)
+	}
+}

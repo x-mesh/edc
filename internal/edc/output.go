@@ -110,12 +110,23 @@ func formatResultLine(result Result, color bool) string {
 		if width < resultLabelWidth {
 			cell += strings.Repeat(" ", resultLabelWidth-width)
 		}
-		return richStatusBadge(result.Status) + "  " + cell + "  " + firstLine(result.Summary) + "\n"
+		return richStatusBadge(result.Status) + "  " + cell + "  " + richSummary(result) + "\n"
 	}
 	if tag != "" {
 		label += " " + tag
 	}
 	return fmt.Sprintf(resultLineFormat, terminalStatus(result.Status, color), label, firstLine(result.Summary))
+}
+
+// richSummaryRenderers는 색을 쓰는 결과 줄에서 요약의 일부를 강조하는 probe다. Summary에는 색을 넣지 않아 JSON과 report가 평문으로 남는다.
+var richSummaryRenderers = map[string]func(result Result, summary string) string{}
+
+func richSummary(result Result) string {
+	summary := firstLine(result.Summary)
+	if render := richSummaryRenderers[result.Probe]; render != nil {
+		return render(result, summary)
+	}
+	return summary
 }
 
 // resultLabelTag는 label 열의 남는 자리에 붙이는 짧은 값이다. tcp.check는 판별한 프로토콜을 둔다. metrics에서 읽으므로 저장한

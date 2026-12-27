@@ -37,14 +37,15 @@ command:
   dns:
     summary: "名前解決と resolver 設定"
     sub:
-      lookup: "システムの resolver が返すアドレス"
+      lookup: "名前の IPv4 と IPv6 アドレス"
       compare: "システム DNS を 1.1.1.1 か --resolver と比較"
       config: "このホストの resolver 設定"
     option:
-      resolver: "比較する DNS サーバー。複数指定できます"
+      resolver: "lookup はこの DNS サーバーに問い合わせ、compare はこのサーバーと比較します。compare では複数指定できます"
     notes:
       - "lookup はアドレス、compare は system DNS と別の resolver を比較します。"
       - "compare は --resolver がなければ 1.1.1.1 を使います。"
+      - "システムの応答に IPv4 か IPv6 がなければ、lookup は このホストに設定された DNS サーバーにも問い合わせます。"
   tcp:
     summary: "TCP 接続の確認"
     option:

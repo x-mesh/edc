@@ -22,6 +22,9 @@ const (
 	probeLineWidth = 80
 )
 
+// cutEvidenceProbes는 결과 줄이 화면 폭에서 잘렸을 때 -v 없이 evidence를 보이는 probe다. 결과 줄의 값이 곧 답인 probe를 등록한다.
+var cutEvidenceProbes = map[string]bool{}
+
 // probeModel은 항상 한 줄만 그린다. 줄 수가 변하지 않아 화면에 잔상이 남지 않는다.
 type probeModel struct {
 	name       string
@@ -255,16 +258,22 @@ func runProbeLive(ctx context.Context, cancel context.CancelFunc, probeID, targe
 		fmt.Fprintln(os.Stderr, T("observe.live.exit_error", err))
 	}
 	report := buildReport(version, started, targetInfo, []Result{result}, options.redact)
-	// 화면에 남은 결과 줄이 잘리지 않았으면, probeLiveDelay 안에 끝나 emit으로 나간 실행과 같은 상세를 낸다.
-	if shown, ok := final.(probeModel); ok && shown.resultLineWhole() {
-		printResultDetailBelowLine(os.Stdout, report.Results[0], options.verbose, true)
-		printResultSummary(os.Stdout, report.Results, true)
-	} else {
-		printResultTail(os.Stdout, report.Results, options.verbose, true)
-	}
+	shown, ok := final.(probeModel)
+	printProbeEnd(os.Stdout, report.Results[0], ok && shown.resultLineWhole(), options.verbose)
 	if cancelled {
 		fmt.Fprintln(os.Stderr, errProbeCancelled)
 		return 4
 	}
 	return exitCode(report.Results)
+}
+
+// printProbeEnd는 화면에 남은 결과 줄 아래의 출력이다. 줄이 잘리지 않았으면(whole), probeLiveDelay 안에 끝나 emit으로 나간
+// 실행과 같은 상세를 낸다.
+func printProbeEnd(writer io.Writer, result Result, whole, verbose bool) {
+	if whole {
+		printResultDetailBelowLine(writer, result, verbose, true)
+	} else {
+		printResultDetail(writer, result, verbose || cutEvidenceProbes[result.Probe], true)
+	}
+	printResultSummary(writer, []Result{result}, true)
 }

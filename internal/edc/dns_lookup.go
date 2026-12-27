@@ -50,7 +50,7 @@ func runDNSLookup(args []string, version string) int {
 }
 
 func probeDNS(ctx context.Context, host string) Result {
-	result := probeDNSWith(ctx, host, systemDNSRow, configuredDNSServers(ctx))
+	result := probeDNSWith(ctx, host, systemDNSRow, configuredDNSServers)
 	if result.Status != StatusFail {
 		// 저장된 report와 비교할 수 있게 cname은 정규화하지 않은 값으로 남긴다.
 		result.Metrics["cname"], _ = net.DefaultResolver.LookupCNAME(ctx, host)
@@ -58,7 +58,8 @@ func probeDNS(ctx context.Context, host string) Result {
 	return result
 }
 
-func probeDNSWith(ctx context.Context, host string, lookupSystem func(context.Context, string) dnsCompareRow, servers []string) Result {
+// probeDNSWith는 시스템 답에 주소가 빠졌을 때만 servers를 부른다. DNS 설정을 읽는 명령이 멈춰도 시스템 조회의 시간을 쓰지 않는다.
+func probeDNSWith(ctx context.Context, host string, lookupSystem func(context.Context, string) dnsCompareRow, servers func(context.Context) []string) Result {
 	started := time.Now()
 	system := lookupSystem(ctx, host)
 	rows := []dnsCompareRow{system}
@@ -184,12 +185,14 @@ func dnsServerKnowsName(host string) bool {
 
 // askDNSServers는 물은 서버의 답을 순서대로 돌려준다. IPv4가 필요하면 IPv4를 준 서버에서 멈추고, 아니면 처음 답한 서버에서 멈춘다.
 // 새로 만든 레코드는 같은 DNS 서버라도 낡은 부정 캐시 때문에 있다와 없다를 번갈아 답할 수 있어 rounds만큼 다시 묻는다.
-func askDNSServers(ctx context.Context, host string, servers []string, needIPv4 bool, rounds int) []dnsCompareRow {
+// servers가 걸리는 시간도 dnsDirectBudget에 넣는다.
+func askDNSServers(ctx context.Context, host string, servers func(context.Context) []string, needIPv4 bool, rounds int) []dnsCompareRow {
 	ctx, cancel := context.WithTimeout(ctx, dnsDirectBudget)
 	defer cancel()
 	var rows []dnsCompareRow
+	addresses := servers(ctx)
 	for range rounds {
-		for _, server := range servers {
+		for _, server := range addresses {
 			if ctx.Err() != nil {
 				return rows
 			}

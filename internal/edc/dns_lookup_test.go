@@ -48,6 +48,10 @@ func fixedSystemDNS(row dnsCompareRow) func(context.Context, string) dnsCompareR
 	return func(context.Context, string) dnsCompareRow { return row }
 }
 
+func fixedDNSServers(servers ...string) func(context.Context) []string {
+	return func(context.Context) []string { return servers }
+}
+
 const (
 	lookupA    = "example.test. 60 IN A 192.0.2.10"
 	lookupAAAA = "example.test. 60 IN AAAA 2001:db8::10"
@@ -64,7 +68,7 @@ func TestDNSLookupAddsFamilyMissingFromSystem(t *testing.T) {
 		{"IPv6", dnsCompareRow{Status: "ok", IPv4: []string{"192.0.2.10"}}, StatusPass},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(test.system), []string{server})
+			result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(test.system), fixedDNSServers(server))
 			if result.Status != test.status || !slices.Equal(result.Metrics["addresses"].([]string), []string{"192.0.2.10", "2001:db8::10"}) {
 				t.Fatalf("result = %+v", result)
 			}
@@ -102,7 +106,7 @@ func TestDNSLookupKeepsSystemAnswer(t *testing.T) {
 		{"no DNS server", "example.test", ipv4, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result := probeDNSWith(context.Background(), test.host, fixedSystemDNS(test.system), test.servers)
+			result := probeDNSWith(context.Background(), test.host, fixedSystemDNS(test.system), fixedDNSServers(test.servers...))
 			if result.Status != StatusPass || !slices.Equal(result.Metrics["addresses"].([]string), joinDNSAddresses(test.system.IPv4, test.system.IPv6)) {
 				t.Fatalf("result = %+v", result)
 			}
@@ -115,7 +119,7 @@ func TestDNSLookupKeepsSystemAnswer(t *testing.T) {
 
 func TestDNSLookupNamesSourceWhenServerAnswersDifferently(t *testing.T) {
 	server, _ := startLookupDNS(t, dns.RcodeSuccess, lookupA, lookupAAAA)
-	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv4: []string{"198.51.100.7"}}), []string{server})
+	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv4: []string{"198.51.100.7"}}), fixedDNSServers(server))
 	if result.Status != StatusPass || !slices.Equal(result.Metrics["addresses"].([]string), []string{"198.51.100.7", "2001:db8::10"}) ||
 		!slices.Equal(result.Metrics["system_addresses"].([]string), []string{"198.51.100.7"}) || !strings.Contains(result.Summary, T("observe.dns_lookup.missing", "IPv6", server)) {
 		t.Fatalf("result = %+v", result)
@@ -141,7 +145,7 @@ func TestDNSLookupAsksAgainAfterStaleNXDOMAIN(t *testing.T) {
 	})}
 	go server.ActivateAndServe()
 	t.Cleanup(func() { _ = server.Shutdown() })
-	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv6: []string{"2001:db8::10"}}), []string{packet.LocalAddr().String()})
+	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv6: []string{"2001:db8::10"}}), fixedDNSServers(packet.LocalAddr().String()))
 	if result.Status != StatusWarn || !slices.Contains(result.Metrics["addresses"].([]string), "192.0.2.10") {
 		t.Fatalf("result = %+v", result)
 	}
@@ -176,7 +180,7 @@ resolver #1
 func TestDNSLookupTriesNextServer(t *testing.T) {
 	refusing, _ := startLookupDNS(t, dns.RcodeNameError)
 	answering, _ := startLookupDNS(t, dns.RcodeSuccess, lookupA)
-	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv6: []string{"2001:db8::10"}}), []string{refusing, answering})
+	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv6: []string{"2001:db8::10"}}), fixedDNSServers(refusing, answering))
 	if result.Status != StatusWarn || !strings.Contains(result.Summary, answering) {
 		t.Fatalf("result = %+v", result)
 	}
@@ -185,11 +189,11 @@ func TestDNSLookupTriesNextServer(t *testing.T) {
 func TestDNSLookupSystemFailureStaysFail(t *testing.T) {
 	server, _ := startLookupDNS(t, dns.RcodeSuccess, lookupA)
 	failed := fixedSystemDNS(dnsCompareRow{Status: "NXDOMAIN", Error: "no such host"})
-	result := probeDNSWith(context.Background(), "example.test", failed, []string{server})
+	result := probeDNSWith(context.Background(), "example.test", failed, fixedDNSServers(server))
 	if result.Status != StatusFail || result.Error == nil || !strings.Contains(result.Summary, "192.0.2.10") || !strings.Contains(result.Summary, "no such host") {
 		t.Fatalf("result = %+v", result)
 	}
-	if result = probeDNSWith(context.Background(), "example.test", failed, nil); result.Status != StatusFail || result.Summary != "no such host" {
+	if result = probeDNSWith(context.Background(), "example.test", failed, fixedDNSServers()); result.Status != StatusFail || result.Summary != "no such host" {
 		t.Fatalf("result without server = %+v", result)
 	}
 }
@@ -222,7 +226,7 @@ func TestDNSLookupResolverAsksOnlyThatServer(t *testing.T) {
 
 func TestDNSLookupRedactsAddresses(t *testing.T) {
 	server, _ := startLookupDNS(t, dns.RcodeSuccess, lookupA)
-	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv6: []string{"2001:db8::10"}}), []string{server})
+	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv6: []string{"2001:db8::10"}}), fixedDNSServers(server))
 	data, err := json.Marshal(buildReport("test", time.Now(), nil, []Result{result}, true))
 	if err != nil {
 		t.Fatal(err)
@@ -238,5 +242,40 @@ func TestAllIPsAcceptsDNSWarning(t *testing.T) {
 	dnsResult := Result{Status: StatusWarn, Metrics: map[string]interface{}{"system_addresses": []string{}, "addresses": []string{"192.0.2.10"}}}
 	if result := probeAllIPs(context.Background(), dnsResult, "example.test", "443", "https://example.test"); result.Summary != T("observe.probe.endpoints_empty") {
 		t.Fatalf("result = %+v", result)
+	}
+}
+
+// DNS 설정을 읽는 명령이 멈춰도 시스템 조회는 제시간에 끝나고, 이미 받은 시스템 답은 dnsDirectBudget 안에 나온다.
+func TestDNSLookupReadsDNSSettingsOnlyForAMissingAddress(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		system dnsCompareRow
+		reads  int
+	}{
+		{"complete", dnsCompareRow{Status: "ok", IPv4: []string{"198.51.100.7"}, IPv6: []string{"2001:db8::7"}}, 0},
+		{"IPv4 missing", dnsCompareRow{Status: "ok", IPv6: []string{"2001:db8::7"}}, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			reads := 0
+			hanging := func(ctx context.Context) []string {
+				reads++
+				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > dnsDirectBudget {
+					t.Errorf("the settings can take until %v", deadline)
+				}
+				return nil
+			}
+			system := func(_ context.Context, _ string) dnsCompareRow {
+				if reads != 0 {
+					t.Error("the settings were read before the system lookup")
+				}
+				return test.system
+			}
+			result := probeDNSWith(ctx, "example.test", system, hanging)
+			if result.Status != StatusPass || reads != test.reads || !slices.Equal(result.Metrics["addresses"].([]string), joinDNSAddresses(test.system.IPv4, test.system.IPv6)) {
+				t.Fatalf("%d reads, result = %+v", reads, result)
+			}
+		})
 	}
 }

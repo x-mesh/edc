@@ -254,6 +254,7 @@ func TestDNSLookupReadsDNSSettingsOnlyForAMissingAddress(t *testing.T) {
 	}{
 		{"complete", dnsCompareRow{Status: "ok", IPv4: []string{"198.51.100.7"}, IPv6: []string{"2001:db8::7"}}, 0},
 		{"IPv4 missing", dnsCompareRow{Status: "ok", IPv6: []string{"2001:db8::7"}}, 1},
+		{"IPv6 missing", dnsCompareRow{Status: "ok", IPv4: []string{"198.51.100.7"}}, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -277,5 +278,52 @@ func TestDNSLookupReadsDNSSettingsOnlyForAMissingAddress(t *testing.T) {
 				t.Fatalf("%d reads, result = %+v", reads, result)
 			}
 		})
+	}
+}
+
+// 첫 서버에 IPv6가 없어도 다음 서버의 IPv6를 더한다. 이미 채운 주소는 뒤 서버의 답으로 바꾸지 않는다.
+func TestDNSLookupTriesNextServerForIPv6(t *testing.T) {
+	budget := dnsIPv6Budget
+	dnsIPv6Budget = dnsDirectBudget
+	t.Cleanup(func() { dnsIPv6Budget = budget })
+	onlyIPv4, _ := startLookupDNS(t, dns.RcodeSuccess, lookupA)
+	other, _ := startLookupDNS(t, dns.RcodeSuccess, "example.test. 60 IN A 198.51.100.9", lookupAAAA)
+	last, lastQueries := startLookupDNS(t, dns.RcodeSuccess, lookupA, lookupAAAA)
+	for _, test := range []struct {
+		name   string
+		system dnsCompareRow
+		status Status
+	}{
+		{"IPv6 missing", dnsCompareRow{Status: "ok", IPv4: []string{"192.0.2.10"}}, StatusPass},
+		{"both missing", dnsCompareRow{Status: "NXDOMAIN", Error: "no such host"}, StatusFail},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(test.system), fixedDNSServers(onlyIPv4, other, last))
+			if result.Status != test.status || !slices.Equal(result.Metrics["addresses"].([]string), []string{"192.0.2.10", "2001:db8::10"}) {
+				t.Fatalf("result = %+v", result)
+			}
+		})
+	}
+	if count := lastQueries.Load(); count != 0 {
+		t.Fatalf("a server after the complete answer got %d queries", count)
+	}
+}
+
+// IPv6가 없는 이름은 응답 없는 서버를 dnsIPv6Budget보다 오래 기다리지 않는다.
+func TestDNSLookupWaitsShortlyForMissingIPv6(t *testing.T) {
+	onlyIPv4, _ := startLookupDNS(t, dns.RcodeSuccess, lookupA)
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	address := silent.LocalAddr().String()
+	started := time.Now()
+	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv4: []string{"192.0.2.10"}}), fixedDNSServers(onlyIPv4, address, address, address))
+	if elapsed := time.Since(started); elapsed >= dnsServerBudget {
+		t.Errorf("the lookup took %s", elapsed)
+	}
+	if result.Status != StatusPass || !slices.Equal(result.Metrics["addresses"].([]string), []string{"192.0.2.10"}) {
+		t.Fatalf("result = %+v", result)
 	}
 }

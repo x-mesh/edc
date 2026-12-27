@@ -24,6 +24,10 @@ const (
 	dnsContradictionRounds = 2
 )
 
+// dnsIPv6Budget은 IPv4를 아는데 IPv6만 더 찾을 때의 한도다. IPv6가 원래 없는 이름이 많아 응답 없는 서버를 오래 기다리지 않는다.
+// 느린 CI에서 시험이 흔들리지 않게 시험이 늘릴 수 있다.
+var dnsIPv6Budget = 200 * time.Millisecond
+
 func init() {
 	warnEvidenceProbes["dns.lookup"] = true
 	cutEvidenceProbes["dns.lookup"] = true
@@ -71,7 +75,7 @@ func probeDNSWith(ctx context.Context, host string, lookupSystem func(context.Co
 		if len(ipv4) == 0 && len(ipv6) > 0 {
 			rounds = dnsContradictionRounds
 		}
-		for _, row := range askDNSServers(ctx, host, servers, len(ipv4) == 0, rounds) {
+		for _, row := range askDNSServers(ctx, host, servers, len(ipv4) == 0, len(ipv6) == 0, rounds) {
 			rows = append(rows, row)
 			if len(ipv4) == 0 && len(row.IPv4) > 0 {
 				ipv4 = row.IPv4
@@ -183,13 +187,15 @@ func dnsServerKnowsName(host string) bool {
 	return net.ParseIP(name) == nil && !strings.Contains(name, ":") && strings.Contains(name, ".") && !strings.HasSuffix(name, ".local")
 }
 
-// askDNSServers는 물은 서버의 답을 순서대로 돌려준다. IPv4가 필요하면 IPv4를 준 서버에서 멈추고, 아니면 처음 답한 서버에서 멈춘다.
+// askDNSServers는 물은 서버의 답을 순서대로 돌려준다. 빠진 주소를 모두 얻으면 멈춘다. IPv4가 이미 있으면
+// 이름이 없다고 답한 서버에서도 멈춘다. 그 이름은 hosts 파일이나 사내 영역에만 있을 수 있다.
 // 새로 만든 레코드는 같은 DNS 서버라도 낡은 부정 캐시 때문에 있다와 없다를 번갈아 답할 수 있어 rounds만큼 다시 묻는다.
 // servers가 걸리는 시간도 dnsDirectBudget에 넣는다.
-func askDNSServers(ctx context.Context, host string, servers func(context.Context) []string, needIPv4 bool, rounds int) []dnsCompareRow {
+func askDNSServers(ctx context.Context, host string, servers func(context.Context) []string, needIPv4, needIPv6 bool, rounds int) []dnsCompareRow {
 	ctx, cancel := context.WithTimeout(ctx, dnsDirectBudget)
 	defer cancel()
 	var rows []dnsCompareRow
+	shortened := false
 	addresses := servers(ctx)
 	for range rounds {
 		for _, server := range addresses {
@@ -200,9 +206,15 @@ func askDNSServers(ctx context.Context, host string, servers func(context.Contex
 			row := directDNSRow(serverContext, host, server)
 			cancelServer()
 			rows = append(rows, row)
-			answered := row.Status == "ok" || row.Status == "NXDOMAIN"
-			if len(row.IPv4) > 0 || (!needIPv4 && answered) {
+			needIPv4 = needIPv4 && len(row.IPv4) == 0
+			needIPv6 = needIPv6 && len(row.IPv6) == 0
+			if !needIPv4 && (!needIPv6 || row.Status == "NXDOMAIN") {
 				return rows
+			}
+			if !needIPv4 && row.Status == "ok" && !shortened {
+				shortened = true
+				ctx, cancel = context.WithTimeout(ctx, dnsIPv6Budget)
+				defer cancel()
 			}
 		}
 	}

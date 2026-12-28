@@ -24,8 +24,8 @@ const (
 	dnsContradictionRounds = 2
 )
 
-// dnsIPv6Budget은 IPv4를 아는데 IPv6만 더 찾을 때의 한도다. IPv6가 원래 없는 이름이 많아 응답 없는 서버를 오래 기다리지 않는다.
-// 느린 CI에서 시험이 흔들리지 않게 시험이 늘릴 수 있다.
+// dnsIPv6Budget은 IPv4를 아는데 IPv6만 더 찾을 때 서버 하나를 기다리는 한도다. IPv6가 원래 없는 이름이 많아 응답 없는 서버를 오래 기다리지 않는다.
+// 느린 CI에서 시험이 흔들리지 않게 시험이 바꿀 수 있다.
 var dnsIPv6Budget = 200 * time.Millisecond
 
 func init() {
@@ -195,14 +195,17 @@ func askDNSServers(ctx context.Context, host string, servers func(context.Contex
 	ctx, cancel := context.WithTimeout(ctx, dnsDirectBudget)
 	defer cancel()
 	var rows []dnsCompareRow
-	shortened := false
 	addresses := servers(ctx)
 	for range rounds {
 		for _, server := range addresses {
 			if ctx.Err() != nil {
 				return rows
 			}
-			serverContext, cancelServer := context.WithTimeout(ctx, dnsServerBudget)
+			budget := dnsServerBudget
+			if !needIPv4 {
+				budget = dnsIPv6Budget
+			}
+			serverContext, cancelServer := context.WithTimeout(ctx, budget)
 			row := directDNSRow(serverContext, host, server)
 			cancelServer()
 			rows = append(rows, row)
@@ -210,11 +213,6 @@ func askDNSServers(ctx context.Context, host string, servers func(context.Contex
 			needIPv6 = needIPv6 && len(row.IPv6) == 0
 			if !needIPv4 && (!needIPv6 || row.Status == "NXDOMAIN") {
 				return rows
-			}
-			if !needIPv4 && row.Status == "ok" && !shortened {
-				shortened = true
-				ctx, cancel = context.WithTimeout(ctx, dnsIPv6Budget)
-				defer cancel()
 			}
 		}
 	}

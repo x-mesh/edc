@@ -309,9 +309,12 @@ func TestDNSLookupTriesNextServerForIPv6(t *testing.T) {
 	}
 }
 
-// IPv6가 없는 이름은 응답 없는 서버를 dnsIPv6Budget보다 오래 기다리지 않는다.
+// IPv4를 알면 응답 없는 서버를 dnsIPv6Budget까지만 기다리고 다음 서버에 묻는다. 첫 서버가 응답하지 않아도 같다.
 func TestDNSLookupWaitsShortlyForMissingIPv6(t *testing.T) {
-	onlyIPv4, _ := startLookupDNS(t, dns.RcodeSuccess, lookupA)
+	budget := dnsIPv6Budget
+	dnsIPv6Budget = 50 * time.Millisecond
+	t.Cleanup(func() { dnsIPv6Budget = budget })
+	onlyIPv4, queries := startLookupDNS(t, dns.RcodeSuccess, lookupA)
 	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -319,9 +322,12 @@ func TestDNSLookupWaitsShortlyForMissingIPv6(t *testing.T) {
 	defer silent.Close()
 	address := silent.LocalAddr().String()
 	started := time.Now()
-	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv4: []string{"192.0.2.10"}}), fixedDNSServers(onlyIPv4, address, address, address))
+	result := probeDNSWith(context.Background(), "example.test", fixedSystemDNS(dnsCompareRow{Status: "ok", IPv4: []string{"192.0.2.10"}}), fixedDNSServers(address, onlyIPv4, address))
 	if elapsed := time.Since(started); elapsed >= dnsServerBudget {
 		t.Errorf("the lookup took %s", elapsed)
+	}
+	if queries.Load() == 0 {
+		t.Error("the server after the silent one got no query")
 	}
 	if result.Status != StatusPass || !slices.Equal(result.Metrics["addresses"].([]string), []string{"192.0.2.10"}) {
 		t.Fatalf("result = %+v", result)

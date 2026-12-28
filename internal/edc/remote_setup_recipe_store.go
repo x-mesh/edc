@@ -61,7 +61,7 @@ func parseRemoteRecipe(data []byte) (remotesetup.Recipe, *yaml.Node, error) {
 	}
 	recipe := remotesetup.Recipe{Name: parsed.Name}
 	for _, value := range parsed.Steps {
-		step := remotesetup.Step{Name: value.Name, Command: value.Command, Verify: value.Verify, Timeout: value.Timeout, Tags: value.Tags}
+		step := remotesetup.Step{Name: value.Name, Command: value.Command, Verify: value.Verify, Timeout: value.Timeout, Tags: value.Tags, OnFailure: value.OnFailure}
 		if value.Upload != nil {
 			step.Upload = &remotesetup.Upload{Source: value.Upload.Source, Destination: value.Upload.Destination, Mode: value.Upload.Mode}
 		}
@@ -130,6 +130,7 @@ func updateRemoteRecipeNode(root *yaml.Node, recipe remotesetup.Recipe) {
 		setStringKey(item, "verify", step.Verify)
 		setStringKey(item, "timeout", step.Timeout)
 		setTagsKey(item, step.Tags)
+		setStringKey(item, "on_failure", step.OnFailure)
 		list.Content = append(list.Content, item)
 	}
 	setMappingValue(root, "steps", list)
@@ -156,7 +157,7 @@ type remoteSetupRecipeValidator struct{}
 func remoteRecipeFileOf(recipe remotesetup.Recipe) remoteRecipeFile {
 	file := remoteRecipeFile{Name: recipe.Name}
 	for _, step := range recipe.Steps {
-		value := remoteStepFile{Name: step.Name, Command: step.Command, Verify: step.Verify, Timeout: step.Timeout, Tags: append([]string(nil), step.Tags...)}
+		value := remoteStepFile{Name: step.Name, Command: step.Command, Verify: step.Verify, Timeout: step.Timeout, Tags: append([]string(nil), step.Tags...), OnFailure: step.OnFailure}
 		if step.Upload != nil {
 			value.Upload = &remoteUploadFile{Source: step.Upload.Source, Destination: step.Upload.Destination, Mode: step.Upload.Mode}
 		}

@@ -180,3 +180,10 @@ func TestShortPathResolvesRelativeInput(t *testing.T) {
 		t.Fatalf("relative input = %q", got)
 	}
 }
+
+func TestRemoteStepLegendKeepsOneLinePerStep(t *testing.T) {
+	recipe := remoteRecipe{Steps: []remoteStep{{Name: "login", Command: "check |\npython3", WarnOnFailure: true}}}
+	if lines := remoteStepLegend(recipe, nil); len(lines) != 1 || strings.Contains(lines[0], "\n") || !strings.Contains(lines[0], "check | …") || !strings.Contains(lines[0], "on_failure warn") {
+		t.Fatalf("lines = %q", lines)
+	}
+}

@@ -76,6 +76,8 @@ type Step struct {
 	Verify  string
 	Timeout string
 	Tags    []string
+	// OnFailure has no field in the step form. An edit keeps the value of the file.
+	OnFailure string
 }
 
 type Recipe struct {

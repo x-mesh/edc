@@ -228,3 +228,18 @@ func writeRemoteFixture(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestRemoteRecipeOnFailure(t *testing.T) {
+	step := remoteStepFile{Name: "login", Command: "check"}
+	for value, warn := range map[string]bool{"": false, "fail": false, "warn": true} {
+		step.OnFailure = value
+		recipe, err := buildRemoteRecipe(remoteRecipeFile{Name: "daily", Steps: []remoteStepFile{step}}, time.Minute)
+		if err != nil || recipe.Steps[0].WarnOnFailure != warn {
+			t.Errorf("on_failure %q: %+v, %v", value, recipe, err)
+		}
+	}
+	step.OnFailure = "ignore"
+	if _, err := buildRemoteRecipe(remoteRecipeFile{Name: "daily", Steps: []remoteStepFile{step}}, time.Minute); err == nil {
+		t.Error("on_failure ignore was accepted")
+	}
+}

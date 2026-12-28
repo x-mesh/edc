@@ -242,6 +242,14 @@ host는 inventory 순서로 돕니다. step은 recipe 순서로 command와 verif
 
 step이 실패하면 `edc`는 그 host의 나머지 step을 건너뜁니다. 다음 host는 그대로 진행합니다. 실패가 하나라도 있으면 exit code `1`을 돌려줍니다.
 
+확인만 하는 step에는 `on_failure: warn`을 설정합니다. command, upload, `verify`가 실패하면 결과가 WARN이 됩니다. `edc`는 출력의 마지막 줄을 이유로 보여 주고 나머지 step을 계속 실행합니다. WARN은 exit code를 바꾸지 않습니다. 기본값은 `on_failure: fail`입니다. SSH 연결이 실패하면 항상 FAIL입니다.
+
+```yaml
+  - name: claude login
+    command: claude auth status
+    on_failure: warn
+```
+
 ## SSH 터널
 
 `edc tunnel`은 SSH 터널을 시작, 종료하고 목록으로 보여 줍니다. 로컬 OpenSSH `ssh`를 백그라운드로 실행하므로 OpenSSH 설정, agent, known host 확인을 그대로 사용합니다.

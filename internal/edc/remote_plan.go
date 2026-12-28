@@ -23,6 +23,8 @@ type remotePlanStep struct {
 	Timeout string            `json:"timeout"`
 	Tags    []string          `json:"tags"`
 	Hosts   []string          `json:"hosts"`
+	// OnFailure는 기본값인 "fail"이면 비운다.
+	OnFailure string `json:"on_failure,omitempty"`
 }
 
 type remotePlanUpload struct {
@@ -75,6 +77,9 @@ func buildRemotePlan(options remoteRunOptions, hosts []remoteHost, recipe remote
 		}
 		if step.Upload != nil {
 			planStep.Upload = &remotePlanUpload{Source: step.Upload.Source, Destination: step.Upload.Destination, Mode: step.Upload.Mode}
+		}
+		if step.WarnOnFailure {
+			planStep.OnFailure = remoteOnFailureWarn
 		}
 		plan.Steps = append(plan.Steps, planStep)
 	}

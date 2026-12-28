@@ -58,6 +58,8 @@ type remoteStep struct {
 	Verify  string
 	Timeout time.Duration
 	Tags    []string
+	// WarnOnFailure면 실패를 WARN으로 남기고 다음 step을 실행한다.
+	WarnOnFailure bool
 }
 
 type remoteUpload struct {
@@ -83,6 +85,8 @@ type remoteStepFile struct {
 	Verify  string            `yaml:"verify"`
 	Timeout string            `yaml:"timeout"`
 	Tags    []string          `yaml:"tags"`
+	// OnFailure는 "fail"이나 "warn"이다. 비어 있으면 "fail"이다.
+	OnFailure string `yaml:"on_failure"`
 }
 
 type remoteUploadFile struct {
@@ -90,6 +94,11 @@ type remoteUploadFile struct {
 	Destination string `yaml:"destination"`
 	Mode        string `yaml:"mode"`
 }
+
+const (
+	remoteOnFailureFail = "fail"
+	remoteOnFailureWarn = "warn"
+)
 
 func loadRemoteInventory(path string) (remoteInventory, error) {
 	var inventory remoteInventory
@@ -259,6 +268,13 @@ func buildRemoteRecipe(file remoteRecipeFile, defaultTimeout time.Duration) (rem
 			return remoteRecipe{}, err
 		}
 		step.Tags = tags
+		switch strings.TrimSpace(value.OnFailure) {
+		case "", remoteOnFailureFail:
+		case remoteOnFailureWarn:
+			step.WarnOnFailure = true
+		default:
+			return remoteRecipe{}, errors.New(T("remote.error.step_on_failure_invalid", step.Name, value.OnFailure))
+		}
 		if value.Timeout != "" {
 			duration, err := time.ParseDuration(value.Timeout)
 			if err != nil || duration <= 0 || duration > remoteMaxTimeout {

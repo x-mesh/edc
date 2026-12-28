@@ -703,7 +703,7 @@ func (recorder *topRecorder) writeSample(tx *sql.Tx, payload []byte) error {
 	}
 	if sample.Processes != nil {
 		for _, process := range *sample.Processes {
-			data, err := json.Marshal(process)
+			data, err := json.Marshal(historyProcessPayload{PPID: process.PPID, CWD: process.CWD, Limits: process.Limits, EBPF: process.EBPF})
 			if err != nil {
 				return err
 			}
@@ -739,10 +739,34 @@ func (recorder *topRecorder) Close(status string) error {
 
 func historyFinite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
+// historyProcessPayload는 top_process_samples의 column에 없는 값이다. column에 있는 값까지 payload에 다시 넣으면 DB가
+// 약 1.4배로 커진다.
+type historyProcessPayload struct {
+	PPID   int               `json:"ppid,omitempty"`
+	CWD    string            `json:"cwd,omitempty"`
+	Limits *topProcessLimits `json:"limits,omitempty"`
+	EBPF   *topProbeSample   `json:"ebpf,omitempty"`
+}
+
+// historyProcessJSON은 process 행 하나를 topProcessSample의 JSON으로 되돌리는 SQL 식이다. 이전 edc가 쓴 행은 payload에 모든 값이
+// 있고 json_patch가 그 값을 우선한다. 읽기로 연 이전 DB에는 memory_bytes column이 없을 수 있어 그때는 뺀다.
+func historyProcessJSON(alias string, memoryMissing bool) string {
+	fields := []string{"'started', " + alias + ".started", "'command', " + alias + ".command"}
+	for _, name := range historyMetricNames(historyProcessMetrics) {
+		if name == "memory_bytes" && memoryMissing {
+			continue
+		}
+		fields = append(fields, "'"+name+"', "+alias+"."+name)
+	}
+	return "json_patch(json_object(" + strings.Join(fields, ", ") + "), " + alias + ".payload)"
+}
+
 // historyStoredProcessesColumn은 sample의 process 행을 기록 순서대로 JSON 배열 하나로 읽는다. top_samples payload에는
 // process 목록을 다시 넣지 않으므로 history top --json이 같은 목록을 내려면 여기서 붙인다. 한 query로 읽어야 연결이
 // 하나뿐인 DB에서 행을 읽는 도중에 다른 query를 기다리지 않는다.
-const historyStoredProcessesColumn = "(SELECT json_group_array(json(payload)) FROM (SELECT payload FROM top_process_samples WHERE sample_id = top_samples.id ORDER BY id))"
+func historyStoredProcessesColumn(memoryMissing bool) string {
+	return "(SELECT json_group_array(json(process)) FROM (SELECT " + historyProcessJSON("p", memoryMissing) + " AS process FROM top_process_samples p WHERE p.sample_id = top_samples.id ORDER BY p.id))"
+}
 
 // attachStoredProcesses는 process 목록을 읽은 sample에 행으로 남은 목록을 붙인다. 맞은 process가 없으면 빈 배열이고,
 // 목록을 읽지 못한 sample에는 붙이지 않는다. 이전 기록처럼 payload에 이미 목록이 있으면 그대로 둔다.

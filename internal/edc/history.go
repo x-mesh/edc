@@ -25,6 +25,8 @@ type historyOptions struct {
 	triggered bool
 	// metricMissing은 읽기로 연 이전 DB에 metric의 column이 아직 없다는 뜻이다. 그 지표로 거르면 맞는 기록이 없다.
 	metricMissing bool
+	// memoryMissing은 읽기로 연 이전 DB의 process 표에 memory_bytes column이 아직 없다는 뜻이다.
+	memoryMissing bool
 }
 
 const historyDefaultLimit = 200
@@ -239,7 +241,7 @@ func historyQuery(command string, options historyOptions) (string, []any) {
 		table, selection, timeColumn, runColumn = "runs", "payload, ended_ns, status, sample_count", "started_ns", "id"
 	} else if command == "process" {
 		table = "top_process_samples p JOIN top_samples s ON s.id=p.sample_id"
-		selection, timeColumn, runColumn = "p.payload, s.payload", "p.time_ns", "p.run_id"
+		selection, timeColumn, runColumn = historyProcessJSON("p", options.memoryMissing)+", s.payload", "p.time_ns", "p.run_id"
 	}
 	var conditions []string
 	var values []any
@@ -338,9 +340,10 @@ type historyColorTable struct {
 
 func writeHistory(output io.Writer, db *sql.DB, command string, options historyOptions, jsonOutput bool, style textStyle) error {
 	options.metricMissing = command == "top" && historyTopColumnMissing(db, options.metric)
+	options.memoryMissing = !historyHasProcessMemoryColumn(db)
 	query, values := historyQuery(command, options)
 	if command == "top" && jsonOutput {
-		query = strings.Replace(query, "SELECT payload FROM top_samples", "SELECT payload, "+historyStoredProcessesColumn+" FROM top_samples", 1)
+		query = strings.Replace(query, "SELECT payload FROM top_samples", "SELECT payload, "+historyStoredProcessesColumn(options.memoryMissing)+" FROM top_samples", 1)
 	}
 	rows, err := db.Query(query, values...)
 	if err != nil {

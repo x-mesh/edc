@@ -356,10 +356,10 @@ func executeRemoteHost(ctx context.Context, host remoteHost, recipe remoteRecipe
 			result.Error = remoteExecutionError(phase, step.Timeout, commandResult)
 			result.Metrics["command_status"] = "fail"
 			result.Metrics["command_exit_code"] = commandResult.ExitCode
+			hostFailed = !warnRemoteFailure(&result, host, step, commandResult)
 			result.DurationMS = time.Since(started).Milliseconds()
 			results = append(results, result)
 			display.Result(result)
-			hostFailed = true
 			continue
 		}
 		result.Metrics["command_status"] = "pass"
@@ -392,7 +392,7 @@ func executeRemoteHost(ctx context.Context, host remoteHost, recipe remoteRecipe
 			result.Summary = T("remote.result.verify_failed", host.Name, step.Name)
 			result.Error = remoteExecutionError("verify", step.Timeout, verifyResult)
 			result.Metrics["verify_status"] = "fail"
-			hostFailed = true
+			hostFailed = !warnRemoteFailure(&result, host, step, verifyResult)
 		} else {
 			result.Status = StatusPass
 			result.Summary = T("remote.result.verify_passed", host.Name, step.Name)
@@ -403,6 +403,21 @@ func executeRemoteHost(ctx context.Context, host remoteHost, recipe remoteRecipe
 		display.Result(result)
 	}
 	return results
+}
+
+// warnRemoteFailure는 on_failure가 warn인 step의 실패를 WARN으로 바꾸고 true를 돌려준다.
+// SSH 연결이 안 되면 그 host의 다음 step도 실행할 수 없으므로 FAIL로 둔다.
+func warnRemoteFailure(result *Result, host remoteHost, step remoteStep, command remoteCommandResult) bool {
+	if !step.WarnOnFailure || result.Error.Kind == "ssh" {
+		return false
+	}
+	reason := result.Error.Message
+	if output := strings.TrimSpace(command.Output); output != "" && !command.TimedOut {
+		reason = firstLine(output[strings.LastIndexByte(output, '\n')+1:])
+	}
+	result.Status = StatusWarn
+	result.Warnings = append(result.Warnings, fmt.Sprintf("%s.%s: %s", host.Name, step.Name, reason))
+	return true
 }
 
 // remoteOutcome은 마지막 줄의 첫 낱말이다.

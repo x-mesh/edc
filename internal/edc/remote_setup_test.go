@@ -536,3 +536,20 @@ func TestRemoteInventoryStoreKeepsGroupLocal(t *testing.T) {
 		t.Fatalf("second save lost local: %+v %v:\n%s", loaded.Options, err, data)
 	}
 }
+
+func TestRemoteRecipeStoreKeepsOnFailure(t *testing.T) {
+	path := writeInventoryFixture(t, "name: daily\nsteps:\n  - name: login\n    command: check\n    on_failure: warn\n")
+	editor := newRecipeSetupEditor(t, path)
+	step := editor.Recipe().Steps[0]
+	step.Name = "claude login"
+	if err := editor.UpdateStep(0, step); err != nil {
+		t.Fatal(err)
+	}
+	if problems, err := editor.Save(); err != nil || len(problems) != 0 {
+		t.Fatalf("save = %v, %v", problems, err)
+	}
+	recipe, err := loadRemoteRecipe(path, time.Minute)
+	if err != nil || recipe.Steps[0].Name != "claude login" || !recipe.Steps[0].WarnOnFailure {
+		t.Fatalf("recipe = %+v, %v", recipe, err)
+	}
+}

@@ -494,6 +494,7 @@ func (model Model) submitStep() (tea.Model, tea.Cmd) {
 	step.Verify = strings.TrimSpace(step.Verify)
 	var err error
 	if model.form.editing >= 0 {
+		step.OnFailure = model.recipe.Recipe().Steps[model.form.editing].OnFailure
 		err = model.recipe.UpdateStep(model.form.editing, step)
 	} else {
 		err = model.recipe.AddStep(step)

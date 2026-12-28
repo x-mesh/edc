@@ -231,6 +231,14 @@ Each host runs in inventory order. Each step runs its command and verify command
 
 If a step fails, `edc` skips later steps on that host. The next host still runs. Any failure returns exit code `1`.
 
+Set `on_failure: warn` on a step that only checks something. If its command, upload, or `verify` fails, the result is WARN. `edc` prints the last output line as the reason, and later steps still run. WARN does not change the exit code. The default is `on_failure: fail`. If the SSH connection fails, the result is always FAIL.
+
+```yaml
+  - name: claude login
+    command: claude auth status
+    on_failure: warn
+```
+
 ## SSH tunnels
 
 `edc tunnel` starts, stops, and lists SSH tunnels. It runs the local OpenSSH `ssh` command in the background. It uses your OpenSSH configuration, agent, and known host checks.

@@ -322,3 +322,37 @@ func TestIsTerminalRejectsNonTerminals(t *testing.T) {
 		t.Fatal("a pipe must not count as a terminal")
 	}
 }
+
+func TestRemoteStepWarnsOnFailureAndContinues(t *testing.T) {
+	host := remoteHost{Name: "one", Target: "one"}
+	failed := errors.New("exit status 1")
+	for _, test := range []struct {
+		name    string
+		step    remoteStep
+		results map[string]remoteCommandResult
+		status  Status
+		reason  string
+	}{
+		{"command", remoteStep{Command: "check"}, map[string]remoteCommandResult{"one|check": {ExitCode: 1, Err: failed, Output: "loading\nnot logged in\n"}}, StatusWarn, "not logged in"},
+		{"no output", remoteStep{Command: "check"}, map[string]remoteCommandResult{"one|check": {ExitCode: 1, Err: failed}}, StatusWarn, "exit status 1"},
+		{"verify", remoteStep{Command: "check", Verify: "probe"}, map[string]remoteCommandResult{"one|probe": {ExitCode: 1, Err: failed, Output: "expired"}}, StatusWarn, "expired"},
+		{"timeout", remoteStep{Command: "check"}, map[string]remoteCommandResult{"one|check": {ExitCode: -1, Err: failed, TimedOut: true, Output: "loading"}}, StatusWarn, "command timeout: 1m0s"},
+		{"ssh", remoteStep{Command: "check"}, map[string]remoteCommandResult{"one|check": {ExitCode: 255, Err: failed, Output: "connection refused"}}, StatusFail, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.step.Name, test.step.Timeout, test.step.WarnOnFailure = "login", time.Minute, true
+			recipe := remoteRecipe{Name: "daily", Steps: []remoteStep{test.step, {Name: "next", Command: "next", Timeout: time.Minute}}}
+			results := executeRemoteRecipe(context.Background(), []remoteHost{host}, recipe, &fakeRemoteRunner{results: test.results})
+			next, code := StatusPass, 0
+			if test.status == StatusFail {
+				next, code = StatusSkip, 1
+			}
+			if results[0].Status != test.status || results[1].Status != next || exitCode(results) != code {
+				t.Fatalf("results = %+v", results)
+			}
+			if test.reason != "" && (len(results[0].Warnings) != 1 || results[0].Warnings[0] != "one.login: "+test.reason) {
+				t.Fatalf("warnings = %q", results[0].Warnings)
+			}
+		})
+	}
+}

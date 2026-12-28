@@ -37,6 +37,7 @@ remote:
     step_name_command_empty: "step %d의 name과 command는 비어 있을 수 없습니다"
     duplicate_step: "중복 step: %s"
     step_timeout_invalid: "step %q의 timeout이 올바르지 않습니다: %s"
+    step_on_failure_invalid: "step %q의 on_failure는 fail이나 warn이어야 합니다: %s"
     tag_limit: "%s의 tag 수는 %d개를 초과할 수 없습니다"
     tag_empty: "%s의 tag는 비어 있을 수 없습니다"
     duplicate_tag: "%s의 중복 tag: %s"

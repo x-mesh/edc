@@ -291,13 +291,13 @@ func runDNS(args []string, version string) int {
 	}
 	switch args[0] {
 	case "lookup":
-		return runTargetProbe(args[1:], version, "dns lookup", "dns.lookup", T("cli.prompt.host"), probeDNS)
+		return runDNSLookup(args[1:], version)
 	case "config":
 		return runSimple(args[1:], version, "dns config", "dns.config", probeDNSConfig)
 	case "compare":
 		return runDNSCompare(args[1:], version)
 	default:
-		fmt.Fprintln(os.Stderr, T("cli.usage", subcommandUsage("dns")+" ..."))
+		printDNSSubcommandHint(os.Stderr, args[0])
 		return 2
 	}
 }

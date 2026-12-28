@@ -42,10 +42,13 @@ func probeAllIPsWithOptions(ctx context.Context, dns Result, host, port, rawURL 
 	if options.ownerLookup == nil {
 		options.ownerLookup = newEndpointOwnerResolver(ripeStatURL).lookup
 	}
-	if dns.Status != StatusPass {
+	if dns.Status != StatusPass && dns.Status != StatusWarn {
 		return unsupported(endpointProbeID, T("observe.probe.endpoints_dns_failed"))
 	}
-	addresses, ok := dns.Metrics["addresses"].([]string)
+	addresses, ok := dns.Metrics["system_addresses"].([]string)
+	if !ok {
+		addresses, ok = dns.Metrics["addresses"].([]string)
+	}
 	if !ok || len(addresses) == 0 {
 		return unsupported(endpointProbeID, T("observe.probe.endpoints_empty"))
 	}

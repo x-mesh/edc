@@ -518,3 +518,26 @@ func TestGrepCodeWalkStopsInsideALargeDirectory(t *testing.T) {
 		t.Fatalf("live stop changed the result: %d and %d files, problems %v", len(files), len(whole), problems)
 	}
 }
+
+// 디렉터리 목록은 나눠 읽고 그 사이마다 stop을 본다. 반환된 파일 수만으로는 목록을 끝까지 읽고 버린 경우와 구분되지 않는다.
+func TestGrepReadDirStopsBetweenReads(t *testing.T) {
+	root := t.TempDir()
+	const reads = 3
+	for i := range reads * grepCodeReadEntries {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("f%05d", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for stopAt := 1; stopAt < reads; stopAt++ {
+		calls := 0
+		entries, err := grepReadDir(root, func() bool { calls++; return calls >= stopAt })
+		if err != nil || len(entries) != 0 || calls != stopAt {
+			t.Errorf("stop at read %d: %d entries, %d checks, error %v", stopAt, len(entries), calls, err)
+		}
+	}
+	calls := 0
+	entries, err := grepReadDir(root, func() bool { calls++; return false })
+	if err != nil || len(entries) != reads*grepCodeReadEntries || calls < reads {
+		t.Errorf("live stop: %d entries, %d checks, error %v", len(entries), calls, err)
+	}
+}

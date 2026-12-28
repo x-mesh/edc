@@ -44,7 +44,6 @@ var grepSemanticEncode = grepSemanticNative
 // errGrepSearchStopped는 stop이 켜져 뜻 검색을 멈췄다는 뜻이다.
 var errGrepSearchStopped = errors.New("search stopped")
 
-// grepSemanticNative는 stop이 켜지면 끝낸 벡터와 errGrepSearchStopped를 함께 돌려준다. 끝내지 못한 벡터는 nil이다.
 func grepSemanticNative(texts []string, progress io.Writer, stop func() bool) (grepSemanticEncoded, error) {
 	dir, err := grepModelDir()
 	if err != nil {
@@ -74,39 +73,56 @@ func grepSemanticNative(texts []string, progress io.Writer, stop func() bool) (g
 		return grepSemanticEncoded{}, fmt.Errorf("%s: %w", T("grep.semantic.backend_error"), err)
 	}
 	defer engine.close()
+	tokens := make([][]int64, len(texts))
+	for i, text := range texts {
+		tokens[i] = tokenizer.encode(text)
+	}
+	vectors, err := grepSemanticBatches(tokens, engine.encode, progress, stop)
+	if err != nil && !errors.Is(err, errGrepSearchStopped) {
+		return grepSemanticEncoded{}, fmt.Errorf("%s: %w", T("grep.semantic.backend_error"), err)
+	}
+	return grepSemanticEncoded{Revision: grepMiniLMRevision + ":onnx-" + grepRuntimeVersion + ":wordpiece-v1:chunk-content-v1", Vectors: vectors}, err
+}
+
+const grepSemanticBatch = 32
+
+// grepSemanticBatches는 긴 글부터 묶어 임베딩한다. stop이 켜지면 끝낸 벡터와 errGrepSearchStopped를 함께 돌려주고,
+// 끝내지 못한 벡터는 nil이다. 마지막 묶음 뒤에도 stop을 본다. 묶음이 하나뿐이면 도는 사이에 온 stop을 거기서만 볼 수 있다.
+func grepSemanticBatches(tokens [][]int64, encode func([][]int64) ([][]float32, error), progress io.Writer, stop func() bool) ([][]float32, error) {
 	type tokenizedText struct {
 		index int
 		ids   []int64
 	}
-	items := make([]tokenizedText, len(texts))
-	for i, text := range texts {
-		items[i] = tokenizedText{index: i, ids: tokenizer.encode(text)}
+	items := make([]tokenizedText, len(tokens))
+	for i, ids := range tokens {
+		items[i] = tokenizedText{index: i, ids: ids}
 	}
 	sort.SliceStable(items, func(i, j int) bool { return len(items[i].ids) > len(items[j].ids) })
-	result := grepSemanticEncoded{Revision: grepMiniLMRevision + ":onnx-" + grepRuntimeVersion + ":wordpiece-v1:chunk-content-v1", Vectors: make([][]float32, len(texts))}
+	vectors := make([][]float32, len(tokens))
+	stopped := func() bool { return stop != nil && stop() }
 	lastProgress := time.Now()
-	for start := 0; start < len(items); start += 32 {
-		if stop != nil && stop() {
-			return result, errGrepSearchStopped
-		}
-		end := min(len(items), start+32)
+	for start := 0; start < len(items) && !stopped(); start += grepSemanticBatch {
+		end := min(len(items), start+grepSemanticBatch)
 		batch := make([][]int64, 0, end-start)
 		for _, item := range items[start:end] {
 			batch = append(batch, item.ids)
 		}
-		encoded, err := engine.encode(batch)
+		encoded, err := encode(batch)
 		if err != nil {
-			return grepSemanticEncoded{}, fmt.Errorf("%s: %w", T("grep.semantic.backend_error"), err)
+			return nil, err
 		}
 		for i, vector := range encoded {
-			result.Vectors[items[start+i].index] = vector
+			vectors[items[start+i].index] = vector
 		}
 		if end < len(items) && time.Since(lastProgress) >= 5*time.Second {
 			fmt.Fprintln(progress, T("grep.model.embedding_progress", end, len(items)))
 			lastProgress = time.Now()
 		}
 	}
-	return result, nil
+	if stopped() {
+		return vectors, errGrepSearchStopped
+	}
+	return vectors, nil
 }
 
 func grepSemanticRoot(paths []string) (string, error) {

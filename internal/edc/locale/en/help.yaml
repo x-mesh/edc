@@ -37,14 +37,15 @@ command:
   dns:
     summary: "Name lookup and resolver setup"
     sub:
-      lookup: "addresses that the system resolver returns"
+      lookup: "IPv4 and IPv6 addresses of a name"
       compare: "system DNS against 1.1.1.1 or --resolver"
       config: "resolver settings of this host"
     option:
-      resolver: "compare against this DNS server; repeat for more"
+      resolver: "lookup: ask this DNS server; compare: compare against it, repeat for more"
     notes:
       - "lookup reads addresses; compare checks system DNS against other resolvers."
       - "compare uses 1.1.1.1 unless --resolver is given."
+      - "If the system answer has no IPv4 or no IPv6, lookup also asks the DNS servers configured on this host."
   tcp:
     summary: "TCP connection check"
     option:

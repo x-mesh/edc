@@ -525,3 +525,13 @@ func TestStepsViewShowsCommandsUploadsAndTags(t *testing.T) {
 		}
 	}
 }
+
+func TestEditStepKeepsOnFailure(t *testing.T) {
+	recipe := sampleRecipe()
+	recipe.Steps[1].OnFailure = "warn"
+	model, _, _ := newRecipeModel(t, recipe)
+	model = press(model, "r", "down", "e", "-v2", "enter", "enter", "enter", "enter", "enter", "enter", "enter", "enter")
+	if got := model.recipe.Recipe().Steps[1]; got.Name != "copy-v2" || got.OnFailure != "warn" {
+		t.Fatalf("step = %+v", got)
+	}
+}

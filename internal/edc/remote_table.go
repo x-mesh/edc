@@ -257,9 +257,17 @@ func remoteStepLegend(recipe remoteRecipe, hosts []remoteHost) []string {
 	}
 	lines := make([]string, 0, len(recipe.Steps))
 	for _, step := range recipe.Steps {
-		line := liveCell(step.Name, width+remoteColumnGap) + step.Command
+		// 여러 줄 command를 그대로 쓰면 목록의 줄 수가 step 수와 달라진다.
+		command, rest, _ := strings.Cut(step.Command, "\n")
+		if rest != "" {
+			command += " …"
+		}
+		line := liveCell(step.Name, width+remoteColumnGap) + command
 		if step.Verify != "" {
 			line += "  →  " + step.Verify
+		}
+		if step.WarnOnFailure {
+			line += "   on_failure " + remoteOnFailureWarn
 		}
 		if len(step.Tags) > 0 {
 			line += "   tags " + strings.Join(step.Tags, ", ")

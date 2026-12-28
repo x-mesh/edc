@@ -37,6 +37,7 @@ remote:
     step_name_command_empty: "step %d の name と command は空にできません"
     duplicate_step: "重複した step: %s"
     step_timeout_invalid: "step %q の timeout が正しくありません: %s"
+    step_on_failure_invalid: "step %q の on_failure は fail か warn にしてください: %s"
     tag_limit: "%s の tag 数は %d を超えられません"
     tag_empty: "%s の tag は空にできません"
     duplicate_tag: "%s の重複した tag: %s"

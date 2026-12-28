@@ -37,6 +37,7 @@ remote:
     step_name_command_empty: "the name and the command of step %d cannot be empty"
     duplicate_step: "duplicate step: %s"
     step_timeout_invalid: "the timeout of step %q is not correct: %s"
+    step_on_failure_invalid: "on_failure of step %q must be fail or warn: %s"
     tag_limit: "%s cannot have more than %d tags"
     tag_empty: "%s cannot have an empty tag"
     duplicate_tag: "duplicate tag in %s: %s"

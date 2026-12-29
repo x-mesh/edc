@@ -76,6 +76,7 @@ func runAI(args []string, version string) int {
 		return 2
 	}
 	defer collector.close()
+	collector.scanner.skipSeconds = true
 
 	var writer io.Writer = os.Stdout
 	if *jsonPath != "" && *jsonPath != "-" {

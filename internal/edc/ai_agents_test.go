@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1038,4 +1039,44 @@ func TestRunAIAgentLogReportsJSONWriteErrors(t *testing.T) {
 	if code := runAIAgentLog(aiFailingWriter{}, claudeDir, session, false, true); code != 1 {
 		t.Fatalf("a failing output returned %d, want 1", code)
 	}
+}
+
+// 새 줄만 이어 읽은 상태는 줄마다 처음부터 다시 읽은 상태와 같아야 한다. 덜 쓴 줄은 줄바꿈이 올 때까지 읽지 않는다.
+func TestAITranscriptFollowsNewLinesLikeAFreshRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	testWrite(t, path, "")
+	live := newAITaskReaderWithout()
+	lines := append([]string{}, testAgentLines...)
+	lines = append(lines,
+		`{"type":"api-request","timestamp":"2026-11-17T00:40:00Z"}`,
+		`{"type":"api-request-blob","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"copy"}]}}`,
+		`{"parentUuid":"p","type":"attachment","timestamp":"2026-11-17T00:40:01Z","attachment":{"type":"hook_success"}}`,
+		`{"type":"assistant","timestamp":"2026-11-17T00:40:02Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}`,
+	)
+	check := func(step string) {
+		t.Helper()
+		stat, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, want := live.read(path, stat), newAITaskReaderWithout().read(path, stat)
+		if got.stopped() != want.stopped() || !reflect.DeepEqual(got.step, want.step) || got.cwd != want.cwd || !got.started.Equal(want.started) {
+			t.Fatalf("%s: got stopped=%v step=%+v cwd=%q, want stopped=%v step=%+v cwd=%q", step, got.stopped(), got.step, got.cwd, want.stopped(), want.step, want.cwd)
+		}
+	}
+	check("empty")
+	for index, line := range lines {
+		appendAIFixture(t, path, line[:len(line)/2])
+		check(fmt.Sprintf("half of line %d", index))
+		appendAIFixture(t, path, line[len(line)/2:]+"\n")
+		check(fmt.Sprintf("line %d", index))
+	}
+	if transcript := live.transcripts[path]; !transcript.stopped() || transcript.step == nil || transcript.step.Text != "done" {
+		t.Fatalf("final state stopped=%v step=%+v", transcript.stopped(), transcript.step)
+	}
+	testWrite(t, path, lines[0]+"\n")
+	if err := os.Chtimes(path, time.Now(), time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	check("a rewritten shorter file")
 }

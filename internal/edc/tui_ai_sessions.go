@@ -18,9 +18,10 @@ const aiSessionsDetailLines = 12
 
 func runAISessionsDashboard(path string, needs, all, bell bool) int {
 	home, _ := os.UserHomeDir()
-	model := aiSessionsModel{tail: &aiEventTail{path: path}, needs: needs, all: all, bell: bell, alerted: map[string]time.Time{}, activities: aiActivityReader{},
-		tasks: newAITaskReader(), claudeDir: aiClaudeDir(home)}
-	if _, err := tea.NewProgram(model, tea.WithInput(os.Stdin), tea.WithOutput(os.Stdout)).Run(); err != nil {
+	tail := &aiEventTail{path: path}
+	model := aiSessionsModel{tail: tail, needs: needs, all: all, bell: bell, alerted: map[string]time.Time{}, activities: aiActivityReader{},
+		tasks: newAITaskReader(tail), claudeDir: aiClaudeDir(home)}
+	if _, err := tea.NewProgram(model, tea.WithInput(os.Stdin), tea.WithOutput(os.Stdout), tea.WithFPS(topRenderFPS)).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -28,8 +29,9 @@ func runAISessionsDashboard(path string, needs, all, bell bool) int {
 }
 
 type aiSessionsModel struct {
-	tail          *aiEventTail
-	events        []aiHookEvent
+	tail *aiEventTail
+	// folded는 이벤트를 접은 상태다. 판정은 사본에 해서, 키를 눌러 다시 고를 때도 같은 상태에서 시작한다.
+	folded        map[string]*aiSession
 	sessions      []aiSession
 	now           time.Time
 	needs, all    bool
@@ -53,7 +55,7 @@ type aiSessionsModel struct {
 }
 
 type aiSessionsReadMsg struct {
-	events []aiHookEvent
+	folded map[string]*aiSession
 	tasks  []aiTask
 	err    error
 	at     time.Time
@@ -66,7 +68,7 @@ func (model aiSessionsModel) readCmd(delay time.Duration) tea.Cmd {
 	tail, tasks, claudeDir := model.tail, model.tasks, model.claudeDir
 	read := func(at time.Time) tea.Msg {
 		err := tail.read()
-		msg := aiSessionsReadMsg{events: tail.events, err: err, at: at}
+		msg := aiSessionsReadMsg{folded: tail.sessions(), err: err, at: at}
 		if tasks != nil {
 			// Claude Code를 쓰지 않는 host에는 projects 디렉터리가 없다. 세션 목록은 그대로 보인다.
 			msg.tasks, _ = tasks.list(claudeDir, at)
@@ -90,7 +92,7 @@ func (model aiSessionsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		model.activity = &activity
 		return model, cmd
 	case aiSessionsReadMsg:
-		model.events, model.err, model.now, model.running = value.events, value.err, value.at, value.tasks
+		model.folded, model.err, model.now, model.running = value.folded, value.err, value.at, value.tasks
 		fresh := model.refresh()
 		model.loaded = true
 		next := model.readCmd(aiScanInterval)
@@ -137,10 +139,10 @@ func (model aiSessionsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return model, nil
 }
 
-// refresh는 이벤트를 다시 접는다. 첫 읽기 뒤에 새로 입력을 요청한 세션이 있으면 true를 돌려준다.
+// refresh는 접은 상태에서 보일 세션을 다시 고른다. 첫 읽기 뒤에 새로 입력을 요청한 세션이 있으면 true를 돌려준다.
 // 처음 읽은 요청은 화면을 열기 전부터 있던 것이므로 알리지 않는다.
 func (model *aiSessionsModel) refresh() bool {
-	model.sessions = selectAISessions(foldAIHookEvents(model.events), model.now, model.needs, model.all, aiProcessAlive, aiFileModified)
+	model.sessions = selectAISessions(cloneAISessions(model.folded), model.now, model.needs, model.all, aiProcessAlive, aiFileModified)
 	if model.activities != nil {
 		model.activities.annotate(model.sessions, model.now)
 	}
@@ -204,7 +206,7 @@ func (model aiSessionsModel) openActivity() (tea.Model, tea.Cmd) {
 		target = aiTask{Kind: "session", ID: session.Session, Session: session.Session, Cwd: session.Cwd, Transcript: session.Transcript}
 	}
 	model.activityGen++
-	activity := aiAgentsModel{feed: &aiAgentsFeed{claudeDir: model.claudeDir, reader: newAITaskReader()}, width: model.width, height: model.height,
+	activity := aiAgentsModel{feed: &aiAgentsFeed{claudeDir: model.claudeDir, reader: newAITaskReader(newAIEventTail())}, width: model.width, height: model.height,
 		target: &target, generation: model.activityGen}
 	model.activity = &activity
 	return model, activity.readCmd(0)
@@ -256,7 +258,7 @@ func (model aiSessionsModel) View() tea.View {
 		lines = append(lines, richPaint(model.err.Error(), richRed, false))
 	case !model.loaded:
 		lines = append(lines, richDim("reading "+model.tail.path))
-	case len(model.events) == 0:
+	case len(model.folded) == 0:
 		lines = append(lines, T("observe.ai.sessions.no_events", model.tail.path))
 	case len(model.sessions) == 0:
 		lines = append(lines, richDim(T("observe.ai.sessions.none")))

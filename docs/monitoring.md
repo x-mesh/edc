@@ -339,6 +339,7 @@ To read the recorded samples of a period, add `--since`, `--from`, or `--to` to 
 
 ```bash
 edc top --group web --since 6h
+edc top --group web --since 7d --step 6h
 edc top --group web --from 2026-12-08T00:00:00Z --to 2026-12-08T06:00:00Z --json -
 ```
 
@@ -356,7 +357,7 @@ edc top --group web --since 24h --step 1h
 
 The periods start at multiples of `--step` from 1970-01-01 00:00 UTC. If the step does not divide one day, such as `7m`, the periods do not start at midnight. The first period and the last period can be shorter, because `--from` and `--to` cut them. Thus, these periods can have fewer samples. `--step` must be 1s or more. The table shows one row for each host and period, in time order. The `START` column shows the start of the period in local time. A host that fails or has no periods gets one more row with its state and detail. With `--json`, edc writes one line for each period: `{"host", "state": "ok", "bucket"}`. The bucket has `start`, `count`, and `avg` and `max` for `cpu_pct`, `memory_pct`, `load1`, `disk_bytes_per_s`, and `net_bytes_per_s`. With `--step`, `--limit` counts periods.
 
-edc stops reading a host after 10000 samples. Use `--limit` to change this number. The samples of one time stay together, thus a host can give some more samples than the limit. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. Each host has its own `next`. To read the remaining samples of a host, run the command again with `--from` set to the `next` of that host.
+edc stops reading a host after 10000 samples. Use `--limit` to change this number. The samples of one time stay together, thus a host can give some more samples than the limit. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. Each host has its own `next`. In the table, the average and the maximum of that host then cover only the samples before `next`. To see the whole period, use `--step`. To read the remaining samples of a host, run the command again with `--from` set to the `next` of that host.
 
 The exit code is 0 if each host is `ok` or `truncated`, and 1 if not. If you stop the command before all hosts end, the exit code is 1. A period adds these states:
 

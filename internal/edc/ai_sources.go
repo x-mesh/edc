@@ -504,6 +504,8 @@ type aiTokenScanner struct {
 	// seconds는 같은 token을 기록 시각과 함께 초마다 모은 것이다. edc top이 행마다 직전 행 뒤부터 그 행까지 들어온 요청을
 	// 보인다. 행 시각은 초 경계에 맞지 않으므로 초 합계가 아니라 ms 시각을 남긴다. 빈 초는 두지 않는다.
 	seconds map[string]map[int64][]aiStampedUsage
+	// skipSeconds면 seconds를 모으지 않는다. edc ai는 구간 합계만 보인다.
+	skipSeconds bool
 	// seen은 Claude 응답 하나가 여러 줄에 기록되는 것을 한 번만 센다.
 	seen map[string]aiSeenMessage
 	// walked는 마지막으로 디렉터리를 모두 훑은 시각이다. 그 사이의 scan은 이미 아는 파일의 크기만 본다.
@@ -603,6 +605,10 @@ func (snapshot aiUsageSnapshot) rows(end time.Time, size time.Duration, count in
 	}
 	for provider, buckets := range snapshot.Buckets {
 		for bucket, usage := range buckets {
+			// 하루치 구간 대부분은 화면에 보이는 행보다 앞이다. 현지 시각으로 바꾸기 전에 거른다.
+			if count == 0 || bucket.Before(rows[0].Start) {
+				continue
+			}
 			position, ok := index[aiRowStart(bucket, size)]
 			if !ok {
 				continue
@@ -653,8 +659,8 @@ func (scanner *aiTokenScanner) scan(now time.Time) aiUsageSnapshot {
 				delete(seconds, second)
 				continue
 			}
-			// scanner는 다음 scan에서 같은 slice에 덧붙이므로, 화면이 읽는 사본은 따로 둔다.
-			copied[second] = slices.Clone(stamps)
+			// scanner는 다음 scan에서 뒤에 덧붙이기만 하므로, 화면은 지금 길이까지만 보면 배열을 함께 써도 된다.
+			copied[second] = slices.Clip(stamps)
 		}
 		snapshot.Seconds[provider] = copied
 	}
@@ -787,6 +793,9 @@ func (scanner *aiTokenScanner) add(provider string, at, oldest time.Time, usage 
 	value := scanner.buckets[provider][bucket]
 	value.add(usage)
 	scanner.buckets[provider][bucket] = value
+	if scanner.skipSeconds {
+		return
+	}
 	scanner.seconds[provider][at.Unix()] = append(scanner.seconds[provider][at.Unix()], aiStampedUsage{At: at.UnixMilli(), Usage: usage})
 }
 

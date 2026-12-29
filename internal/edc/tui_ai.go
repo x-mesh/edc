@@ -33,7 +33,7 @@ var aiColumns = []struct {
 
 func runAIDashboard(collector *aiCollector, poll time.Duration, version string) int {
 	model := aiModel{collector: collector, poll: poll, version: version, now: time.Now(), rowSize: time.Minute, sessionFeed: newAISessionFeed()}
-	if _, err := tea.NewProgram(model, tea.WithInput(os.Stdin), tea.WithOutput(os.Stdout)).Run(); err != nil {
+	if _, err := tea.NewProgram(model, tea.WithInput(os.Stdin), tea.WithOutput(os.Stdout), tea.WithFPS(topRenderFPS)).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

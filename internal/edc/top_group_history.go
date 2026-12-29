@@ -230,8 +230,12 @@ func (client topGroupClient) history(ctx context.Context, target topGroupTarget,
 		cursor = *next
 		if count >= window.limit {
 			at := cursor.UTC()
+			detail := "topgroup.detail.truncated"
+			if window.step == 0 {
+				detail = "topgroup.detail.truncated_samples"
+			}
 			return topGroupHistoryLine{Host: target.name, State: topGroupStateTruncated,
-				Detail: T("topgroup.detail.truncated", window.limit, at.Format(time.RFC3339Nano)), Next: &at}, nil
+				Detail: T(detail, window.limit, at.Format(time.RFC3339Nano)), Next: &at}, nil
 		}
 	}
 }

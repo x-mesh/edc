@@ -497,8 +497,9 @@ command:
   proc:
     summary: "Command line, resources, fds, sockets, and cgroup of one process"
     notes:
-      - "Give a PID or a command name. If several processes have the name, edc lists them."
+      - "Give a PID or a command name. If several processes have the name, edc lists them, highest CPU use first."
       - "The command line hides secret options and URL credentials, as listen does."
+      - "A long command line shows its start and its end. Then metrics.command_truncated is true in JSON, and -v shows all of it."
       - "Deleted files that the process still holds keep their disk space until the process closes them."
       - "Without root, the fds and sockets of another account show skip."
   jobs:

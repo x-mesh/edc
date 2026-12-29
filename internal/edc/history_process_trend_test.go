@@ -258,6 +258,15 @@ func TestHistoryProcessTrendReadsOldSchemaWithoutMemoryColumn(t *testing.T) {
 	if names, err := historyProcessNames(read, historyProcessByRSS); err != nil || len(names) != 1 || names[0].MaxMemory != 10 {
 		t.Fatalf("old-schema names=%+v err=%v", names, err)
 	}
+	if rows := historyJSONRows(t, read, "process", historyOptions{}); len(rows) != 1 || string(rows[0]["rss_bytes"]) != "10" || rows[0]["memory_bytes"] != nil {
+		t.Fatalf("old-schema process rows=%v", rows)
+	}
+	if rows := historyJSONRows(t, read, "top", historyOptions{}); len(rows) != 1 {
+		t.Fatalf("old-schema top rows=%v", rows)
+	}
+	if samples, err := loadHistoryProcessSample(read, "run", 1); err != nil || len(samples) != 1 || samples[0].PID != 1 {
+		t.Fatalf("old-schema sample processes=%+v err=%v", samples, err)
+	}
 	filter, _ := parseTopProcessFilter("old")
 	if summary, err := historyProcessTrendBuckets(read, historyTrendOptions{metric: "memory_bytes", process: filter, by: "day"}, time.UTC, func(historyTrendBucket) error { return nil }); err != nil || summary != (historyTrendSummary{}) {
 		t.Fatalf("old-schema memory trend=%+v err=%v", summary, err)

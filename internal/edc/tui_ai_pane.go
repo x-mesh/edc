@@ -38,21 +38,22 @@ func newAISessionFeed() *aiSessionFeed {
 		return nil
 	}
 	home, _ := os.UserHomeDir()
-	return &aiSessionFeed{tail: &aiEventTail{path: path}, activities: aiActivityReader{}, tasks: newAITaskReader(), claudeDir: aiClaudeDir(home)}
+	tail := &aiEventTail{path: path}
+	return &aiSessionFeed{tail: tail, activities: aiActivityReader{}, tasks: newAITaskReader(tail), claudeDir: aiClaudeDir(home)}
 }
 
 func (feed *aiSessionFeed) read(now time.Time) aiSessionFeedMsg {
 	if err := feed.tail.read(); err != nil {
 		return aiSessionFeedMsg{err: err}
 	}
-	sessions := selectAISessions(foldAIHookEvents(feed.tail.events), now, false, false, aiProcessAlive, aiFileModified)
+	sessions := selectAISessions(feed.tail.sessions(), now, false, false, aiProcessAlive, aiFileModified)
 	feed.activities.annotate(sessions, now)
 	if feed.tasks != nil {
 		// Claude Code를 쓰지 않는 host에는 projects 디렉터리가 없다. 세션 목록은 그대로 보인다.
 		running, _ := feed.tasks.list(feed.claudeDir, now)
 		attachAITasks(sessions, running)
 	}
-	return aiSessionFeedMsg{sessions: sessions, hasEvents: len(feed.tail.events) > 0}
+	return aiSessionFeedMsg{sessions: sessions, hasEvents: len(feed.tail.folded) > 0}
 }
 
 func aiSessionCounts(sessions []aiSession) map[aiSessionState]int {

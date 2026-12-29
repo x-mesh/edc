@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1094,6 +1096,83 @@ func TestHistoryStoresProcessesOnceWithoutPlaceholderLimits(t *testing.T) {
 	if len(samples) != 1 || json.Unmarshal(samples[0]["processes"], &attached) != nil || len(attached) != 2 || attached[0].PID != 7 {
 		t.Fatalf("history top --json must still list the sample's processes: %s", mustHistoryJSON(t, samples))
 	}
+}
+
+// topProcessSample에 필드를 더하면 column이나 historyProcessPayload 가운데 한쪽에는 있어야 한다. 둘 다 없으면 기록에서 조용히 빠진다.
+func TestHistoryProcessFieldsAreStoredExactlyOnce(t *testing.T) {
+	names := func(value any) []string {
+		var names []string
+		for typeOf, index := reflect.TypeOf(value), 0; index < typeOf.NumField(); index++ {
+			names = append(names, strings.Split(typeOf.Field(index).Tag.Get("json"), ",")[0])
+		}
+		return names
+	}
+	stored := append([]string{"started", "command"}, historyMetricNames(historyProcessMetrics)...)
+	stored = append(stored, names(historyProcessPayload{})...)
+	want := names(topProcessSample{})
+	sort.Strings(stored)
+	sort.Strings(want)
+	if !reflect.DeepEqual(stored, want) {
+		t.Fatalf("stored fields = %v, want %v", stored, want)
+	}
+}
+
+func TestHistoryRebuildsProcessesFromColumnsAndPayload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "samples.db")
+	recorder := topHistoryFixture(t, path)
+	started := time.Date(2026, 10, 4, 1, 2, 3, 40000000, time.UTC)
+	rss, memory, read, write, switches := uint64(1<<40), uint64(1<<41), 12.34, 0.0, uint64(9)
+	want := []topProcessSample{
+		{PID: 7, PPID: 1, CWD: `/srv/"웹"`, Started: &started, Command: `ng"inx 한글`, CPU: 30.07, RSSBytes: &rss, MemoryBytes: &memory, Threads: 3, FDs: 4, DiskRead: &read, DiskWrite: &write,
+			Limits: &topProcessLimits{FD: topFDLimit{topLimitStatus: topLimitStatus{Status: "available"}}}, EBPF: &topProbeSample{WindowS: 1, ContextSwitches: &switches}},
+		{PID: 0, Command: "kernel_task"},
+	}
+	sample := historyFixtureSample(1, 40, topProcess{})
+	sample.Processes = &want
+	if err := recorder.Record(sample); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openHistoryDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var duplicated int
+	if err := db.QueryRow("SELECT count(*) FROM top_process_samples WHERE json_type(payload, '$.pid') IS NOT NULL OR json_type(payload, '$.command') IS NOT NULL").Scan(&duplicated); err != nil || duplicated != 0 {
+		t.Fatalf("rows that repeat columns in payload = %d, %v", duplicated, err)
+	}
+	check := func(form string) {
+		t.Helper()
+		var attached []topProcessSample
+		samples := historyJSONRows(t, db, "top", historyOptions{})
+		if len(samples) != 1 || json.Unmarshal(samples[0]["processes"], &attached) != nil || !reflect.DeepEqual(attached, want) {
+			t.Fatalf("%s: history top --json processes = %s", form, mustHistoryJSON(t, samples))
+		}
+		listed, err := loadHistoryProcess(db, historyOptions{})
+		if err != nil || len(listed) != 2 {
+			t.Fatalf("%s: processes = %+v, %v", form, listed, err)
+		}
+		opened, err := loadHistoryProcessSample(db, recorder.runID, 1)
+		if err != nil || len(opened) != 2 {
+			t.Fatalf("%s: sample processes = %+v, %v", form, opened, err)
+		}
+		for index := range want {
+			if !reflect.DeepEqual(opened[index].topProcessSample, want[index]) || !reflect.DeepEqual(listed[1-index].topProcessSample, want[index]) {
+				t.Fatalf("%s: process %d = %+v and %+v, want %+v", form, index, opened[index].topProcessSample, listed[1-index].topProcessSample, want[index])
+			}
+		}
+	}
+	check("new row")
+	// 이전 edc는 모든 값을 payload에 넣었다.
+	for index, process := range want {
+		if _, err := db.Exec("UPDATE top_process_samples SET payload=? WHERE id=?", string(mustHistoryJSON(t, process)), index+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("earlier row")
 }
 
 func TestHistoryListShowsAndFiltersAutoRecordTriggers(t *testing.T) {

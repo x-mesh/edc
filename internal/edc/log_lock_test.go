@@ -64,10 +64,11 @@ func TestLogLockWaitsAndAThirdRunSkips(t *testing.T) {
 		stderr string
 	}
 	waiter := make(chan outcome, 1)
-	go func() {
+	wait := func() {
 		code, stderr := logLockTestRun(t, dir, "--lock", lock, "--", "touch", marker)
 		waiter <- outcome{code, stderr}
-	}()
+	}
+	go wait()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		probe, err := openLogLockFile(lock + logLockWaitSuffix)
@@ -77,6 +78,15 @@ func TestLogLockWaitsAndAThirdRunSkips(t *testing.T) {
 			if !free {
 				break
 			}
+		}
+		// 확인하느라 잠근 순간에 두 번째 실행이 오면 기다리는 실행이 있다고 보고 건너뛴다. 그때는 다시 시작한다.
+		select {
+		case result := <-waiter:
+			if !strings.Contains(result.stderr, "one more is waiting") {
+				t.Fatalf("waiter ended early: %+v", result)
+			}
+			go wait()
+		default:
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the second run never took the wait lock")

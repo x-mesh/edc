@@ -271,7 +271,7 @@ const (
 	qualityTestInflightLimit = 8
 
 	qualityTestShortDeadline = 400 * time.Millisecond
-	qualityTestLongDeadline  = 800 * time.Millisecond
+	qualityTestLongDeadline  = 1500 * time.Millisecond
 	qualityTestShortMaxRun   = 100 * time.Millisecond
 	qualityTestUnreachedMAD  = 1000
 )
@@ -360,6 +360,12 @@ func qualityTestContext(t *testing.T) context.Context {
 	return ctx
 }
 
+// qualityTestWidenRPMWindow는 RPM을 요구하는 시험의 interval을 늘린다. RPM은 마지막 두 interval에 끝난 probe로만 구한다. 부하가 CPU를 다 쓰는
+// runner에서는 100ms 동안 끝난 probe가 하나도 없어 RPM이 빠질 수 있다.
+func qualityTestWidenRPMWindow(engine *responsivenessEngine) {
+	engine.params.ID, engine.params.MaxRun = 6*qualityTestInterval, 2*qualityTestMaxRun
+}
+
 func runQualityTestEngine(t *testing.T, engine *responsivenessEngine, ctx context.Context) Result {
 	t.Helper()
 	report, outcome, err := engine.Run(ctx)
@@ -372,6 +378,7 @@ func runQualityTestEngine(t *testing.T, engine *responsivenessEngine, ctx contex
 
 func TestQualityNativeRun(t *testing.T) {
 	engine := newQualityTestEngine(t, qualityTestServerOptions{http2: true, slurpBounded: true})
+	qualityTestWidenRPMWindow(engine)
 	result := runQualityTestEngine(t, engine, qualityTestContext(t))
 	if result.Status != StatusPass {
 		t.Fatalf("result = %+v", result)
@@ -430,6 +437,7 @@ func TestQualityNativeCancel(t *testing.T) {
 
 func TestQualityNativeHTTP1(t *testing.T) {
 	engine := newQualityTestEngine(t, qualityTestServerOptions{})
+	qualityTestWidenRPMWindow(engine)
 	result := runQualityTestEngine(t, engine, qualityTestContext(t))
 	if result.Status != StatusPass {
 		t.Fatalf("result = %+v", result)
@@ -507,8 +515,8 @@ func TestQualityNativeTimeoutSetsRunLength(t *testing.T) {
 	// 바깥 제한을 넘기면 끝까지 잰 실행도 일찍 멈춘 것(warn)이 된다. 바쁜 macOS runner에서는 마지막 interval의 연결 추가와
 	// 작업자 정리가 100ms 여유를 넘겼으므로, 기본값(여유 2s, 정리 1s)처럼 정리 시간을 여유보다 짧게 두고 여유를 넉넉히 준다.
 	// 실행은 여전히 MaxRun(100ms)보다 훨씬 길어서, MaxRun이 제한 있는 실행을 자르지 않는지 확인할 수 있다.
-	reserve := 3 * qualityTestReserve
-	engine.params.FinalizeReserve, engine.params.ShutdownGrace = reserve, qualityTestReserve/2
+	reserve := 10 * qualityTestReserve
+	engine.params.FinalizeReserve, engine.params.ShutdownGrace = reserve, reserve/2
 	ctx, cancel := context.WithTimeout(context.Background(), qualityTestLongDeadline)
 	defer cancel()
 	started := time.Now()

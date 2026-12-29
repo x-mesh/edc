@@ -199,7 +199,7 @@ func TestFindWalkReportsAStalledDirectory(t *testing.T) {
 		}
 	}
 	started := time.Now()
-	found, report := collectFind(t, findWalkOptions{roots: []string{root}, noIgnore: true, stall: 50 * time.Millisecond}, sources)
+	found, report := collectFind(t, findWalkOptions{roots: []string{root}, noIgnore: true, stall: 500 * time.Millisecond}, sources)
 	if !report.Partial || !reflect.DeepEqual(report.Stalled, []string{filepath.Join(root, "nfs")}) {
 		t.Fatalf("report = %+v", report)
 	}
@@ -318,9 +318,13 @@ func TestFindWalkDoesNotCallASlowReceiverAStall(t *testing.T) {
 			<-block
 		}
 	}
-	count := 0
-	report := findWalk(context.Background(), findWalkOptions{roots: []string{root}, workers: 4, noIgnore: true, stall: 20 * time.Millisecond}, sources, func(batch []findEntry) bool {
-		time.Sleep(10 * time.Millisecond)
+	count, batches := 0, 0
+	stall := 200 * time.Millisecond
+	report := findWalk(context.Background(), findWalkOptions{roots: []string{root}, workers: 4, noIgnore: true, stall: stall}, sources, func(batch []findEntry) bool {
+		// 처음 몇 묶음만 stall보다 오래 붙잡는다. 그동안 나머지 worker는 보낼 자리를 기다린다.
+		if batches++; batches <= 4 {
+			time.Sleep(stall + 50*time.Millisecond)
+		}
 		count += len(batch)
 		return true
 	})

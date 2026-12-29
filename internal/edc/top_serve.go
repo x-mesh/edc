@@ -822,8 +822,16 @@ func (history *topServeHistory) buckets(ctx context.Context, query topServeHisto
 		summary = topGroupHistorySummary{}
 	}
 	// payload 전체를 decode하면 1초 기록 7일(60만 행)에 수 초가 걸린다. 쓰는 지표만 한 번의 json_extract로 꺼낸다.
-	result, err := history.db.QueryContext(ctx, `SELECT s.time_ns, json_extract(s.payload, '$.cpu_user_pct', '$.cpu_system_pct', '$.memory_pct', '$.load1',
-		'$.disk_read_bytes_per_s', '$.disk_write_bytes_per_s', '$.net_in_bytes_per_s', '$.net_out_bytes_per_s')
+	// 압축 블록이 있는 DB는 같은 식의 값을 블록에 미리 담아 두어 payload를 풀지 않는다.
+	var version int
+	if err := history.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return reply, err
+	}
+	values := "json_extract(s.payload" + historyServePaths + ")"
+	if version == historyBlockSchemaVersion {
+		values = "s." + historyServeColumn
+	}
+	result, err := history.db.QueryContext(ctx, `SELECT s.time_ns, `+values+`
 		FROM top_samples s JOIN runs r ON r.id = s.run_id
 		WHERE s.time_ns >= ? AND s.time_ns < ? AND json_extract(r.payload, '$.source') = ? ORDER BY s.time_ns, s.id`,
 		query.from.UnixNano(), query.to.UnixNano(), historySourceServe)

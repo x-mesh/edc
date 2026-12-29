@@ -27,7 +27,7 @@ const (
 
 func historyBlockStatements() []string {
 	return []string{
-		`CREATE TABLE top_blocks (id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), from_ns INTEGER NOT NULL, to_ns INTEGER NOT NULL, format INTEGER NOT NULL, samples INTEGER NOT NULL, process_rows INTEGER NOT NULL, min_sample_id INTEGER NOT NULL, max_sample_id INTEGER NOT NULL, max_process_id INTEGER NOT NULL, host BLOB NOT NULL, processes BLOB NOT NULL)`,
+		`CREATE TABLE top_blocks (id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), from_ns INTEGER NOT NULL, to_ns INTEGER NOT NULL, format INTEGER NOT NULL, samples INTEGER NOT NULL, process_rows INTEGER NOT NULL, min_sample_id INTEGER NOT NULL, max_sample_id INTEGER NOT NULL, max_process_id INTEGER NOT NULL, host BLOB NOT NULL, processes BLOB NOT NULL, host_columns BLOB NOT NULL, process_columns BLOB NOT NULL, summary BLOB NOT NULL)`,
 		`CREATE INDEX top_blocks_run_time ON top_blocks(run_id, from_ns)`,
 		`CREATE INDEX top_blocks_time ON top_blocks(from_ns)`,
 	}
@@ -136,16 +136,8 @@ func writeHistoryBlockColumns(output *bytes.Buffer, objects []historyBlockObject
 var errHistoryBlock = errors.New("invalid history block")
 
 // decodeHistoryBlock은 압축한 frame의 행을 저장 순서대로 되돌린다. 값이 null인 항목은 payload에 넣지 않는다.
-// timeNS는 채우지 않는다. skip의 항목은 해석하지 않고 payload에서도 뺀다.
-func decodeHistoryBlock(frame []byte, skip ...string) ([]historyBlockRow, error) {
-	var prefixes [][]byte
-	for _, key := range skip {
-		name, err := json.Marshal(key)
-		if err != nil {
-			return nil, err
-		}
-		prefixes = append(prefixes, append(append([]byte{'['}, name...), ','))
-	}
+// timeNS는 채우지 않는다.
+func decodeHistoryBlock(frame []byte) ([]historyBlockRow, error) {
 	plain, err := zstd.Decode(frame)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errHistoryBlock, err)
@@ -157,9 +149,6 @@ func decodeHistoryBlock(frame []byte, skip ...string) ([]historyBlockRow, error)
 	for len(plain) > 0 {
 		line, rest, _ := bytes.Cut(plain, []byte("\n"))
 		plain = rest
-		if slices.ContainsFunc(prefixes, func(prefix []byte) bool { return bytes.HasPrefix(line, prefix) }) {
-			continue
-		}
 		var pair [2]json.RawMessage
 		var key string
 		var values []json.RawMessage

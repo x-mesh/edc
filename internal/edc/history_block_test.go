@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/x-mesh/fastcompress/zstd"
 )
 
 var historyBlockFixtureStart = time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
@@ -105,11 +108,7 @@ func compactHistoryFixture(t *testing.T, path string, keep time.Time) {
 	for _, b := range blocks {
 		samples := read("SELECT id, id, time_ns, payload FROM top_samples"+within, b)
 		processes := read("SELECT id, sample_id, time_ns, payload FROM top_process_samples"+within, b)
-		host, err := encodeHistoryBlockHost(samples)
-		if err != nil {
-			t.Fatal(err)
-		}
-		packed, err := encodeHistoryBlockProcesses(processes)
+		encoded, err := encodeHistoryBlock(samples, processes)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,8 +116,9 @@ func compactHistoryFixture(t *testing.T, path string, keep time.Time) {
 		for _, process := range processes {
 			maxProcess = process.id
 		}
-		exec("INSERT INTO top_blocks(run_id, from_ns, to_ns, format, samples, process_rows, min_sample_id, max_sample_id, max_process_id, host, processes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-			b.run, samples[0].timeNS, samples[len(samples)-1].timeNS, historyBlockFormat, len(samples), len(processes), samples[0].id, samples[len(samples)-1].id, maxProcess, host, packed)
+		exec("INSERT INTO top_blocks(run_id, from_ns, to_ns, format, samples, process_rows, min_sample_id, max_sample_id, max_process_id, host, processes, host_columns, process_columns, summary) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+			b.run, samples[0].timeNS, samples[len(samples)-1].timeNS, historyBlockFormat, len(samples), len(processes), samples[0].id, samples[len(samples)-1].id, maxProcess,
+			encoded.host, encoded.processes, encoded.hostColumns, encoded.processColumns, encoded.summary)
 		for _, table := range []string{"top_process_samples", "top_samples"} {
 			exec("DELETE FROM "+table+within[:strings.Index(within, " ORDER BY")], b.run, b.window*historyBlockSpan, (b.window+1)*historyBlockSpan)
 		}
@@ -279,6 +279,10 @@ func testHistoryBlockEquivalence(t *testing.T, plain, blocks *sql.DB, keep time.
 		"SELECT command_folded, max(COALESCE(memory_bytes,rss_bytes)), avg(cpu_pct), count(DISTINCT started), count(threads), count(fds) FROM top_process_samples GROUP BY command_folded ORDER BY command_folded",
 		"SELECT s.id, p.id, p.pid FROM top_samples s LEFT JOIN top_process_samples p ON p.run_id=s.run_id AND p.time_ns=s.time_ns AND p.sample_id=s.id ORDER BY s.id, p.id",
 		"SELECT id, " + historyStoredProcessesColumn + " FROM top_samples ORDER BY id",
+		// 같은 연결에서 좁은 열을 읽은 뒤 넓은 열을 읽어 풀어 둔 블록을 다시 쓰지 않는지 본다.
+		"SELECT time_ns FROM top_process_samples ORDER BY time_ns, id",
+		"SELECT command_folded FROM top_process_samples ORDER BY time_ns, id",
+		"SELECT pid, rss_bytes, command FROM top_process_samples ORDER BY time_ns, id",
 		"SELECT EXISTS(SELECT 1 FROM top_samples), EXISTS(SELECT 1 FROM top_process_samples)",
 		"SELECT id FROM top_samples WHERE id IN (1, 2, 41, 999) ORDER BY id",
 	} {
@@ -310,6 +314,13 @@ func testHistoryBlockEquivalence(t *testing.T, plain, blocks *sql.DB, keep time.
 		}
 		if !reflect.DeepEqual(want, got) {
 			t.Errorf("%s:\nrows   %+v\nblocks %+v", name, want, got)
+		}
+	}
+	for _, bounds := range [][2]time.Time{{historyBlockFixtureStart, historyBlockFixtureStart.Add(5 * time.Hour)}, {from, to}} {
+		for _, only := range []string{"", serveRun} {
+			same("overview "+bounds[0].Format(time.Kitchen)+" "+only, func(db *sql.DB) (any, error) {
+				return loadHistoryOverview(db, historyOverviewOptions{run: only, from: bounds[0], to: bounds[1]})
+			})
 		}
 	}
 	same("growth", func(db *sql.DB) (any, error) {
@@ -416,13 +427,6 @@ func TestHistoryBlockFrames(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decoded = %q, want %q", got, want)
 	}
-	skipped, err := decodeHistoryBlock(frame, "command")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text := string(skipped[0].payload); strings.Contains(text, "command") || !strings.Contains(text, "rss_bytes") {
-		t.Fatalf("skipped payload = %s", text)
-	}
 	empty, err := encodeHistoryBlockProcesses(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -432,5 +436,42 @@ func TestHistoryBlockFrames(t *testing.T) {
 	}
 	if _, err := decodeHistoryBlock(frame[:len(frame)/2]); err == nil {
 		t.Fatal("truncated frame decoded")
+	}
+}
+
+func TestHistoryColumnsRoundTrip(t *testing.T) {
+	set := newHistoryColumnSet(4)
+	for i, value := range []any{int64(math.MaxInt64), int64(math.MinInt64), nil, int64(0)} {
+		set.put("int", i, value)
+	}
+	for i, value := range []any{1.5, "", "한글", nil} {
+		set.put("mixed", i, value)
+	}
+	frame, err := encodeHistoryColumns(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decodeHistoryColumns(frame, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, set) {
+		t.Fatalf("decoded = %#v, want %#v", got, set)
+	}
+	only, err := decodeHistoryColumns(frame, func(name string) bool { return name == "mixed" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(only.columns) != 1 || !reflect.DeepEqual(only.columns["mixed"], set.columns["mixed"]) {
+		t.Fatalf("selected = %#v", only.columns)
+	}
+	plain, err := zstd.Decode(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for length := range len(plain) {
+		if _, err := decodeHistoryColumns(zstd.Encode(nil, plain[:length], historyBlockLevel), nil); err == nil {
+			t.Fatalf("decoded %d of %d bytes", length, len(plain))
+		}
 	}
 }

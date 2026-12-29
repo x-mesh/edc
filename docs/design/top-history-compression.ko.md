@@ -1,8 +1,10 @@
 # edc top 기록 압축 저장 설계안
 
-상태: 1단계(블록 형식과 조회)를 구현했습니다. 블록을 쓰는 코드는 아직 없습니다.
+상태: 1단계(블록 형식과 조회)와 3단계(긴 기간 조회)를 구현했습니다. 블록을 쓰는 코드는 아직 없습니다.
 
 ## 요약
+
+아래 표는 payload만 압축한 처음 추정입니다. 지표 열을 더한 실제 용량은 30일 110 MB(1/59)이며 [3단계 결과](#3단계-결과)에 있습니다.
 
 `edc top` 기록에서 지난 시간의 행을 1시간 단위 블록으로 모아 `github.com/x-mesh/fastcompress/zstd` 수준 1로 압축합니다. 30일 기록이 약 6.5 GB에서 약 72 MB(1/90)로 줄어듭니다.
 
@@ -46,13 +48,15 @@ CREATE TABLE top_blocks (
   max_sample_id INTEGER NOT NULL,
   max_process_id INTEGER NOT NULL,
   host BLOB NOT NULL,              -- zstd frame
-  processes BLOB NOT NULL          -- zstd frame
+  processes BLOB NOT NULL,         -- zstd frame
+  host_columns BLOB NOT NULL,      -- SQL column 값, 이진 형식
+  process_columns BLOB NOT NULL,
+  summary BLOB NOT NULL            -- 명령별 합, zstd로 압축한 JSON
 );
 CREATE INDEX top_blocks_run_time ON top_blocks(run_id, from_ns);
 CREATE INDEX top_blocks_time ON top_blocks(from_ns);
 ```
 
-지표별 count, sum, max와 명령 이름 목록을 담는 `summary` 열은 3단계에서 더합니다.
 
 블록 하나는 실행(run) 하나의 1시간(UTC 정시 기준)입니다.
 
@@ -108,21 +112,43 @@ max(top_samples의 max(id), top_blocks의 max(max_sample_id)) + 1
 - 조회가 `payload`를 읽지 않으면 `network_limits`처럼 큰 항목은 해석하지 않습니다.
 - 블록 확인은 DB를 열 때 `user_version`으로 합니다. 2단계에서는 압축하는 쪽이 읽기 handle을 열기 전에 버전을 올려야 합니다.
 
+## 3단계 결과
+
+블록마다 payload 말고 두 가지를 더 저장합니다.
+
+- 지표 열(`history_columns.go`): SQL column 값을 열마다 길이를 앞에 둔 이진 형식으로 저장합니다. `payload`를 읽지 않는 조회는 JSON을 해석하지 않고 요청한 열만 풉니다. 이력 API가 읽는 값 8개는 숨은 열 `serve_metrics`에 둡니다.
+- 명령별 요약: `history overview`의 프로세스 순위를 구간 안에 다 든 블록은 요약으로, 걸친 블록과 행은 행으로 더합니다.
+
+`history overview`의 지표 계산은 지표마다 2~3번이던 조회를 한 번으로 바꿨습니다. 행 DB에도 적용되며, 하루치 운영 DB에서 출력이 같았습니다.
+
+### 용량
+
+운영 DB 하루치를 30일로 늘린 블록 DB(780블록)로 쟀습니다.
+
+| 항목 | 30일 |
+|---|---|
+| payload | 약 62 MB |
+| 지표 열 | 약 47 MB |
+| 명령별 요약 | 약 2 MB |
+| 합계 | 110 MB (6.5 GB의 1/59) |
+
+payload에서 지표 열과 겹치는 항목을 빼면 payload가 하루 2.05 MB에서 1.02 MB로 줄어드는 것을 쟀습니다. 합계는 약 80 MB가 될 것으로 추정합니다. payload를 열에서 다시 조립해야 해서 구현하지 않았습니다.
+
 ### 조회 시간
 
-운영 DB의 하루치(표본 8,640개, 프로세스 행 28.6만 개)를 복사해 26개 블록으로 바꿔 쟀습니다. 8개 조회의 출력은 행 DB와 같았습니다. 블록 데이터는 2.03 MB였습니다.
-
-| 조회 | 행 | 블록 |
+| 조회 (30일 블록 DB) | 시간 | 최대 메모리 |
 |---|---|---|
-| `history top` | 0.09초 | 0.21초 |
-| `history process --process edc` | 0.08초 | 0.59초 |
-| `history trend --metric cpu_pct` | 0.12초 | 1.06초 |
-| `history trend --process edc` (1시간) | 1.00초 | 0.83초 |
-| `history growth` (1시간) | 0.05초 | 0.04초 |
-| `history overview` (1시간) | 0.16초 | 1.58초 |
-| `history overview` (24시간) | 2.09초 | 26초 |
+| `history top` | 0.12초 | 48 MB |
+| `history process --process edc` | 0.43초 | 66 MB |
+| `history trend --metric cpu_pct` | 1.2초 | 43 MB |
+| `history overview` 1시간 | 0.8초 | 51 MB |
+| `history overview` 30일 | 4.2초 | 재지 않음 |
+| 이력 API `step=1h` 30일 | 페이지당 1.2초, 3페이지 | 재지 않음 |
+| `history trend --process edc` 30일 | 278초 | 113 MB |
 
-`overview`는 지표마다 구간 전체를 다시 훑어 블록을 16번 넘게 풉니다. 24시간에 26초이므로 30일은 분 단위가 됩니다. 3단계의 블록 요약이 없으면 압축을 기본으로 켤 수 없습니다. 이력 API(`--group --since`)의 10초 제한도 3단계에서 재야 합니다.
+`history trend --process`는 표본마다 프로세스 테이블을 다시 찾아 느립니다. 행 DB도 같은 query가 24시간에 234초 걸렸으므로(블록 DB는 6.4초), 블록이 만든 문제는 아닙니다. 따로 고쳐야 합니다.
+
+30일 행 DB는 만들지 않아 같은 구간의 행 DB 시간과는 비교하지 않았습니다.
 
 ## 호환성
 
@@ -141,9 +167,11 @@ max(top_samples의 max(id), top_blocks의 max(max_sample_id)) + 1
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | 1 (완료) | 블록 encode/decode와 가상 테이블. 압축은 쓰지 않음 | 같은 기록을 행과 블록으로 만든 두 DB의 모든 조회 결과가 같음 |
+| 3 (완료) | 지표 열, 명령별 요약, 긴 기간 조회 | 30일 DB에서 이력 API가 10초 안에 응답 |
 | 2 | `--compress` 옵션, 압축과 삭제, ID 지정, 정리 | 중단, 동시 writer, 전체 삭제 뒤 ID 시험 통과 |
-| 3 | 블록 요약과 긴 기간 조회 최적화 | 30일 DB에서 이력 API가 10초 안에 응답 |
 | 4 | 기본값 전환 여부 결정 | 운영 DB에서 용량과 queue 오류 확인 |
+
+2단계에서 압축할 때 드는 CPU는 지표 열과 요약을 만드는 몫만큼 위 추정보다 커집니다. 2단계에서 다시 잽니다.
 
 보존 기간 기본값(7일)을 30일로 바꾸는 것은 이 설계와 별개로 정합니다.
 
@@ -162,4 +190,4 @@ max(top_samples의 max(id), top_blocks의 max(max_sample_id)) + 1
 - 8코어 Xeon Silver 4112, load 4~5, 낮은 우선순위
 - `top serve` 기본 설정(10초 간격, 프로세스 상위 20)의 운영 DB에서 최근 하루치
 - 호스트 1대의 하루치만 쟀으므로, 프로세스 종류와 명령줄 길이가 다르면 비율이 달라집니다.
-- 메모리 사용량, 블록 요약 크기, 압축 중 쓰기 지연, 30일 DB의 조회 시간, 이력 API의 응답 시간은 재지 않았습니다.
+- 압축 중 쓰기 지연과 압축 CPU는 재지 않았습니다.

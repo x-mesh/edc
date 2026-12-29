@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -280,46 +281,11 @@ func loadHistoryOverview(db *sql.DB, options historyOverviewOptions) (historyOve
 		condition = "run_id=? AND " + condition
 		vals = append([]any{options.run}, vals...)
 	}
-	if err := db.QueryRow("SELECT COUNT(DISTINCT run_id), COUNT(*) FROM top_samples WHERE "+condition, vals...).Scan(&out.Runs, &out.Samples); err != nil {
-		return out, err
-	}
 	if err := db.QueryRow("SELECT COUNT(*) FROM runs WHERE command='snapshot' AND started_ns>=? AND started_ns<?", out.From.UnixNano(), out.To.UnixNano()).Scan(&out.SnapshotRuns); err != nil {
 		return out, err
 	}
-	for _, m := range []string{"cpu_pct", "memory_pct", "load1", "disk_read_bytes_per_s", "disk_write_bytes_per_s", "net_in_bytes_per_s", "net_out_bytes_per_s", "swap_out_bytes_per_s"} {
-		var count int
-		var average, maximum sql.NullFloat64
-		if err := db.QueryRow("SELECT COUNT("+m+"), AVG("+m+"), MAX("+m+") FROM top_samples WHERE "+condition+" AND "+m+" IS NOT NULL", vals...).Scan(&count, &average, &maximum); err != nil {
-			return out, err
-		}
-		if count == 0 {
-			continue
-		}
-		rank := int(math.Ceil(.95*float64(count))) - 1
-		var p95 float64
-		p95Args := append(append([]any{}, vals...), rank)
-		if err := db.QueryRow("SELECT "+m+" FROM top_samples WHERE "+condition+" AND "+m+" IS NOT NULL ORDER BY "+m+" LIMIT 1 OFFSET ?", p95Args...).Scan(&p95); err != nil {
-			return out, err
-		}
-		out.Metrics = append(out.Metrics, historyOverviewStat{m, average.Float64, p95, maximum.Float64})
-		if out.Series == nil {
-			out.Series = map[string][]float64{}
-		}
-		if options.run != "" || !options.from.IsZero() || !options.to.IsZero() {
-			seriesRows, err := db.Query("SELECT "+m+" FROM top_samples WHERE "+condition+" AND "+m+" IS NOT NULL ORDER BY time_ns LIMIT 120", vals...)
-			if err != nil {
-				return out, err
-			}
-			for seriesRows.Next() {
-				var value float64
-				if err := seriesRows.Scan(&value); err != nil {
-					seriesRows.Close()
-					return out, err
-				}
-				out.Series[m] = append(out.Series[m], value)
-			}
-			seriesRows.Close()
-		}
+	if err := loadHistoryOverviewMetrics(db, &out, condition, vals, options.run != "" || !options.from.IsZero() || !options.to.IsZero()); err != nil {
+		return out, err
 	}
 	memory := "rss_bytes"
 	out.Memory = "RSS"
@@ -327,17 +293,8 @@ func loadHistoryOverview(db *sql.DB, options historyOverviewOptions) (historyOve
 		memory = "COALESCE(memory_bytes,rss_bytes)"
 		out.Memory = "memory"
 	}
-	r, err := db.Query("SELECT MIN(command),MAX("+memory+"),AVG(cpu_pct),COUNT(DISTINCT started)-1 FROM top_process_samples WHERE "+condition+" GROUP BY command_folded ORDER BY MAX("+memory+") DESC LIMIT 10", vals...)
-	if err != nil {
+	if out.Processes, err = historyOverviewProcesses(db, memory, options.run, out.From, out.To, condition, vals); err != nil {
 		return out, err
-	}
-	defer r.Close()
-	for r.Next() {
-		var p historyOverviewProcess
-		if err := r.Scan(&p.Command, &p.Peak, &p.CPU, &p.Restarts); err != nil {
-			return out, err
-		}
-		out.Processes = append(out.Processes, p)
 	}
 	if disks, err := historyGrowthDisks(db, out.From, out.To); err == nil {
 		for _, disk := range disks {
@@ -357,10 +314,6 @@ func loadHistoryOverview(db *sql.DB, options historyOverviewOptions) (historyOve
 	} else {
 		out.Warnings = append(out.Warnings, logsErr.Error())
 	}
-	if err := r.Err(); err != nil {
-		return out, err
-	}
-	r.Close()
 	out.Evidence, out.EvidenceNotices = loadHistoryOverviewEvidence(db, out, logs.Rows, logsErr)
 	if len(logs.Issues) > 0 {
 		out.EvidenceNotices = append(out.EvidenceNotices, historyEvidenceNotice{Code: "stored_warning", Source: "log", Detail: historyEvidenceClip(strings.Join(logs.Issues, " · "))})
@@ -432,3 +385,99 @@ func historyOverviewLogRow(command, started, result, duration string) string {
 }
 
 var _ = sort.Float64s
+
+const historyOverviewSeriesLimit = 120
+
+var historyOverviewMetrics = []string{"cpu_pct", "memory_pct", "load1", "disk_read_bytes_per_s", "disk_write_bytes_per_s", "net_in_bytes_per_s", "net_out_bytes_per_s", "swap_out_bytes_per_s"}
+
+// loadHistoryOverviewMetrics는 표본을 한 번만 읽어 지표별 평균, p95, 최댓값을 낸다. 지표마다 query하면 압축 블록이
+// 있는 DB는 블록을 그때마다 다시 풀어 30일에 수십 초가 걸린다.
+func loadHistoryOverviewMetrics(db *sql.DB, out *historyOverview, condition string, values []any, series bool) error {
+	rows, err := db.Query("SELECT run_id, "+strings.Join(historyOverviewMetrics, ", ")+" FROM top_samples WHERE "+condition+" ORDER BY time_ns, id", values...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	runs := map[string]bool{}
+	samples := make([][]float64, len(historyOverviewMetrics))
+	var run string
+	cells := make([]sql.NullFloat64, len(historyOverviewMetrics))
+	targets := []any{&run}
+	for i := range cells {
+		targets = append(targets, &cells[i])
+	}
+	out.Samples = 0
+	for rows.Next() {
+		if err := rows.Scan(targets...); err != nil {
+			return err
+		}
+		out.Samples++
+		runs[run] = true
+		for i, cell := range cells {
+			if cell.Valid {
+				samples[i] = append(samples[i], cell.Float64)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	out.Runs = len(runs)
+	for i, metric := range historyOverviewMetrics {
+		found := samples[i]
+		if len(found) == 0 {
+			continue
+		}
+		if out.Series == nil {
+			out.Series = map[string][]float64{}
+		}
+		if series {
+			out.Series[metric] = slices.Clone(found[:min(len(found), historyOverviewSeriesLimit)])
+		}
+		average := historySum(found) / float64(len(found))
+		slices.Sort(found)
+		rank := int(math.Ceil(.95*float64(len(found)))) - 1
+		out.Metrics = append(out.Metrics, historyOverviewStat{metric, average, found[rank], found[len(found)-1]})
+	}
+	return nil
+}
+
+// historySum은 SQLite의 sum()처럼 잘린 자리를 보정해 더한다.
+func historySum(values []float64) float64 {
+	var sum, correction float64
+	for _, value := range values {
+		next := sum + value
+		if math.Abs(sum) >= math.Abs(value) {
+			correction += sum - next + value
+		} else {
+			correction += value - next + sum
+		}
+		sum = next
+	}
+	return sum + correction
+}
+
+// historyOverviewProcesses는 memory가 가장 컸던 명령 10개다. 압축 블록이 있는 DB는 블록 요약을 쓴다.
+func historyOverviewProcesses(db *sql.DB, memory, run string, from, to time.Time, condition string, values []any) ([]historyOverviewProcess, error) {
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return nil, err
+	}
+	if version == historyBlockSchemaVersion {
+		return historyBlockOverviewProcesses(db, run, from.UnixNano(), to.UnixNano(), condition, values)
+	}
+	rows, err := db.Query("SELECT MIN(command),MAX("+memory+"),AVG(cpu_pct),COUNT(DISTINCT started)-1 FROM top_process_samples WHERE "+condition+" GROUP BY command_folded ORDER BY MAX("+memory+") DESC LIMIT 10", values...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var processes []historyOverviewProcess
+	for rows.Next() {
+		var p historyOverviewProcess
+		if err := rows.Scan(&p.Command, &p.Peak, &p.CPU, &p.Restarts); err != nil {
+			return nil, err
+		}
+		processes = append(processes, p)
+	}
+	return processes, rows.Err()
+}

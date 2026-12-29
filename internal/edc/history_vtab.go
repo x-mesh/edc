@@ -6,14 +6,13 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"modernc.org/sqlite/vtab"
 )
@@ -26,16 +25,10 @@ const historyVtabModule = "edc_history"
 // historyBlockCache는 가상 테이블 하나가 풀어 둔 블록 수다. join은 같은 블록을 표본마다 다시 찾는다.
 const historyBlockCache = 4
 
-// plan의 bit다. historyPlanFull은 조회가 payload를 읽는다는 뜻이다.
+// plan의 bit다. historyPlanFull은 조회가 payload를 읽는다는 뜻이다. 읽지 않는 조회는 지표 열 frame만 푼다.
 const (
 	historyPlanDescending = 1 << iota
 	historyPlanFull
-)
-
-// 지표 column과 무관하면서 큰 항목이다. payload를 읽지 않는 조회는 해석하지 않는다.
-var (
-	historyHostBulkKeys    = []string{"network_limits", "core_cpu_pct", "processes"}
-	historyProcessBulkKeys = []string{"cwd"}
 )
 
 var registerHistoryVtab = sync.OnceValue(func() error {
@@ -135,6 +128,13 @@ func (historyModule) Connect(ctx vtab.Context, args []string) (vtab.Table, error
 		db.Close()
 		return nil, err
 	}
+	table.selection = slices.Clone(table.columns)
+	if !table.processes {
+		table.index[historyServeColumn] = len(table.columns)
+		table.columns = append(table.columns, historyServeColumn)
+		table.selection = append(table.selection, historyServeExpression)
+		definitions = append(definitions, historyServeColumn+" TEXT HIDDEN")
+	}
 	if err := ctx.Declare("CREATE TABLE x(" + strings.Join(definitions, ", ") + ")"); err != nil {
 		db.Close()
 		return nil, err
@@ -147,6 +147,8 @@ type historyVtab struct {
 	name      string
 	processes bool
 	columns   []string
+	// selection은 main의 행에서 columns를 만드는 식이다.
+	selection []string
 	index     map[string]int
 
 	mutex sync.Mutex
@@ -182,7 +184,8 @@ func (table *historyVtab) BestIndex(info *vtab.IndexInfo) error {
 			cost = min(cost, 1e6)
 		}
 	}
-	info.IdxStr, info.EstimatedCost = strings.Join(plan, ","), cost
+	// 앞의 16진수는 조회가 읽는 column의 bit다. 블록에서는 그 열만 푼다.
+	info.IdxStr, info.EstimatedCost = strconv.FormatUint(info.ColUsed, 16)+";"+strings.Join(plan, ","), cost
 	// 시각순은 블록을 시간 구간 단위로 풀며 낼 수 있어, LIMIT이 차면 나머지 블록을 풀지 않는다.
 	order := info.OrderBy
 	if len(order) > 0 && order[0].Column == table.index["time_ns"] &&
@@ -215,9 +218,17 @@ type historyBlockMeta struct {
 type historyDecodedBlock struct {
 	meta historyBlockMeta
 	full bool
-	rows []historyBlockRow
+	used uint64
+	rows []historyDecodedRow
 	// bySample은 top_samples에서는 id, top_process_samples에서는 sample_id로 행을 찾는다.
 	bySample map[int64][]int
+}
+
+// historyDecodedRow의 values는 table의 columns 순서다. payload는 full로 푼 블록에만 있다.
+type historyDecodedRow struct {
+	id, sampleID, timeNS int64
+	values               []any
+	payload              []byte
 }
 
 // historyVtabRow는 main의 행이면 values를, 블록의 행이면 block을 갖는다.
@@ -225,15 +236,17 @@ type historyVtabRow struct {
 	id, timeNS int64
 	values     []any
 	runID      string
-	block      *historyBlockRow
-	derived    map[string]any
+	block      *historyDecodedRow
 }
 
 type historyCursor struct {
-	table       *historyVtab
-	tx          *sql.Tx
-	descending  bool
-	full        bool
+	table      *historyVtab
+	tx         *sql.Tx
+	descending bool
+	full       bool
+	used       uint64
+	// hot은 main에 행이 있는 구간이다.
+	hot         map[int64]bool
 	constraints []historyConstraint
 	windows     []int64
 	blocks      map[int64][]historyBlockMeta
@@ -245,6 +258,13 @@ func (cursor *historyCursor) Filter(plan int, planText string, values []vtab.Val
 	cursor.Close()
 	cursor.descending, cursor.full = plan&historyPlanDescending != 0, plan&historyPlanFull != 0
 	cursor.constraints, cursor.windows, cursor.blocks, cursor.rows, cursor.position = nil, nil, map[int64][]historyBlockMeta{}, nil, 0
+	cursor.hot = map[int64]bool{}
+	used, planText, _ := strings.Cut(planText, ";")
+	columns, err := strconv.ParseUint(used, 16, 64)
+	if err != nil {
+		return err
+	}
+	cursor.used = columns
 	if planText != "" {
 		for i, term := range strings.Split(planText, ",") {
 			column, operator, _ := strings.Cut(term, " ")
@@ -355,6 +375,7 @@ func (cursor *historyCursor) listWindows() error {
 			return err
 		}
 		cursor.windows = append(cursor.windows, window)
+		cursor.hot[window] = true
 	}
 	slices.Sort(cursor.windows)
 	cursor.windows = slices.Compact(cursor.windows)
@@ -370,8 +391,10 @@ func (cursor *historyCursor) fill() error {
 		window := cursor.windows[0]
 		cursor.windows = cursor.windows[1:]
 		cursor.rows, cursor.position = cursor.rows[:0], 0
-		if err := cursor.readHot(window); err != nil {
-			return err
+		if cursor.hot[window] {
+			if err := cursor.readHot(window); err != nil {
+				return err
+			}
 		}
 		for _, meta := range cursor.blocks[window] {
 			if err := cursor.readBlock(meta); err != nil {
@@ -393,7 +416,7 @@ func (cursor *historyCursor) readHot(window int64) error {
 	conditions, values := cursor.where()
 	conditions = append(conditions, "time_ns>=?", "time_ns<?")
 	values = append(values, window*historyBlockSpan, (window+1)*historyBlockSpan)
-	rows, err := cursor.tx.Query("SELECT "+strings.Join(cursor.table.columns, ", ")+" FROM main."+cursor.table.name+historyWhere(conditions), values...)
+	rows, err := cursor.tx.Query("SELECT "+strings.Join(cursor.table.selection, ", ")+" FROM main."+cursor.table.name+historyWhere(conditions), values...)
 	if err != nil {
 		return err
 	}
@@ -415,7 +438,7 @@ func (cursor *historyCursor) readHot(window int64) error {
 }
 
 func (cursor *historyCursor) readBlock(meta historyBlockMeta) error {
-	block, err := cursor.table.decoded(cursor.tx, meta, cursor.full)
+	block, err := cursor.table.decoded(cursor.tx, meta, cursor.used, cursor.full)
 	if err != nil {
 		return err
 	}
@@ -442,59 +465,20 @@ func (cursor *historyCursor) readBlock(meta historyBlockMeta) error {
 
 // decoded는 블록을 풀거나 풀어 둔 것을 돌려준다. 블록은 바뀌지 않지만 지운 블록의 ID는 다시 쓰일 수 있어
 // 목록의 값 전체로 찾는다.
-func (table *historyVtab) decoded(tx *sql.Tx, meta historyBlockMeta, full bool) (*historyDecodedBlock, error) {
+func (table *historyVtab) decoded(tx *sql.Tx, meta historyBlockMeta, used uint64, full bool) (*historyDecodedBlock, error) {
 	table.mutex.Lock()
 	defer table.mutex.Unlock()
 	for i, block := range table.cache {
-		if block.meta == meta && (block.full || !full) {
+		if block.meta == meta && (block.full || !full) && used&^block.used == 0 {
 			table.cache = append(slices.Delete(table.cache, i, i+1), block)
 			return block, nil
 		}
 	}
-	var host, processes []byte
-	// 프로세스 행의 시각은 host 행에 있다.
-	if err := tx.QueryRow("SELECT host FROM top_blocks WHERE id=?", meta.id).Scan(&host); err != nil {
-		return nil, err
-	}
-	var hostSkip, processSkip []string
-	if !full {
-		hostSkip, processSkip = historyHostBulkKeys, historyProcessBulkKeys
-	}
-	// 프로세스 table의 host 행은 시각만 쓴다.
-	if table.processes {
-		hostSkip = historyHostBulkKeys
-	}
-	rows, err := decodeHistoryBlock(host, hostSkip...)
+	rows, err := table.readRows(tx, meta.id, used, full)
 	if err != nil {
 		return nil, err
 	}
-	times := make(map[int64]int64, len(rows))
-	for i := range rows {
-		var sample struct {
-			Time time.Time `json:"time"`
-		}
-		if err := json.Unmarshal(rows[i].payload, &sample); err != nil {
-			return nil, err
-		}
-		rows[i].timeNS, rows[i].sampleID = sample.Time.UnixNano(), rows[i].id
-		times[rows[i].id] = rows[i].timeNS
-	}
-	if table.processes {
-		if err := tx.QueryRow("SELECT processes FROM top_blocks WHERE id=?", meta.id).Scan(&processes); err != nil {
-			return nil, err
-		}
-		if rows, err = decodeHistoryBlock(processes, processSkip...); err != nil {
-			return nil, err
-		}
-		for i := range rows {
-			at, ok := times[rows[i].sampleID]
-			if !ok {
-				return nil, fmt.Errorf("%w: process without a sample", errHistoryBlock)
-			}
-			rows[i].timeNS = at
-		}
-	}
-	block := &historyDecodedBlock{meta: meta, full: full, rows: rows, bySample: map[int64][]int{}}
+	block := &historyDecodedBlock{meta: meta, full: full, used: used, rows: rows, bySample: map[int64][]int{}}
 	for i, row := range rows {
 		block.bySample[row.sampleID] = append(block.bySample[row.sampleID], i)
 	}
@@ -503,6 +487,76 @@ func (table *historyVtab) decoded(tx *sql.Tx, meta historyBlockMeta, full bool) 
 	}
 	table.cache = append(table.cache, block)
 	return block, nil
+}
+
+func (table *historyVtab) readRows(tx *sql.Tx, id int64, used uint64, full bool) ([]historyDecodedRow, error) {
+	columns, frame := "host_columns", "host"
+	if table.processes {
+		columns, frame = "process_columns", "processes"
+	}
+	var packed, payloads []byte
+	selection := columns + ", NULL"
+	if full {
+		selection = columns + ", " + frame
+	}
+	if err := tx.QueryRow("SELECT "+selection+" FROM top_blocks WHERE id=?", id).Scan(&packed, &payloads); err != nil {
+		return nil, err
+	}
+	stored, err := decodeHistoryColumns(packed, func(name string) bool {
+		// 행을 찾고 순서를 정하는 열은 늘 읽는다. command_folded는 command에서 만든다.
+		if name == "id" || name == "time_ns" || name == "sample_id" {
+			return true
+		}
+		column, ok := table.index[name]
+		if name == "command" && used&(1<<table.index["command_folded"]) != 0 {
+			return true
+		}
+		// ColUsed의 마지막 bit는 그 뒤의 모든 column이다.
+		return ok && used&(1<<min(column, 63)) != 0
+	})
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]historyDecodedRow, stored.rows)
+	for i := range rows {
+		rows[i].values = make([]any, len(table.columns))
+	}
+	// 저장한 뒤 table에 더한 column은 블록에 없어 NULL이다.
+	for name, values := range stored.columns {
+		if column, ok := table.index[name]; ok {
+			for i, value := range values {
+				rows[i].values[column] = value
+			}
+		}
+	}
+	for i := range rows {
+		rows[i].id, _ = stored.value("id", i).(int64)
+		rows[i].timeNS, _ = stored.value("time_ns", i).(int64)
+		rows[i].sampleID = rows[i].id
+		if table.processes {
+			rows[i].sampleID, _ = stored.value("sample_id", i).(int64)
+			// command_folded는 저장하지 않고 command에서 만든다.
+			command, _ := stored.value("command", i).(string)
+			rows[i].values[table.index["command_folded"]] = strings.ToLower(command)
+		}
+	}
+	if !full {
+		return rows, nil
+	}
+	decoded, err := decodeHistoryBlock(payloads)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64][]byte, len(decoded))
+	for _, row := range decoded {
+		byID[row.id] = row.payload
+	}
+	for i := range rows {
+		if rows[i].payload = byID[rows[i].id]; rows[i].payload == nil {
+			return nil, fmt.Errorf("%w: row without a payload", errHistoryBlock)
+		}
+	}
+	return rows, nil
 }
 
 func (cursor *historyCursor) Next() error {
@@ -519,56 +573,14 @@ func (cursor *historyCursor) Column(column int) (vtab.Value, error) {
 	if row.block == nil {
 		return row.values[column], nil
 	}
-	switch name := cursor.table.columns[column]; name {
-	case "id":
-		return row.id, nil
-	case "time_ns":
-		return row.timeNS, nil
+	switch cursor.table.columns[column] {
 	case "run_id":
 		return row.runID, nil
-	case "sample_id":
-		return row.block.sampleID, nil
 	case "payload":
 		return string(row.block.payload), nil
 	default:
-		if row.derived == nil {
-			derived, err := historyDerivedColumns(row.block.payload, cursor.table.processes)
-			if err != nil {
-				return nil, err
-			}
-			row.derived = derived
-		}
-		return row.derived[name], nil
+		return row.block.values[column], nil
 	}
-}
-
-// historyDerivedColumns는 블록의 payload에서 기록할 때와 같은 column 값을 만든다.
-func historyDerivedColumns(payload []byte, process bool) (map[string]any, error) {
-	columns := map[string]any{}
-	var names []string
-	var values []any
-	if process {
-		var sample topProcessSample
-		if err := json.Unmarshal(payload, &sample); err != nil {
-			return nil, err
-		}
-		names, values = historyMetricNames(historyProcessMetrics), historyProcessValues(sample)
-		columns["started"], columns["command"], columns["command_folded"] = historyProcessStarted(sample), sample.Command, strings.ToLower(sample.Command)
-	} else {
-		var sample historyTopSample
-		if err := json.Unmarshal(payload, &sample); err != nil {
-			return nil, err
-		}
-		names, values = historyMetricNames(historyHostMetrics), historyHostValues(sample)
-	}
-	for i, name := range names {
-		value := values[i]
-		if unsigned, ok := value.(uint64); ok {
-			value = int64(unsigned)
-		}
-		columns[name] = value
-	}
-	return columns, nil
 }
 
 func (cursor *historyCursor) Close() error {

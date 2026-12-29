@@ -2,6 +2,7 @@ package edc
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -159,5 +160,63 @@ func TestProcCollectionDistinguishesEmptyPermissionAndUnsupported(t *testing.T) 
 	}
 	if c := results[3].Collection; c.State != collectionUnsupported || c.Observed != nil {
 		t.Fatalf("unsupported: %+v", c)
+	}
+}
+
+func TestProcCommandKeepsHeadAndTail(t *testing.T) {
+	// agent가 띄운 셸은 초기화 코드를 앞에 길게 붙이고 실제 명령을 끝의 eval에 둔다.
+	script := strings.Repeat("true && ", 250) + "eval 'while :; do :; done # MARK_END'"
+	process := topProcess{PID: 42, PPID: 1, Command: "/bin/zsh"}
+	details := procDetails{Args: []string{"/bin/zsh", "-c", script, "--token", "hunter2"}}
+	full := "/bin/zsh -c " + script + " --token ***"
+
+	short := procProcessResult(process, details, time.Now(), false)
+	line, _, _ := strings.Cut(short.Evidence[0].Value, "\n")
+	if !strings.Contains(line, "/bin/zsh -c true") || !strings.Contains(line, "MARK_END") || !strings.Contains(line, " … ") {
+		t.Fatalf("the short command must keep its start and its end: %q", line)
+	}
+	if got := len([]rune(strings.TrimPrefix(line, "command  "))); got != procCommandMax {
+		t.Fatalf("short command = %d runes, want %d", got, procCommandMax)
+	}
+	if strings.Contains(short.Evidence[0].Value, "hunter2") {
+		t.Fatalf("a secret leaked: %q", line)
+	}
+	if short.Metrics["command_truncated"] != true || short.Next != "edc proc -v 42" {
+		t.Fatalf("a cut command must say so and name -v: metrics = %v, next = %q", short.Metrics, short.Next)
+	}
+
+	verbose := procProcessResult(process, details, time.Now(), true)
+	if line, _, _ := strings.Cut(verbose.Evidence[0].Value, "\n"); line != "command  "+full || verbose.Metrics["command_truncated"] != false || verbose.Next != "" {
+		t.Fatalf("-v must print the whole command: %q, metrics = %v, next = %q", line, verbose.Metrics, verbose.Next)
+	}
+
+	details.Args = []string{"/opt/app", "--port", "8080"}
+	whole := procProcessResult(process, details, time.Now(), false)
+	if line, _, _ := strings.Cut(whole.Evidence[0].Value, "\n"); line != "command  /opt/app --port 8080" || whole.Metrics["command_truncated"] != false || whole.Next != "" {
+		t.Fatalf("a short command must stay whole: %q, metrics = %v, next = %q", line, whole.Metrics, whole.Next)
+	}
+}
+
+func TestSelectProcListsBusiestCandidateFirst(t *testing.T) {
+	processes := []topProcess{
+		{PID: 10, Command: "/bin/zsh"},
+		{PID: 11, Command: "/bin/zsh", CPU: 12.5},
+		{PID: 12, Command: "/bin/zsh", CPU: 80},
+		{PID: 13, Command: "/bin/zsh"},
+		{PID: 14, Command: "/bin/zsh", CPU: 80},
+	}
+	_, matches, err := selectProc(processes, "zsh")
+	if err != nil || len(matches) != 5 {
+		t.Fatalf("matches = %+v, %v", matches, err)
+	}
+	var order []int
+	for _, process := range matches {
+		order = append(order, process.PID)
+	}
+	if want := []int{12, 14, 11, 10, 13}; !slices.Equal(order, want) {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+	if result := procCandidatesResult("zsh", matches); result.Next != "edc proc 12" {
+		t.Fatalf("next = %q", result.Next)
 	}
 }

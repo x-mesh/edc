@@ -331,6 +331,16 @@ func TestCheckLoadJudgesTheLowerOfTheOneAndFiveMinuteAverages(t *testing.T) {
 	}
 }
 
+func TestParseCheckCores(t *testing.T) {
+	// offline core는 줄이 없어 번호가 건너뛴다.
+	if cores, err := parseCheckCores("cpu  9 0 9 9\ncpu0 3 0 3 3\ncpu1 3 0 3 3\ncpu12 3 0 3 3\nintr 5\nprocs_running 2\n"); err != nil || cores != 3 {
+		t.Fatalf("cores = %d, err = %v", cores, err)
+	}
+	if _, err := parseCheckCores("cpu  9 0 9 9\nintr 5\n"); err == nil {
+		t.Fatal("a stat file without cores must be an error")
+	}
+}
+
 func TestParseCheckLoad(t *testing.T) {
 	if averages, err := parseCheckLoad("0.52 12.58 40.59 2/1234 5678\n"); err != nil || averages != [3]float64{0.52, 12.58, 40.59} {
 		t.Fatalf("loadavg = %v, %v", averages, err)

@@ -140,8 +140,9 @@ type viewFollowEvent struct {
 }
 
 const (
-	viewResetReplaced  = "replaced"
-	viewResetTruncated = "truncated"
+	viewResetReplaced        = "replaced"
+	viewResetReplacedPartial = "replaced_partial"
+	viewResetTruncated       = "truncated"
 )
 
 // followViewFile은 file의 offset부터 새로 쓰인 바이트를 emit에 넘긴다. logrotate처럼 이름이 다른 파일로 바뀌면
@@ -225,14 +226,17 @@ func followViewFile(ctx context.Context, path string, file *os.File, offset int6
 			if openErr != nil {
 				break
 			}
-			// 위에서 읽은 뒤 이름이 바뀌기 전에 덧붙은 줄이 있을 수 있다. 옛 파일을 읽지 못해도 새 파일은 계속 따라간다.
-			if ok, _ := read(); !ok {
+			// 위에서 읽은 뒤 이름이 바뀌기 전에 덧붙은 줄이 있을 수 있다. 옛 파일을 읽지 못하면 그렇다고 알리고 새 파일을 계속 따라간다.
+			reset := viewResetReplaced
+			if ok, err := read(); !ok {
 				next.Close()
 				return
+			} else if err != nil {
+				reset = viewResetReplacedPartial
 			}
 			file.Close()
 			file, offset, tail = next, 0, nil
-			if !emit(viewFollowEvent{reset: viewResetReplaced}) {
+			if !emit(viewFollowEvent{reset: reset}) {
 				return
 			}
 			continue

@@ -181,9 +181,9 @@ host 지표와 core별 CPU, 지원 여부, 실제 관측 구간, 당시 process 
 
 `prune --older-than <기간>`은 마지막 활동이 그 기간보다 오래된 실행을 표본·스냅샷 행과 함께 한 transaction으로 지웁니다. 마지막 활동은 시작, 종료, 마지막 표본 중 가장 늦은 시각이라, 오래전에 시작해 아직 기록 중인 `top -w`는 남습니다. 기간에는 Go duration과 `d`, `w` 단위를 씁니다(예: `90d`). `--command top`이나 `--command snapshot`으로 대상을 좁힙니다. 먼저 지울 실행과 표본 수를 보여 주고, 터미널에서는 삭제를 확인한 뒤에만 지우며, 터미널이 없으면 `--yes`나 `--dry-run`이 필요합니다. `--dry-run`은 개수만 세고 파일을 바꾸지 않습니다. 지운 행의 자리는 파일 안에 빈 page로 남아 새 기록에 다시 쓰이며, 그 크기를 알려 줍니다. `--vacuum`은 파일을 다시 써서 공간을 돌려받습니다. DB 크기만큼 여유 공간이 필요하고, 그동안 다른 기록은 기다립니다. 없는 DB는 만들지 않습니다.
 
-WAL을 사용하므로 기록 중에도 조회할 수 있습니다. DB는 로컬 파일시스템에 둡니다. 외부 SQLite 도구로 `runs`, `top_samples`, `top_process_samples`도 조회할 수 있습니다. 숫자 지표는 column, cgroup·eBPF 등 상세 정보는 `payload` JSON에 보존합니다. 스냅샷 기록은 `snapshot_results`, `snapshot_metrics`, `du_dirs`에 들어갑니다. 조회는 기존 DB를 읽으며 생성이나 migration을 하지 않습니다. `--dry-run` 없는 `prune`만 DB에 씁니다. 다른 DB와 지원하지 않는 schema version은 거부합니다.
+WAL을 사용하므로 기록 중에도 조회할 수 있습니다. DB는 로컬 파일시스템에 둡니다. 외부 SQLite 도구로 `runs`, `top_samples`, `top_process_samples`도 조회할 수 있습니다. 숫자 지표는 column, cgroup·eBPF 등 상세 정보는 `payload` JSON에 보존합니다. `top_process_samples`의 `payload`에는 column이 없는 값인 `ppid`, `cwd`, `limits`, `ebpf`만 들어갑니다. 이전 edc가 쓴 행의 `payload`에는 column과 같은 값도 들어 있습니다. 스냅샷 기록은 `snapshot_results`, `snapshot_metrics`, `du_dirs`에 들어갑니다. 조회는 기존 DB를 읽으며 생성이나 migration을 하지 않습니다. `--dry-run` 없는 `prune`만 DB에 씁니다. 다른 DB와 지원하지 않는 schema version은 거부합니다.
 
-DB schema는 버전 1을 유지합니다. `top -w`나 `snapshot -w`가 스냅샷 표가 없는 DB를 열면 그 표만 추가하고 다른 것은 바꾸지 않습니다. top 기록은 그대로 남고, 이전 edc도 스냅샷 표를 무시한 채 같은 DB를 계속 읽고 씁니다. JSON 출력은 DB나 journal 파일을 덮어쓸 수 없습니다.
+DB schema는 버전 1을 유지합니다. `top -w`나 `snapshot -w`가 스냅샷 표가 없는 DB를 열면 그 표만 추가하고 다른 것은 바꾸지 않습니다. top 기록은 그대로 남고, 이전 edc도 스냅샷 표를 무시한 채 같은 DB를 계속 읽고 씁니다. 다만 이 edc가 기록한 행을 이전 edc로 보면 `history process`와 `history top`의 process 목록에서 PID가 0이고 명령이 비어 있습니다. 이전 edc의 `trend`, `growth`, `overview`는 column을 읽으므로 값이 맞습니다. JSON 출력은 DB나 journal 파일을 덮어쓸 수 없습니다.
 
 ## Cron과 애플리케이션 로그
 

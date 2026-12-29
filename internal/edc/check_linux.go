@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ func hostCheckSources() (checkSources, bool) {
 			return collectSvcList(ctx, sources, false)
 		},
 		processes: readCheckProcesses,
+		load:      readCheckLoad,
 		memory:    collectInfoMemory,
 		disks:     readCheckDisks,
 		kernel: func(ctx context.Context, since time.Duration) eventsFacts {
@@ -52,6 +54,15 @@ func hostCheckSources() (checkSources, bool) {
 		kernelHistory: readLinuxKernelHistory,
 		bmc:           linuxBMCSource(),
 	}, true
+}
+
+func readCheckLoad() (checkLoad, error) {
+	data, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return checkLoad{}, err
+	}
+	averages, err := parseCheckLoad(string(data))
+	return checkLoad{Averages: averages, Cores: runtime.NumCPU()}, err
 }
 
 func readCheckProcesses() ([]checkProcess, error) {

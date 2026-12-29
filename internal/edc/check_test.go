@@ -303,6 +303,45 @@ func TestCheckFileHandles(t *testing.T) {
 	}
 }
 
+func TestCheckLoadJudgesTheLowerOfTheOneAndFiveMinuteAverages(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		averages [3]float64
+		want     Status
+	}{
+		{"below the core count", [3]float64{8, 8, 8}, StatusPass},
+		{"above the core count", [3]float64{18.35, 18.77, 36.86}, StatusWarn},
+		{"two times the core count", [3]float64{40, 32, 20}, StatusFail},
+		// 방금 시작한 빌드는 1분 평균만 높다.
+		{"a short burst", [3]float64{40, 10, 5}, StatusPass},
+		// 일이 끝나면 1분 평균이 먼저 내려간다.
+		{"a load that ended", [3]float64{3, 40, 40}, StatusPass},
+	} {
+		result := checkLoadResult(checkFacts{Load: checkLoad{Averages: test.averages, Cores: 16}})
+		if result.Status != test.want || (test.want != StatusPass) != (result.Next == "edc top") {
+			t.Errorf("%s = %+v, want %s", test.name, result, test.want)
+		}
+	}
+	result := checkLoadResult(checkFacts{Load: checkLoad{Averages: [3]float64{18.35, 18.77, 36.86}, Cores: 16}})
+	if result.Summary != "load 18.35 18.77 36.86 on 16 cores (1.1 per core)" || result.Metrics["load5"] != 18.77 || result.Metrics["cores"] != 16 {
+		t.Fatalf("summary = %q, metrics = %v", result.Summary, result.Metrics)
+	}
+	if result := checkLoadResult(checkFacts{LoadErr: errors.New("no sysctl")}); result.Status != StatusSkip {
+		t.Fatalf("unreadable load = %+v", result)
+	}
+}
+
+func TestParseCheckLoad(t *testing.T) {
+	if averages, err := parseCheckLoad("0.52 12.58 40.59 2/1234 5678\n"); err != nil || averages != [3]float64{0.52, 12.58, 40.59} {
+		t.Fatalf("loadavg = %v, %v", averages, err)
+	}
+	for _, text := range []string{"", "0.52 0.58", "a b c"} {
+		if _, err := parseCheckLoad(text); err == nil {
+			t.Errorf("%q must not parse", text)
+		}
+	}
+}
+
 func TestCheckReboot(t *testing.T) {
 	if result := checkRebootResult(checkFacts{Reboot: checkReboot{Flag: true, Packages: []string{"linux-image-6.8.0-50"}}}); result.Status != StatusWarn || !strings.Contains(result.Summary, "linux-image") {
 		t.Fatalf("reboot flag = %+v", result)
@@ -324,6 +363,7 @@ func TestCollectCheckFactsReadsEverySourceInOrder(t *testing.T) {
 	sources := checkSources{
 		services:  func(context.Context) ([]svcListItem, error) { return nil, errSvcNoSystemd },
 		processes: func() ([]checkProcess, error) { return []checkProcess{{PID: 1, Command: "init", State: "S"}}, nil },
+		load:      func() (checkLoad, error) { return checkLoad{Averages: [3]float64{1, 1, 1}, Cores: 4}, nil },
 		memory:    func() (infoMemory, error) { return infoMemory{Total: 100, Available: 50}, nil },
 		disks:     func() ([]checkDisk, error) { return nil, nil },
 		kernel: func(_ context.Context, since time.Duration) eventsFacts {
@@ -342,7 +382,7 @@ func TestCollectCheckFactsReadsEverySourceInOrder(t *testing.T) {
 		certs:       func([]string) checkCerts { return checkCerts{} },
 	}
 	results := evaluateCheck(collectCheckFacts(context.Background(), sources, nil), checkTestPolicy)
-	want := []string{"service", "process", "memory", "disk", "storage", "cert", "kernel", "time", "network", "container", "filehandles", "reboot", "updates"}
+	want := []string{"service", "process", "load", "memory", "disk", "storage", "cert", "kernel", "time", "network", "container", "filehandles", "reboot", "updates"}
 	if len(results) != len(want) {
 		t.Fatalf("results = %d", len(results))
 	}

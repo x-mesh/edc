@@ -122,7 +122,7 @@ command:
       inventory: "--group에 쓸 inventory 파일"
       notify: "결과를 [notify]의 webhook으로 보내기"
     notes:
-      - "service, process, 메모리, 디스크, 디스크 건강, 인증서 파일, 커널 로그, 시간, 네트워크, container, 파일 핸들, 재부팅 필요 여부, 미적용 보안 업데이트를 봅니다."
+      - "service, process, load, 메모리, 디스크, 디스크 건강, 인증서 파일, 커널 로그, 시간, 네트워크, container, 파일 핸들, 재부팅 필요 여부, 미적용 보안 업데이트를 봅니다."
       - "기본 점검은 아무것도 바꾸지 않습니다. --notify를 주지 않으면 외부로 보내지 않습니다."
       - "문제마다 이어서 볼 edc 명령을 next로 알려 줍니다."
       - "root가 아니면 일부 점검은 통과가 아니라 skip입니다."

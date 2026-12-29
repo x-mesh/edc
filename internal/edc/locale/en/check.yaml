@@ -87,6 +87,8 @@ check:
     recent: "%d containers stopped with an error in the last 24h: %s"
     attention: "%d containers need attention: %s"
     ok: "%d containers, none failed"
+  load:
+    usage: "load %.2f %.2f %.2f on %d cores (%.1f per core)"
   filehandles:
     unlimited: "file handles %d in use, no system limit"
     unknown: "could not read the file handle limit"

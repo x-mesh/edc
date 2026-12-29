@@ -1,6 +1,6 @@
 # edc top 기록 압축 저장 설계안
 
-상태: 제안. 구현하지 않았습니다.
+상태: 1단계(블록 형식과 조회)를 구현했습니다. 블록을 쓰는 코드는 아직 없습니다.
 
 ## 요약
 
@@ -42,15 +42,17 @@ CREATE TABLE top_blocks (
   format INTEGER NOT NULL,         -- 1
   samples INTEGER NOT NULL,
   process_rows INTEGER NOT NULL,
+  min_sample_id INTEGER NOT NULL,
   max_sample_id INTEGER NOT NULL,
   max_process_id INTEGER NOT NULL,
-  summary TEXT NOT NULL,           -- 지표별 count, sum, max와 명령 이름 목록
   host BLOB NOT NULL,              -- zstd frame
   processes BLOB NOT NULL          -- zstd frame
 );
 CREATE INDEX top_blocks_run_time ON top_blocks(run_id, from_ns);
 CREATE INDEX top_blocks_time ON top_blocks(from_ns);
 ```
+
+지표별 count, sum, max와 명령 이름 목록을 담는 `summary` 열은 3단계에서 더합니다.
 
 블록 하나는 실행(run) 하나의 1시간(UTC 정시 기준)입니다.
 
@@ -96,38 +98,36 @@ max(top_samples의 max(id), top_blocks의 max(max_sample_id)) + 1
 
 ## 조회
 
-행과 블록을 합쳐 시각순으로 넘기는 reader를 만들고, 테이블을 직접 읽는 코드를 모두 reader로 바꿉니다. 블록의 필터와 지표 계산은 Go에서 합니다.
+블록이 있는 DB를 읽기로 열면 `top_samples`와 `top_process_samples`를 같은 이름의 temp 가상 테이블(`history_vtab.go`)로 가립니다. 가상 테이블은 `main`의 행과 블록의 행을 함께 냅니다. 조회 SQL은 바꾸지 않았습니다.
 
-| 코드 | 지금 | 블록에서 |
+처음 안은 조회 코드를 Go reader로 바꾸는 것이었습니다. 가상 테이블은 SQL 필터와 집계를 SQLite에 그대로 맡겨 결과가 달라질 곳이 적습니다.
+
+- 가상 테이블은 같은 연결에 query할 수 없어 별도의 읽기 handle을 씁니다. cursor 하나의 블록 목록과 행은 한 transaction에서 읽습니다.
+- `time_ns` 순서를 직접 내므로 `ORDER BY ... LIMIT`이 차면 나머지 블록을 풀지 않습니다.
+- SQL 지표 column의 값은 기록할 때와 같은 함수(`historyHostValues`, `historyProcessValues`)로 payload에서 계산합니다.
+- 조회가 `payload`를 읽지 않으면 `network_limits`처럼 큰 항목은 해석하지 않습니다.
+- 블록 확인은 DB를 열 때 `user_version`으로 합니다. 2단계에서는 압축하는 쪽이 읽기 handle을 열기 전에 버전을 올려야 합니다.
+
+### 조회 시간
+
+운영 DB의 하루치(표본 8,640개, 프로세스 행 28.6만 개)를 복사해 26개 블록으로 바꿔 쟀습니다. 8개 조회의 출력은 행 DB와 같았습니다. 블록 데이터는 2.03 MB였습니다.
+
+| 조회 | 행 | 블록 |
 |---|---|---|
-| `history.go` (`top`, `process`, `export`) | SQL 필터와 `LIMIT` | 최신 블록부터 풀고 `limit`을 채우면 중단 |
-| `history_overview.go` | `COUNT`, `AVG`, `MAX`, p95 | 온전한 블록은 요약, 경계 블록과 p95는 해당 열 해석 |
-| `history_trend.go`, `tui_history_trend.go` | 지표 column | `host`의 해당 열 |
-| `history_process_trend.go`, `history_growth.go` | 프로세스 join | 요약의 명령 목록으로 블록을 거른 뒤 해석 |
-| `tui_history_process.go`, `history_prompt.go` | 행 조회, `EXISTS` | reader 사용 |
-| `top_serve.go` 이력 API (`--group --since`) | payload 조회 | `host`에서 필요한 8개 지표와 시각만 해석 |
-| `history_prune.go` | run별 행 삭제 | `top_blocks`도 삭제, 활동 시각과 표본 수에 반영 |
+| `history top` | 0.09초 | 0.21초 |
+| `history process --process edc` | 0.08초 | 0.59초 |
+| `history trend --metric cpu_pct` | 0.12초 | 1.06초 |
+| `history trend --process edc` (1시간) | 1.00초 | 0.83초 |
+| `history growth` (1시간) | 0.05초 | 0.04초 |
+| `history overview` (1시간) | 0.16초 | 1.58초 |
+| `history overview` (24시간) | 2.09초 | 26초 |
 
-SQL 지표 column의 값(`cpu_pct`는 user+system, 지원하지 않는 지표는 `NULL`)은 reader가 payload에서 같은 함수(`historyMetricValues`)로 계산합니다.
-
-### 예상 조회 시간
-
-30일 전체를 읽을 때의 CPU 시간입니다.
-
-| 작업 | 시간 |
-|---|---|
-| zstd 풀기 | 약 2초 |
-| 항목 하나만 해석 (`cpu_pct`, 표준 gzip 측정 때의 값) | 3~4초 |
-| 모든 항목 해석 | 90~100초 |
-
-- 지금 형식은 7.8일치에서 `history overview` 2.0초, `history top` 0.7초, `history process` 0.14초입니다. 긴 기간 조회는 지금보다 느려집니다.
-- 이력 API의 제한 시간은 10초입니다. 30일 `--step` 조회가 이 안에 끝나는지 구현 중에 재야 합니다. 넘으면 블록 요약에 8개 지표의 합과 최댓값을 두고 1시간 이상의 `--step`은 요약으로 답합니다.
-- 모든 항목이 필요한 `export`는 블록을 하나씩 풀어 흘려 보내며, 메모리에 전체를 올리지 않습니다.
+`overview`는 지표마다 구간 전체를 다시 훑어 블록을 16번 넘게 풉니다. 24시간에 26초이므로 30일은 분 단위가 됩니다. 3단계의 블록 요약이 없으면 압축을 기본으로 켤 수 없습니다. 이력 API(`--group --since`)의 10초 제한도 3단계에서 재야 합니다.
 
 ## 호환성
 
 - 첫 블록을 쓸 때 `user_version`을 2로 올립니다. 이전 `edc`는 이 DB를 읽기와 쓰기 모두 거부합니다. 올리지 않으면 이전 `edc`가 압축 구간을 빠뜨린 결과를 조용히 내기 때문입니다.
-- 새 `edc`는 버전 1과 2를 모두 읽습니다.
+- 새 `edc`는 버전 1과 2를 모두 읽습니다. 1단계의 `edc`는 버전 2 DB를 쓰기로 열지 않습니다.
 - `--group` 조회는 HTTP API를 쓰므로 조회하는 쪽의 버전은 영향이 없습니다.
 - 버전 2 DB는 snapshot 기록도 이전 `edc`에서 열 수 없습니다. 그래서 처음에는 옵션을 준 경우에만 압축합니다.
 
@@ -140,7 +140,7 @@ SQL 지표 column의 값(`cpu_pct`는 user+system, 지원하지 않는 지표는
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| 1 | 블록 encode/decode와 reader. 조회 코드를 reader로 전환. 압축은 쓰지 않음 | 같은 기록을 행과 블록으로 만든 두 DB의 모든 조회 결과가 같음 |
+| 1 (완료) | 블록 encode/decode와 가상 테이블. 압축은 쓰지 않음 | 같은 기록을 행과 블록으로 만든 두 DB의 모든 조회 결과가 같음 |
 | 2 | `--compress` 옵션, 압축과 삭제, ID 지정, 정리 | 중단, 동시 writer, 전체 삭제 뒤 ID 시험 통과 |
 | 3 | 블록 요약과 긴 기간 조회 최적화 | 30일 DB에서 이력 API가 10초 안에 응답 |
 | 4 | 기본값 전환 여부 결정 | 운영 DB에서 용량과 queue 오류 확인 |
@@ -162,4 +162,4 @@ SQL 지표 column의 값(`cpu_pct`는 user+system, 지원하지 않는 지표는
 - 8코어 Xeon Silver 4112, load 4~5, 낮은 우선순위
 - `top serve` 기본 설정(10초 간격, 프로세스 상위 20)의 운영 DB에서 최근 하루치
 - 호스트 1대의 하루치만 쟀으므로, 프로세스 종류와 명령줄 길이가 다르면 비율이 달라집니다.
-- 메모리 사용량, 블록 요약 크기, 압축 중 쓰기 지연, 30일 DB의 조회 시간은 재지 않았습니다.
+- 메모리 사용량, 블록 요약 크기, 압축 중 쓰기 지연, 30일 DB의 조회 시간, 이력 API의 응답 시간은 재지 않았습니다.

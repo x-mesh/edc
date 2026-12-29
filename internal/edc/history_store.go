@@ -254,7 +254,21 @@ func openHistoryDB(path string, write bool) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	return db, nil
+	if write {
+		return db, nil
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if version != historyBlockSchemaVersion {
+		return db, nil
+	}
+	defer db.Close()
+	query["_pragma"] = []string{fmt.Sprintf("busy_timeout(%d)", historyBusyTimeout.Milliseconds()), "foreign_keys(1)"}
+	uri.RawQuery = query.Encode()
+	return openHistoryBlockView(db, absolute, uri.String())
 }
 
 func initializeHistoryDB(db *sql.DB, write bool) error {
@@ -274,6 +288,10 @@ func initializeHistoryDB(db *sql.DB, write bool) error {
 			return err
 		}
 		return historyEnableWAL(db)
+	}
+	// 블록을 쓰는 코드가 없는 동안에는 블록이 있는 DB에 행을 쓰지 않는다. 지운 ID를 다시 쓸 수 있기 때문이다.
+	if application == historyApplicationID && version == historyBlockSchemaVersion && !write {
+		return nil
 	}
 	if application != 0 || version != 0 || !write {
 		return fmt.Errorf("%s", T("history.error.schema"))
@@ -692,7 +710,7 @@ func (recorder *topRecorder) writeSample(tx *sql.Tx, payload []byte) error {
 		return err
 	}
 	columns := append([]string{"run_id", "time_ns", "payload"}, historyMetricNames(historyHostMetrics)...)
-	values := append([]any{recorder.runID, sample.Time.UnixNano(), string(samplePayload)}, historyMetricValues(sample.topSample, historyHostMetrics, sample.metricSupported)...)
+	values := append([]any{recorder.runID, sample.Time.UnixNano(), string(samplePayload)}, historyHostValues(sample)...)
 	result, err := tx.Exec(historyInsert("top_samples", columns), values...)
 	if err != nil {
 		return err
@@ -707,14 +725,8 @@ func (recorder *topRecorder) writeSample(tx *sql.Tx, payload []byte) error {
 			if err != nil {
 				return err
 			}
-			var started any
-			if process.Started != nil {
-				started = process.Started.Format(time.RFC3339Nano)
-			}
 			columns := append([]string{"sample_id", "run_id", "time_ns", "started", "command", "command_folded", "payload"}, historyMetricNames(historyProcessMetrics)...)
-			values := append([]any{id, recorder.runID, sample.Time.UnixNano(), started, process.Command, strings.ToLower(process.Command), string(data)}, historyMetricValues(process, historyProcessMetrics, func(name string) bool {
-				return (name != "threads" || process.Threads != 0) && (name != "fds" || process.FDs != 0)
-			})...)
+			values := append([]any{id, recorder.runID, sample.Time.UnixNano(), historyProcessStarted(process), process.Command, strings.ToLower(process.Command), string(data)}, historyProcessValues(process)...)
 			if _, err := tx.Exec(historyInsert("top_process_samples", columns), values...); err != nil {
 				return err
 			}
@@ -722,6 +734,25 @@ func (recorder *topRecorder) writeSample(tx *sql.Tx, payload []byte) error {
 	}
 	_, err = tx.Exec("UPDATE runs SET sample_count=sample_count+1 WHERE id=?", recorder.runID)
 	return err
+}
+
+// historyHostValues, historyProcessValues, historyProcessStarted는 payload에서 column 값을 만든다. 압축 블록을 읽는
+// 가상 테이블도 같은 함수를 써서 저장 방식에 따라 값이 달라지지 않는다.
+func historyHostValues(sample historyTopSample) []any {
+	return historyMetricValues(sample.topSample, historyHostMetrics, sample.metricSupported)
+}
+
+func historyProcessValues(process topProcessSample) []any {
+	return historyMetricValues(process, historyProcessMetrics, func(name string) bool {
+		return (name != "threads" || process.Threads != 0) && (name != "fds" || process.FDs != 0)
+	})
+}
+
+func historyProcessStarted(process topProcessSample) any {
+	if process.Started == nil {
+		return nil
+	}
+	return process.Started.Format(time.RFC3339Nano)
 }
 
 func (recorder *topRecorder) Close(status string) error {

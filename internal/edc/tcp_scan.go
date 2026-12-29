@@ -275,9 +275,9 @@ func (scanner tcpScanner) scan(ctx context.Context, address string, ports []int)
 				if results[index].State == portOpen {
 					open++
 				}
-				finished, found := done, open
+				// 잠금 밖에서 알리면 worker끼리 순서가 바뀌어 마지막 줄이 끝난 수보다 작게 남는다.
+				scanner.observe(done, len(ports), open)
 				mu.Unlock()
-				scanner.observe(finished, len(ports), found)
 			}
 		}()
 	}

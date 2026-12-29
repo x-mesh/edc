@@ -207,6 +207,7 @@ func (recording *topServeRecording) observe(current resourceSnapshot) error {
 		if err := recording.prune(current.TakenAt); err != nil {
 			fmt.Fprintln(os.Stderr, T("history.error.retain", err))
 		}
+		recording.recorder.addStepIndex()
 	}
 	kept := current
 	if recording.top == 0 {
@@ -386,6 +387,7 @@ func runTopServe(args []string, version string) int {
 			recording.recorder.Close("error")
 			return 1
 		}
+		recording.recorder.addStepIndex()
 	}
 	served := net.Listener(listener)
 	if tlsConfig != nil {

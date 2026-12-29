@@ -199,7 +199,7 @@ func TestHistoryAddsOverviewIndexesToAnExistingSnapshotDatabase(t *testing.T) {
 	if snapshotHistoryCount(t, migrated, "SELECT count(*) FROM pragma_table_info('top_process_samples') WHERE name='memory_bytes'") != 1 {
 		t.Fatal("memory_bytes column was not added")
 	}
-	for _, name := range []string{"snapshot_metrics_run_time", "du_dirs_run_time", "process_sample", "top_time_metrics"} {
+	for _, name := range []string{"snapshot_metrics_run_time", "du_dirs_run_time", "process_sample"} {
 		if snapshotHistoryCount(t, migrated, "SELECT count(*) FROM sqlite_schema WHERE type='index' AND name=?", name) != 1 {
 			t.Fatalf("missing index %s", name)
 		}
@@ -273,7 +273,7 @@ func TestHistoryWriteOpenRestoresOnlyMissingOverviewIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restored.Close()
-	for _, name := range []string{"snapshot_metrics_run_time", "du_dirs_run_time", "process_sample", "top_time_metrics"} {
+	for _, name := range []string{"snapshot_metrics_run_time", "du_dirs_run_time", "process_sample"} {
 		var count int
 		if err := restored.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='index' AND name=?", name).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("index %s: count=%d err=%v", name, count, err)

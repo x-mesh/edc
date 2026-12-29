@@ -33,6 +33,25 @@ func TestParseFlagDurationTakesABareNumberAsSeconds(t *testing.T) {
 	}
 }
 
+func TestAgeFlagTakesDaysAndWeeks(t *testing.T) {
+	for input, want := range map[string]time.Duration{"7d": 7 * 24 * time.Hour, "2w": 14 * 24 * time.Hour, "0.5d": 12 * time.Hour, "6h": 6 * time.Hour, "90": 90 * time.Second} {
+		set := flag.NewFlagSet("test", flag.ContinueOnError)
+		set.SetOutput(io.Discard)
+		since := ageFlag(set, "since", "")
+		if err := set.Parse([]string{"--since", input}); err != nil || *since != want {
+			t.Errorf("--since %s = %v, %v; want %v", input, *since, err, want)
+		}
+	}
+	for _, input := range []string{"", "d", "7x", "-1d", "0d"} {
+		set := flag.NewFlagSet("test", flag.ContinueOnError)
+		set.SetOutput(io.Discard)
+		ageFlag(set, "since", "")
+		if err := set.Parse([]string{"--since", input}); err == nil || !strings.Contains(err.Error(), "7d") {
+			t.Errorf("--since %q = %v, want an error that names 7d", input, err)
+		}
+	}
+}
+
 func TestDurationFlagParsesBareSecondsAndKeepsTheDefault(t *testing.T) {
 	set := flag.NewFlagSet("test", flag.ContinueOnError)
 	set.SetOutput(io.Discard)

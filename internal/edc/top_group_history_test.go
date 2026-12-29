@@ -396,7 +396,7 @@ func TestTopGroupHistoryTableShowsTruncated(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	row := strings.Fields(strings.Split(strings.TrimSpace(fixture.stdout.String()), "\n")[1])
-	if row[1] != T("topgroup.state.truncated") || row[2] != "2" || !strings.Contains(fixture.stdout.String(), base.Add(2*time.Second).Format(time.RFC3339Nano)) {
+	if row[1] != T("topgroup.state.truncated") || row[2] != "2" || !strings.Contains(fixture.stdout.String(), T("topgroup.detail.truncated_samples", 2, base.Add(2*time.Second).Format(time.RFC3339Nano))) {
 		t.Fatalf("table:\n%s", fixture.stdout)
 	}
 }

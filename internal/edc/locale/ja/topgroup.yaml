@@ -70,6 +70,7 @@ topgroup:
     idle: "%s の間 sample が届きませんでした"
     no_history: "serve が /v1/history に応答しません。-w なしで実行中か、古い版です"
     truncated: "上限 %d 件で止めました。--from %s で続きを読めます"
+    truncated_samples: "最初の %d 件だけの値です。--step 1h で期間全体を読むか、--from %s で続きを読めます"
     stalled: "次の page の時刻が進みませんでした"
     step_unsupported: "serve が --step を知らない古い版です"
   error:

@@ -718,6 +718,14 @@ func TestTopServeKeepsSamplesThatArriveWhileTheIndexIsBuilt(t *testing.T) {
 func TestTopServeStopsBuildingTheIndexAtTheMemoryLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.db")
 	topServeTestOldDatabase(t, path)
+	// recorder의 goroutine이 os.Stderr를 읽으므로 recorder를 열기 전에 바꾸고, 닫은 뒤에 되돌린다.
+	notices, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stderr
+	os.Stderr = notices
+	t.Cleanup(func() { os.Stderr = previous; notices.Close() })
 	recorder := topServeTestRecording(t, path, time.Second, time.Second, time.Hour, 0).recorder
 	conn, err := recorder.db.Conn(context.Background())
 	if err != nil {
@@ -757,6 +765,14 @@ func TestTopServeStopsBuildingTheIndexAtTheMemoryLimit(t *testing.T) {
 	})
 	if err := recorder.Close("finished"); err != nil {
 		t.Fatal(err)
+	}
+	written, err := os.ReadFile(notices.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 그만둔 한 번만 알린다. 다음에 끝까지 만든 index는 알리지 않는다.
+	if want := T("history.error.step_index", context.Canceled) + "\n"; string(written) != want {
+		t.Fatalf("stderr = %q, want %q", written, want)
 	}
 }
 

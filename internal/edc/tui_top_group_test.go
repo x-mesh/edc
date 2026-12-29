@@ -171,6 +171,35 @@ func TestTopGroupCursorStopsAtTheFilteredEndsInEachOrder(t *testing.T) {
 	}
 }
 
+func TestTopGroupCursorFollowsTheShownOrder(t *testing.T) {
+	model, start := topGroupTestModel()
+	for index, metrics := range [][2]float64{{10, 50}, {90, 10}, {50, 90}} {
+		model = topGroupSend(model, topGroupResultMsg{index: index, result: topGroupOKResult(model.hosts[index].name, metrics[0], metrics[1], start), at: start})
+	}
+	for order, want := range map[topGroupOrder][]string{
+		topGroupOrderInventory: {"alpha", "beta", "gamma"},
+		topGroupOrderCPU:       {"beta", "gamma", "alpha"},
+		topGroupOrderMemory:    {"gamma", "alpha", "beta"},
+	} {
+		model.order, model.cursor = order, 0
+		check := func(cursor int) {
+			t.Helper()
+			opened := topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+			if shown := topGroupRowNames(model); !slices.Equal(shown, want) || model.cursor != cursor || opened.detail < 0 || opened.hosts[opened.detail].name != want[cursor] {
+				t.Fatalf("%s order: rows %v, cursor %d, detail %d, want %v with %s selected", order.name(), shown, model.cursor, opened.detail, want, want[cursor])
+			}
+		}
+		check(0)
+		for _, step := range []struct {
+			key    string
+			cursor int
+		}{{"j", 1}, {"j", 2}, {"k", 1}, {"k", 0}} {
+			model = topGroupKey(model, step.key)
+			check(step.cursor)
+		}
+	}
+}
+
 // 정렬은 메모리를 더 할당하므로, 정렬 순서에서도 할당이 inventory 순서와 같으면 cursor 이동이 정렬하지 않은 것이다.
 func TestTopGroupCursorMovesWithoutSorting(t *testing.T) {
 	model, _ := topGroupTestModel()

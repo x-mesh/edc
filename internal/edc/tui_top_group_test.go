@@ -143,6 +143,34 @@ func TestTopGroupListKeepsTheCursorOnScreen(t *testing.T) {
 	check("one up after a filter", "host-08", "8/9")
 }
 
+func TestTopGroupCursorStopsAtTheFilteredEndsInEachOrder(t *testing.T) {
+	model, start := topGroupTestModel()
+	for index, cpu := range []float64{10, 90, 50} {
+		model = topGroupSend(model, topGroupResultMsg{index: index, result: topGroupOKResult(model.hosts[index].name, cpu, cpu, start), at: start})
+	}
+	for order := range topGroupOrders {
+		model.order = order
+		for _, test := range []struct {
+			filter string
+			last   int
+		}{{"", 2}, {"ET", 0}, {"none", 0}} {
+			model.filter, model.cursor = test.filter, 0
+			for range 5 {
+				model = topGroupKey(model, "j")
+			}
+			if model.cursor != test.last {
+				t.Errorf("%s, filter %q: cursor = %d, want %d", order.name(), test.filter, model.cursor, test.last)
+			}
+			for range 5 {
+				model = topGroupKey(model, "k")
+			}
+			if model.cursor != 0 {
+				t.Errorf("%s, filter %q: cursor = %d after going up", order.name(), test.filter, model.cursor)
+			}
+		}
+	}
+}
+
 func TestTopGroupModelFiltersOnSlash(t *testing.T) {
 	model, _ := topGroupTestModel()
 	model = topGroupKey(model, "/")

@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,7 +61,15 @@ func readCheckLoad() (checkLoad, error) {
 		return checkLoad{}, err
 	}
 	averages, err := parseCheckLoad(string(data))
-	return checkLoad{Averages: averages, Cores: runtime.NumCPU()}, err
+	if err != nil {
+		return checkLoad{}, err
+	}
+	stat, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return checkLoad{}, err
+	}
+	cores, err := parseCheckCores(string(stat))
+	return checkLoad{Averages: averages, Cores: cores}, err
 }
 
 func readCheckProcesses() ([]checkProcess, error) {

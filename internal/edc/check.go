@@ -785,6 +785,21 @@ func parseCheckLoad(text string) ([3]float64, error) {
 	return averages, nil
 }
 
+// parseCheckCores는 /proc/stat에서 online core를 센다. load average는 호스트 전체의 값인데, runtime.NumCPU는 taskset이나 systemd의
+// CPUAffinity로 edc에 허용된 core만 세어 core당 값을 부풀린다.
+func parseCheckCores(stat string) (int, error) {
+	cores := 0
+	for line := range strings.Lines(stat) {
+		if strings.HasPrefix(line, "cpu") && !strings.HasPrefix(line, "cpu ") {
+			cores++
+		}
+	}
+	if cores == 0 {
+		return 0, errors.New("no cores in /proc/stat")
+	}
+	return cores, nil
+}
+
 // checkLoadResult는 load average가 core 수보다 얼마나 큰지 본다. 1분과 5분 평균이 모두 기준을 넘어야 판정한다.
 // 1분 값만 보면 짧은 빌드에도 경고하고, 5분 값만 보면 일이 끝난 뒤에도 몇 분 동안 경고가 남는다.
 func checkLoadResult(facts checkFacts) Result {

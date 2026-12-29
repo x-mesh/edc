@@ -166,9 +166,9 @@ func (model topGroupModel) key(press tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "c":
 		model.columns = (model.columns + 1) % topGroupColumnSets
 	case "up", "k":
-		model.cursor = max(0, min(model.cursor, len(model.visible())-1)-1)
+		model.cursor = max(0, min(model.cursor, len(model.matching())-1)-1)
 	case "down", "j":
-		model.cursor = max(0, min(model.cursor+1, len(model.visible())-1))
+		model.cursor = max(0, min(model.cursor+1, len(model.matching())-1))
 	case "enter":
 		if shown := model.visible(); len(shown) > 0 {
 			model.detail = shown[min(model.cursor, len(shown)-1)]
@@ -201,15 +201,21 @@ func (model topGroupModel) display(host topGroupHostRow) (state, age string) {
 	return state, elapsed.Round(time.Second).String()
 }
 
-// visible은 필터에 맞는 행의 순서다. 지표가 없는 행은 정렬에서 뒤로 간다.
-func (model topGroupModel) visible() []int {
-	var shown []int
+// matching은 필터에 맞는 행이고 inventory 순서다.
+func (model topGroupModel) matching() []int {
+	var matched []int
 	filter := strings.ToLower(model.filter)
 	for index, host := range model.hosts {
 		if filter == "" || strings.Contains(strings.ToLower(host.name), filter) {
-			shown = append(shown, index)
+			matched = append(matched, index)
 		}
 	}
+	return matched
+}
+
+// visible은 필터에 맞는 행의 순서다. 지표가 없는 행은 정렬에서 뒤로 간다.
+func (model topGroupModel) visible() []int {
+	shown := model.matching()
 	value := func(index int) float64 {
 		metrics := model.hosts[index].result.metrics
 		switch model.order {

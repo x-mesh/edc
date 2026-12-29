@@ -285,7 +285,7 @@ func initializeHistoryDB(db *sql.DB, write bool) error {
 		return fmt.Errorf("%s", T("history.error.schema"))
 	}
 	statements := append(historyV1Statements(), historySnapshotStatements()...)
-	statements = append(statements, fmt.Sprintf("PRAGMA application_id=%d", historyApplicationID))
+	statements = append(statements, historyStepIndexStatement(), fmt.Sprintf("PRAGMA application_id=%d", historyApplicationID))
 	if err := historyMigrate(db, statements); err != nil {
 		return err
 	}
@@ -409,9 +409,13 @@ func historyOverviewIndexStatements() []string {
 		`CREATE INDEX IF NOT EXISTS snapshot_metrics_run_time ON snapshot_metrics(run_id, time_ns)`,
 		`CREATE INDEX IF NOT EXISTS du_dirs_run_time ON du_dirs(run_id, time_ns)`,
 		`CREATE INDEX IF NOT EXISTS process_sample ON top_process_samples(sample_id)`,
-		// serve의 step 조회가 읽는 지표를 모두 담는다. 없으면 표본마다 수 KB인 payload 행을 읽어, 캐시에 없는 7일 기록이 10초를 넘긴다.
-		`CREATE INDEX IF NOT EXISTS top_time_metrics ON top_samples(time_ns, run_id, ` + strings.Join(topServeStepMetrics, ", ") + `)`,
 	}
+}
+
+// historyStepIndexStatement의 index는 serve의 step 조회가 읽는 지표를 모두 담는다. 없으면 표본마다 수 KB인 payload 행을 읽어, 캐시에 없는
+// 7일 기록이 10초를 넘긴다. 이전 DB에 만들 때도 그 행을 모두 읽으므로, historyUpgrade가 아니라 serve의 addStepIndex가 만든다.
+func historyStepIndexStatement() string {
+	return "CREATE INDEX IF NOT EXISTS top_time_metrics ON top_samples(time_ns, run_id, " + strings.Join(topServeStepMetrics, ", ") + ")"
 }
 
 func historyHasProcessMemoryColumn(db *sql.DB) bool {
@@ -461,7 +465,7 @@ func historyTableColumns(db *sql.DB, table string) (map[string]bool, error) {
 }
 
 func historyHasOverviewIndexes(db *sql.DB) (bool, error) {
-	for _, name := range []string{"snapshot_metrics_run_time", "du_dirs_run_time", "process_sample", "top_time_metrics"} {
+	for _, name := range []string{"snapshot_metrics_run_time", "du_dirs_run_time", "process_sample"} {
 		var found int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='index' AND name=?`, name).Scan(&found); err != nil {
 			return false, err
@@ -532,6 +536,7 @@ type topRecorder struct {
 	db        *sql.DB
 	runID     string
 	queue     chan []byte
+	stepIndex chan struct{}
 	done      chan struct{}
 	failed    chan struct{}
 	mutex     sync.Mutex
@@ -591,7 +596,7 @@ func newTriggeredTopRecorder(path, version string, details hostDetails, interval
 		db.Close()
 		return nil, err
 	}
-	recorder := &topRecorder{automatic: trigger != "", summary: topRecordingSummary{runID: run.ID, path: absolute, trigger: trigger, started: run.StartedAt}, db: db, runID: run.ID, queue: make(chan []byte, historyQueueSize), done: make(chan struct{}), failed: make(chan struct{})}
+	recorder := &topRecorder{automatic: trigger != "", summary: topRecordingSummary{runID: run.ID, path: absolute, trigger: trigger, started: run.StartedAt}, db: db, runID: run.ID, queue: make(chan []byte, historyQueueSize), stepIndex: make(chan struct{}, 1), done: make(chan struct{}), failed: make(chan struct{})}
 	go recorder.writeLoop(pending)
 	return recorder, nil
 }
@@ -637,13 +642,64 @@ func (recorder *topRecorder) writeLoop(backlog [][]byte) {
 		recorder.fail(err)
 		return
 	}
-	for payload := range recorder.queue {
-		if err := recorder.Err(); err != nil {
+	for {
+		var pending [][]byte
+		var err error
+		open := true
+		select {
+		case <-recorder.stepIndex:
+			pending, open, err = recorder.buildStepIndex()
+		case payload, ok := <-recorder.queue:
+			if !ok {
+				return
+			}
+			pending = [][]byte{payload}
+		}
+		if recorder.Err() != nil {
 			return
 		}
-		if err := recorder.writeSamples([][]byte{payload}); err != nil {
+		if err == nil {
+			err = recorder.writeSamples(pending)
+		}
+		if err != nil {
 			recorder.fail(err)
 			return
+		}
+		if !open {
+			return
+		}
+	}
+}
+
+// addStepIndex는 이전 edc가 만든 DB에 step 조회용 index를 더하도록 맡기고 바로 돌아온다.
+func (recorder *topRecorder) addStepIndex() {
+	select {
+	case recorder.stepIndex <- struct{}{}:
+	default:
+	}
+}
+
+// buildStepIndex는 index를 만드는 동안 queue를 비워 그 sample을 돌려준다. DB가 수 GB면 수십 초가 걸려, 그대로 두면 queue가 넘쳐 기록이
+// 실패한다. 그 사이 recorder를 닫으면 만들기를 그만두고 open으로 false를 준다. 다음에 여는 serve가 다시 만든다.
+func (recorder *topRecorder) buildStepIndex() (pending [][]byte, open bool, err error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	built := make(chan error, 1)
+	go func() {
+		_, err := recorder.db.ExecContext(ctx, historyStepIndexStatement())
+		built <- err
+	}()
+	for {
+		select {
+		case err := <-built:
+			return pending, true, err
+		case payload, ok := <-recorder.queue:
+			if !ok {
+				cancel()
+				<-built
+				return pending, false, nil
+			}
+			pending = append(pending, payload)
 		}
 	}
 }

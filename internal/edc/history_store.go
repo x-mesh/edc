@@ -409,6 +409,8 @@ func historyOverviewIndexStatements() []string {
 		`CREATE INDEX IF NOT EXISTS snapshot_metrics_run_time ON snapshot_metrics(run_id, time_ns)`,
 		`CREATE INDEX IF NOT EXISTS du_dirs_run_time ON du_dirs(run_id, time_ns)`,
 		`CREATE INDEX IF NOT EXISTS process_sample ON top_process_samples(sample_id)`,
+		// serve의 step 조회가 읽는 지표를 모두 담는다. 없으면 표본마다 수 KB인 payload 행을 읽어, 캐시에 없는 7일 기록이 10초를 넘긴다.
+		`CREATE INDEX IF NOT EXISTS top_time_metrics ON top_samples(time_ns, run_id, ` + strings.Join(topServeStepMetrics, ", ") + `)`,
 	}
 }
 
@@ -459,7 +461,7 @@ func historyTableColumns(db *sql.DB, table string) (map[string]bool, error) {
 }
 
 func historyHasOverviewIndexes(db *sql.DB) (bool, error) {
-	for _, name := range []string{"snapshot_metrics_run_time", "du_dirs_run_time", "process_sample"} {
+	for _, name := range []string{"snapshot_metrics_run_time", "du_dirs_run_time", "process_sample", "top_time_metrics"} {
 		var found int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='index' AND name=?`, name).Scan(&found); err != nil {
 			return false, err

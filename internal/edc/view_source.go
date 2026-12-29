@@ -189,7 +189,8 @@ func followViewFile(ctx context.Context, path string, file *os.File, offset int6
 	read := func() (bool, error) {
 		for {
 			count, err := file.ReadAt(buffer, offset-int64(len(tail)))
-			if err != nil && !errors.Is(err, io.EOF) {
+			failed := err != nil && !errors.Is(err, io.EOF)
+			if failed && count < len(tail) {
 				return true, err
 			}
 			if !bytes.HasPrefix(buffer[:count], tail) {
@@ -205,6 +206,9 @@ func followViewFile(ctx context.Context, path string, file *os.File, offset int6
 				if !emit(viewFollowEvent{data: fresh}) {
 					return false, nil
 				}
+			}
+			if failed {
+				return true, err
 			}
 			if count < len(buffer) {
 				return true, nil

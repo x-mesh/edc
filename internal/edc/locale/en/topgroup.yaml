@@ -70,6 +70,7 @@ topgroup:
     idle: "no sample arrived in %s"
     no_history: "serve does not answer /v1/history: it runs without -w, or it is older"
     truncated: "stopped at the limit of %d; read on with --from %s"
+    truncated_samples: "covers only the first %d samples; add --step 1h to read the whole period, or read on with --from %s"
     stalled: "the next page time did not move forward"
     step_unsupported: "serve does not know --step: it is older"
   error:

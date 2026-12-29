@@ -46,3 +46,27 @@ func durationFlag(set *flag.FlagSet, name string, value time.Duration, usage str
 	durationFlagVar(set, target, name, value, usage)
 	return target
 }
+
+var errFlagAge = errors.New("use a duration such as 30m, 6h, 7d, or 2w")
+
+// ageValue is durationValue that also takes days and weeks, as --retain does.
+type ageValue time.Duration
+
+func (value *ageValue) Set(text string) error {
+	age, err := parseFlagDuration(text)
+	if err != nil {
+		if age, err = parseLogAge(text); err != nil {
+			return errFlagAge
+		}
+	}
+	*value = ageValue(age)
+	return nil
+}
+
+func (value *ageValue) String() string { return (*time.Duration)(value).String() }
+
+func ageFlag(set *flag.FlagSet, name, usage string) *time.Duration {
+	target := new(time.Duration)
+	set.Var((*ageValue)(target), name, usage)
+	return target
+}

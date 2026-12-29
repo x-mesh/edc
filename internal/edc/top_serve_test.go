@@ -714,6 +714,52 @@ func TestTopServeKeepsSamplesThatArriveWhileTheIndexIsBuilt(t *testing.T) {
 	}
 }
 
+// 모은 sample이 상한에 닿으면 index를 그만두고 기록을 잇는다. index는 다음에 맡길 때 만든다.
+func TestTopServeStopsBuildingTheIndexAtTheMemoryLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	topServeTestOldDatabase(t, path)
+	recorder := topServeTestRecording(t, path, time.Second, time.Second, time.Hour, 0).recorder
+	conn, err := recorder.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	recorder.addStepIndex()
+	topServeTestWait(t, "the index build did not start", func() bool { return len(recorder.stepIndex) == 0 })
+	const samples = 4
+	filter := strings.Repeat("x", historyIndexBacklogLimit/samples)
+	start := time.Now()
+	record := func(index int, filter string) {
+		t.Helper()
+		if err := recorder.Record(historyTopSample{topSample: topSample{Time: start.Add(time.Duration(index) * time.Second)}, WindowS: 1, ProcessFilter: filter}); err != nil {
+			t.Fatalf("sample %d: %v", index, err)
+		}
+	}
+	for index := range samples {
+		record(index, filter)
+	}
+	// index와 sample이 차례로 연결을 기다리므로, 두 번째 대기는 만들기를 그만두고 sample을 쓰려는 것이다.
+	topServeTestWait(t, "the index build did not stop at the limit", func() bool { return recorder.db.Stats().WaitCount >= 2 })
+	conn.Close()
+	record(samples, "")
+	var indexes, count int
+	topServeTestWait(t, "the samples were not written", func() bool {
+		topServeTestQuery(t, path, "SELECT COUNT(*) FROM top_samples WHERE run_id != 'old'", &count)
+		return count == samples+1
+	})
+	if topServeTestQuery(t, path, topServeTestIndexCount, &indexes); indexes != 0 {
+		t.Fatal("the index was built past the limit")
+	}
+	recorder.addStepIndex()
+	topServeTestWait(t, "the index was not built on the next try", func() bool {
+		topServeTestQuery(t, path, topServeTestIndexCount, &indexes)
+		return indexes == 1
+	})
+	if err := recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // 닫을 때는 index를 끝까지 기다리지 않는다. 받은 sample은 남기고, index는 다음에 여는 serve가 만든다.
 func TestTopServeStopsBuildingTheIndexOnClose(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.db")

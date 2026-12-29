@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,70 @@ func TestTopGroupStepMatchesSamples(t *testing.T) {
 	}
 	if hits := fixture.hits.Load(); hits != 1 {
 		t.Fatalf("%d requests for 10 buckets", hits)
+	}
+}
+
+// 재지 못한 지표는 column이 NULL이어도 sample에는 payload의 값이 나간다. 구간 값도 그 값을 써야 두 응답이 맞는다.
+func TestTopServeStepReadsUnmeasuredMetricsLikeSamples(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	base := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+	recording := topServeTestRecording(t, path, 10*time.Second, time.Second, time.Hour, 0)
+	for index := range 4 {
+		sample := historyFixtureSample(1, 30, topProcess{PID: 1})
+		sample.Time, sample.Processes = base.Add(time.Duration(index)*time.Second), nil
+		sample.DiskRead, sample.NetIn = float64(index+1), float64(10*index)
+		sample.DiskValid, sample.NetworkValid = index%2 == 0, index%2 == 1
+		if err := recording.recorder.Record(sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := recording.recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openHistoryDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var empty int
+	if err := db.QueryRow("SELECT count(*) FROM top_samples WHERE disk_read_bytes_per_s IS NULL OR net_in_bytes_per_s IS NULL").Scan(&empty); err != nil || empty != 4 {
+		t.Fatalf("rows with an empty column = %d, %v", empty, err)
+	}
+	history := &topServeHistory{db: db, name: "a"}
+	query := topServeHistoryQuery{from: base, to: base.Add(time.Minute), limit: 10}
+	samples, err := history.read(context.Background(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query.step = 2 * time.Second
+	steps, err := history.read(context.Background(), query)
+	if want := topGroupStepBuckets(t, samples.Samples, query.step); err != nil || len(want) != 2 || !topGroupStepEqual(steps.Buckets, want) {
+		t.Fatalf("buckets %+v, want %+v, %v", steps.Buckets, want, err)
+	}
+}
+
+func TestTopServeStepUsesTheMetricsIndex(t *testing.T) {
+	db, err := openHistoryDB(filepath.Join(t.TempDir(), "history.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+topServeStepQuery(), 0, 1, historySourceServe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if text := strings.Join(plan, "\n"); !strings.Contains(text, "top_time_metrics") || strings.Contains(text, "TEMP B-TREE") {
+		t.Fatalf("plan:\n%s", text)
 	}
 }
 

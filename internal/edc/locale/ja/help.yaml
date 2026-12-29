@@ -497,8 +497,9 @@ command:
   proc:
     summary: "process 1 つのコマンドライン、リソース、fd、ソケット、cgroup"
     notes:
-      - "PID かコマンド名を指定します。同じ名前の process が複数あれば一覧を表示します。"
+      - "PID かコマンド名を指定します。同じ名前の process が複数あれば CPU 使用率の高い順に表示します。"
       - "コマンドラインの秘密のオプションと URL の認証情報は listen と同じく隠します。"
+      - "長いコマンドラインは先頭と末尾を表示します。このとき JSON の metrics.command_truncated が true になり、全体は -v で見ます。"
       - "削除済みでも process が開いたままのファイルは、process が閉じるまでディスク容量を使います。"
       - "root でなければ他のアカウントの fd とソケットは skip です。"
   jobs:

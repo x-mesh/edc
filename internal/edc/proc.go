@@ -31,8 +31,10 @@ const (
 	procCloseWaitWarn = 10
 	// procListShown은 근거에 적는 항목 수다.
 	procListShown = 10
-	// procCommandMax는 -v가 아닐 때 명령행을 자르는 길이다. 셸 -c 명령은 수 KB가 되어 다른 줄을 밀어낸다.
+	// procCommandMax는 -v가 아닐 때 명령행을 줄이는 길이다. 셸 -c 명령은 수 KB가 되어 다른 줄을 밀어낸다.
 	procCommandMax = 200
+	// procCommandGap은 줄인 명령행에서 뺀 가운데 자리에 넣는 표시다.
+	procCommandGap = " … "
 )
 
 // procDetails는 OS별로 읽는 값이다. 읽지 못한 부분은 Err에 이유가 남는다.
@@ -82,6 +84,7 @@ var (
 )
 
 // selectProc는 인자가 숫자면 PID로, 아니면 명령 이름으로 고른다. 이름이 여럿에 맞으면 고르지 않고 후보를 돌려준다.
+// 후보는 CPU를 많이 쓰는 순서다. 셸처럼 같은 이름이 수십 개면 PID 순서로는 일하는 process가 목록 밖으로 밀린다.
 func selectProc(processes []topProcess, target string) (topProcess, []topProcess, error) {
 	if pid, err := strconv.Atoi(target); err == nil {
 		for _, process := range processes {
@@ -103,7 +106,12 @@ func selectProc(processes []topProcess, target string) (topProcess, []topProcess
 	case 1:
 		return matches[0], nil, nil
 	}
-	sort.Slice(matches, func(a, b int) bool { return matches[a].PID < matches[b].PID })
+	sort.Slice(matches, func(a, b int) bool {
+		if matches[a].CPU != matches[b].CPU {
+			return matches[a].CPU > matches[b].CPU
+		}
+		return matches[a].PID < matches[b].PID
+	})
 	return topProcess{}, matches, nil
 }
 
@@ -111,6 +119,18 @@ func selectProc(processes []topProcess, target string) (topProcess, []topProcess
 func procName(command string) string {
 	first, _, _ := strings.Cut(command, " ")
 	return filepath.Base(first)
+}
+
+// procShortCommand는 긴 명령행의 앞과 끝을 남기고 가운데를 뺀다. agent가 띄운 셸은 초기화 코드를 앞에 길게 붙이고
+// 실제 명령을 끝에 두므로, 앞만 남기면 무엇을 실행하는지 보이지 않는다.
+func procShortCommand(command string) string {
+	runes := []rune(command)
+	if len(runes) <= procCommandMax {
+		return command
+	}
+	kept := procCommandMax - len([]rune(procCommandGap))
+	head := kept / 2
+	return string(runes[:head]) + procCommandGap + string(runes[len(runes)-(kept-head):])
 }
 
 func procResult(id string, status Status, summary string) Result {
@@ -203,9 +223,14 @@ func procProcessResult(process topProcess, details procDetails, now time.Time, v
 		// 명령행의 비밀 값은 listen과 같은 규칙으로 가린다.
 		command = strings.Join(listenMaskArgs(details.Args), " ")
 	}
+	truncated := false
 	if !verbose {
-		command = svcTruncate(infoSingleLine(command), procCommandMax)
+		whole := infoSingleLine(command)
+		command = procShortCommand(whole)
+		truncated = command != whole
 	}
+	// 줄인 줄만 읽는 스크립트는 가운데가 빠졌는지 알 수 없다. 전체는 -v로 다시 읽는다.
+	result.Metrics = map[string]interface{}{"command_truncated": truncated}
 	lines := []string{T("proc.field.command", command), T("proc.field.ppid", process.PPID)}
 	if details.CWD != "" || process.CWD != "" {
 		lines = append(lines, T("proc.field.cwd", firstNonEmpty(details.CWD, process.CWD)))
@@ -215,8 +240,11 @@ func procProcessResult(process topProcess, details procDetails, now time.Time, v
 	}
 	lines = append(lines, procOriginLines(process, details.Origin)...)
 	result.Evidence = []Evidence{{Label: T("proc.evidence.process"), Value: strings.Join(lines, "\n")}}
-	if status == StatusWarn && process.State == "Z" {
+	switch {
+	case status == StatusWarn && process.State == "Z":
 		result.Next = fmt.Sprintf("edc proc %d", process.PPID)
+	case truncated:
+		result.Next = fmt.Sprintf("edc proc -v %d", process.PID)
 	}
 	return result
 }

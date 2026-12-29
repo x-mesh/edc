@@ -45,7 +45,7 @@ Linux에서는 `edc info`의 `Network Limits`에 conntrack 사용량과 한도, 
 
 ## 상태 점검 (Linux와 macOS)
 
-`edc check`는 Linux나 macOS 호스트에서 지금 고장 난 곳을 찾습니다. service, process, 메모리, 디스크, 커널 로그, 시간, 네트워크, container, 파일 핸들, 재부팅 필요 여부, 미적용 보안 업데이트를 읽습니다. 기본 점검은 아무것도 바꾸지 않고 외부로 보내지 않습니다. 예외는 `endpoint` 하나이며, 설정 파일에 `require_endpoints`를 적었을 때만 돕니다. [루틴](#점검-루틴)은 설정 파일에 적은 셸 명령도 실행합니다. 문제마다 이어서 볼 edc 명령을 알려 줍니다.
+`edc check`는 Linux나 macOS 호스트에서 지금 고장 난 곳을 찾습니다. service, process, load average, 메모리, 디스크, 커널 로그, 시간, 네트워크, container, 파일 핸들, 재부팅 필요 여부, 미적용 보안 업데이트를 읽습니다. 기본 점검은 아무것도 바꾸지 않고 외부로 보내지 않습니다. 예외는 `endpoint` 하나이며, 설정 파일에 `require_endpoints`를 적었을 때만 돕니다. [루틴](#점검-루틴)은 설정 파일에 적은 셸 명령도 실행합니다. 문제마다 이어서 볼 edc 명령을 알려 줍니다.
 
 ```bash
 edc check
@@ -57,6 +57,7 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 |---|---|---|
 | `service` | unit이 실패했거나 `require_units`의 unit이 inactive이거나 없음 | unit의 상태가 바뀌는 중이거나 `auto-restart`에 머묾 |
 | `process` | | defunct process가 있거나, 1초 동안 계속 D 상태인 process가 있음 (250ms 간격으로 다섯 번 읽음) |
+| `load` | 1분과 5분 load average가 모두 core 수의 2배 이상 | 같은 값이 core 수의 1배 이상 |
 | `memory` | 가용 메모리가 5% 미만 | 가용 메모리가 10% 미만 |
 | `disk` | mount의 사용률이나 inode 사용률이 95% 이상 | 같은 값이 90% 이상이거나 mount가 읽기 전용 |
 | `cert` | 인증서 파일이 만료됨 | 인증서 파일이 30일 안에 만료됨 |
@@ -70,6 +71,8 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 | `reboot` | | 패키지가 재부팅을 요구하거나 `/boot`에 실행 중인 커널보다 새 커널이 있음 |
 | `updates` | | Ubuntu에 설치하지 않은 보안 업데이트가 1개 이상 있음 |
 | `bmc` | BMC 임계값 센서(온도, 팬, 전압)가 critical(`cr`)이나 non-recoverable(`nr`) 단계임 | BMC 임계값 센서가 non-critical(`nc`) 단계임 |
+
+`load`는 1분과 5분 load average 중 낮은 값으로 판정합니다. 그래서 짧은 빌드에는 warn이 나오지 않고, 일이 끝나면 곧 warn이 사라집니다. Linux의 load average에는 디스크 I/O를 기다리는 task도 들어갑니다. `next`는 process를 보여 주는 `edc top`입니다.
 
 fail이 하나라도 있으면 종료 코드가 1입니다. NIC drop처럼 부팅 뒤 늘어나기만 하는 카운터는 한 번 읽어서는 언제 늘었는지 알 수 없습니다. 그래서 Linux의 `network`는 drop 카운터를 1초 간격으로 두 번 읽고, 늘어난 카운터가 있으면 warn입니다. 보는 카운터는 listen 대기열의 overflow와 drop, softnet drop, NIC의 missed·FIFO 오류, conntrack drop과 insert 실패, UDP 수신 buffer 오류, TCP 메모리 pressure와 abort입니다. 두 번째로 읽기 전에 `--timeout`이 끝나면 카운터는 판정하지 않고 요약에 그렇게 적습니다. tun, WireGuard, Tailscale 같은 가상 interface는 link 상태를 `unknown`으로 알리므로 판정하지 않습니다. gateway는 neighbor table만 읽고 패킷을 보내지 않습니다. table에 gateway 항목이 없으면 아직 gateway로 보낸 적이 없는 것이라 경고하지 않습니다. Linux에서는 backup slave까지 bond slave마다 `mii_status`와 속도를 읽습니다. active-backup 모드에서 bond의 속도는 활성 slave의 속도뿐이므로, 느린 slave로 failover하면 bond가 그 속도로 떨어집니다. 802.3ad 모드에서는 커널이 속도가 다른 포트를 묶지 않습니다. `mii_status`를 읽지 못한 slave는 판정하지 않습니다. bond slave의 link failure 수는 부팅 뒤 늘어나기만 하므로 판정하지 않습니다. Linux에서는 링크가 올라온 물리 NIC도 읽고, 쓰지 않아 내려간 포트는 판정하지 않습니다. NIC와 상대 장비가 광고한 link mode는 root 없이 `ETHTOOL_GSET` ioctl로 읽습니다. 양쪽이 모두 광고한 최고 속도보다 낮게 붙었으면 케이블 불량으로 속도를 낮춘 것입니다. 1 Gb/s 이상을 지원하는 NIC가 100 Mb/s 이하로 붙었으면 상대가 광고한 최고 속도를 경고에 적습니다. 상대 광고를 알리지 않는 드라이버도 있고, 그때는 10 Gb/s NIC가 1 Gb/s로 붙어도 의도한 연결일 수 있어 판정하지 않습니다. 커널은 부팅 뒤 링크가 오르내릴 때마다 `carrier_changes`를 셉니다. 끊긴 횟수가 10번 이상이면 warn이고, 기간 없이는 횟수를 판단할 수 없으므로 부팅 뒤 지난 시간을 함께 적습니다. CRC·frame 오류는 1초 사이에 늘었을 때만 경고하고, 부팅 뒤 합계는 같은 NIC에 다른 경고가 있을 때 옆에 붙입니다. NIC 경고가 이미 적은 bond slave는 bond 경고에 다시 적지 않습니다. `tailscaled`가 실행 중이면 로컬 socket에 상태를 묻고, tailnet으로는 패킷을 보내지 않습니다. `tailscale down`은 의도한 상태일 수 있어 `Stopped`는 판정하지 않습니다. socket이 1초 안에 답하지 않으면 요약에 적고 판정하지 않습니다. Mac App Store판 Tailscale은 읽지 않습니다.
 
@@ -86,6 +89,7 @@ macOS에서는 다음 원천을 읽습니다.
 | `storage` | `diskutil list physical`, `diskutil info` | 물리 디스크마다 SMART 상태와 NVMe 값을 읽습니다. root와 `smartctl`이 필요 없습니다. macOS에는 md RAID가 없습니다. |
 | `network` | `route -n get default`, `ifconfig <interface>`, neighbor table, `/etc/resolv.conf`, Tailscale socket이나 `/Library/Tailscale`의 port 파일 | conntrack, TCP 메모리, orphan socket, drop 카운터는 보지 않습니다. `utun`처럼 `status` 줄이 없는 interface는 link 상태를 `unknown`으로 봅니다. |
 | `kernel` | `/Library/Logs/DiagnosticReports`, `~/Library/Logs/DiagnosticReports` | 최근 1시간에 쓰인 보고서를 셉니다. kernel panic과 `JetsamEvent`(메모리가 모자라 커널이 process를 끝냄)는 fail, 앱 crash와 hang 보고서는 warn입니다. CPU·wakeup 보고서는 세지 않습니다. |
+| `load` | `vm.loadavg` | 기준이 같습니다. |
 | `container`, `filehandles` | Docker socket, `kern.num_files`와 `kern.maxfiles` | Linux와 같습니다. |
 | `thermal` | `notifyutil -g com.apple.system.thermalpressurelevel` | macOS에만 있습니다. `heavy`는 warn, `trapping`과 `sleeping`은 fail입니다. `moderate`는 부하가 걸리면 흔히 나오는 단계라 경고하지 않습니다. |
 | `backup` | `tmutil destinationinfo`, `tmutil latestbackup` | macOS에만 있습니다. 마지막 Time Machine 백업이 7일보다 오래되면 warn입니다. 백업 대상이 없으면 `skip`입니다. |

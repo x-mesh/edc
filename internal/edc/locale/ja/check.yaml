@@ -87,6 +87,8 @@ check:
     recent: "直近 24 時間にエラーで止まった container %d 個: %s"
     attention: "対応が必要な container %d 個: %s"
     ok: "container %d 個、失敗なし"
+  load:
+    usage: "load %.2f %.2f %.2f · core %d 個 (core あたり %.1f)"
   filehandles:
     unlimited: "ファイルハンドル %d 個使用中、システム上限なし"
     unknown: "ファイルハンドルの上限を読めませんでした"

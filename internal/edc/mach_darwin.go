@@ -151,16 +151,26 @@ type darwinLoadAverage struct {
 	Scale int64
 }
 
-// readDarwinLoad1은 vm.loadavg에서 1분 load average를 읽는다.
-func readDarwinLoad1() (float64, error) {
+// readDarwinLoadAverages는 vm.loadavg에서 1분, 5분, 15분 load average를 읽는다.
+func readDarwinLoadAverages() ([3]float64, error) {
 	var load darwinLoadAverage
+	var averages [3]float64
 	if err := darwinSysctl("vm.loadavg", unsafe.Pointer(&load), unsafe.Sizeof(load)); err != nil {
-		return 0, err
+		return averages, err
 	}
 	if load.Scale == 0 {
-		return 0, fmt.Errorf("vm.loadavg: zero fscale")
+		return averages, fmt.Errorf("vm.loadavg: zero fscale")
 	}
-	return float64(load.Load[0]) / float64(load.Scale), nil
+	for index, value := range load.Load {
+		averages[index] = float64(value) / float64(load.Scale)
+	}
+	return averages, nil
+}
+
+// readDarwinLoad1은 1분 load average다.
+func readDarwinLoad1() (float64, error) {
+	averages, err := readDarwinLoadAverages()
+	return averages[0], err
 }
 
 // readDarwinMemoryPressure는 kernel이 memory 압박 알림에 쓰는 단계다. dispatch의 DISPATCH_MEMORYPRESSURE_* 값과 같다.

@@ -35,6 +35,10 @@ var checkUsageLimits = topThreshold{warn: 80, danger: 90}
 // checkUnlimitedFileHandles 이상인 fs.file-max는 한도가 없는 것과 같다. systemd 240부터 기본값을 LONG_MAX로 둔다.
 const checkUnlimitedFileHandles = uint64(1) << 62
 
+// checkLoadLimits는 load average를 core 수로 나눈 값의 기준이다. 1을 넘으면 core를 기다리는 일이 있고, 2면 일의 절반이 기다린다.
+// edc top의 색 기준(0.7과 1)보다 높게 둔다. 작업 중인 개발 호스트는 1을 자주 넘어서, 그 기준으로는 늘 실패한다.
+var checkLoadLimits = topThreshold{warn: 1, danger: 2}
+
 // checkMemoryLimits는 MemAvailable이 전체에서 차지하는 비율의 하한이다. 이보다 낮으면 경고와 실패다.
 var checkMemoryLimits = topThreshold{warn: 10, danger: 5}
 
@@ -104,6 +108,12 @@ type checkProcess struct {
 	startTicks uint64
 }
 
+// checkLoad는 1분, 5분, 15분 load average와 core 수다.
+type checkLoad struct {
+	Averages [3]float64
+	Cores    int
+}
+
 type checkDisk struct {
 	Mount                   string
 	FSType                  string
@@ -170,6 +180,7 @@ type checkUpdates struct {
 type checkSources struct {
 	services    func(ctx context.Context) ([]svcListItem, error)
 	processes   func() ([]checkProcess, error)
+	load        func() (checkLoad, error)
 	memory      func() (infoMemory, error)
 	disks       func() ([]checkDisk, error)
 	kernel      func(ctx context.Context, since time.Duration) eventsFacts
@@ -208,6 +219,8 @@ type checkFacts struct {
 	ServicesErr    error
 	Processes      []checkProcess
 	ProcessesErr   error
+	Load           checkLoad
+	LoadErr        error
 	Memory         infoMemory
 	MemoryErr      error
 	Disks          []checkDisk
@@ -331,6 +344,10 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 			processes, err := sources.processes()
 			return func(facts *checkFacts) { facts.Processes, facts.ProcessesErr = processes, err }
 		},
+		"load": func() func(*checkFacts) {
+			load, err := sources.load()
+			return func(facts *checkFacts) { facts.Load, facts.LoadErr = load, err }
+		},
 		"memory": func() func(*checkFacts) {
 			memory, err := sources.memory()
 			var pressure topMemoryPressure
@@ -399,7 +416,7 @@ func collectCheckFacts(ctx context.Context, sources checkSources, commands []che
 	}
 	facts.ServiceNext, facts.KernelNext = sources.serviceNext, sources.kernelNext
 	for id, available := range map[string]bool{
-		"service": sources.services != nil, "process": sources.processes != nil, "memory": sources.memory != nil,
+		"service": sources.services != nil, "process": sources.processes != nil, "load": sources.load != nil, "memory": sources.memory != nil,
 		"disk": sources.disks != nil, "kernel": sources.kernel != nil, "time": sources.clock != nil, "network": sources.network != nil,
 		"container": sources.containers != nil, "filehandles": sources.fileHandles != nil, "reboot": sources.reboot != nil,
 		"updates": sources.updates != nil, "storage": sources.storage != nil, "cert": sources.certs != nil, "thermal": sources.thermal != nil, "backup": sources.backup != nil,
@@ -467,6 +484,7 @@ func evaluateCheck(facts checkFacts, policy checkPolicy) []Result {
 	results := []Result{
 		checkServices(facts, policy),
 		checkProcesses(facts),
+		checkLoadResult(facts),
 		checkMemory(facts, policy),
 		checkDisks(facts, policy),
 		checkStorageResult(facts),
@@ -757,6 +775,35 @@ func checkProcessStates(facts checkFacts) Result {
 }
 
 func checkProcessCommand(pid int) string { return fmt.Sprintf("edc proc %d", pid) }
+
+// parseCheckLoad는 /proc/loadavg의 앞 세 칸을 읽는다.
+func parseCheckLoad(text string) ([3]float64, error) {
+	var averages [3]float64
+	if _, err := fmt.Sscan(text, &averages[0], &averages[1], &averages[2]); err != nil {
+		return averages, fmt.Errorf("unexpected load average %q", infoSingleLine(text))
+	}
+	return averages, nil
+}
+
+// checkLoadResult는 load average가 core 수보다 얼마나 큰지 본다. 1분과 5분 평균이 모두 기준을 넘어야 판정한다.
+// 1분 값만 보면 짧은 빌드에도 경고하고, 5분 값만 보면 일이 끝난 뒤에도 몇 분 동안 경고가 남는다.
+func checkLoadResult(facts checkFacts) Result {
+	const id = "load"
+	if facts.LoadErr != nil {
+		return checkSkip(id, "loadavg", facts.LoadErr)
+	}
+	load := facts.Load
+	cores := max(load.Cores, 1)
+	perCore := min(load.Averages[0], load.Averages[1]) / float64(cores)
+	text := T("check.load.usage", load.Averages[0], load.Averages[1], load.Averages[2], cores, perCore)
+	var issues checkIssues
+	if status := checkUsageStatus(perCore, checkLoadLimits); status != StatusPass {
+		issues.add(status, text)
+	}
+	result := issues.result(id, text, "edc top")
+	result.Metrics = map[string]interface{}{"load1": load.Averages[0], "load5": load.Averages[1], "load15": load.Averages[2], "cores": cores}
+	return result
+}
 
 func checkMemory(facts checkFacts, policy checkPolicy) Result {
 	const id = "memory"

@@ -188,7 +188,7 @@ In a terminal, `history prune` previews runs idle for 90 days when no age is giv
 
 The database uses WAL so you can query while recording. Keep it on a local filesystem. External SQLite tools can inspect `runs`, `top_samples`, and `top_process_samples`; numeric fields are columns and `payload` retains JSON details, including cgroup/eBPF data. Snapshot records use `snapshot_results`, `snapshot_metrics`, and `du_dirs`. `history` opens existing databases for reading and does not create or migrate them; only `prune` without `--dry-run` writes. Unrelated databases and unsupported schema versions are rejected.
 
-The database schema stays version 1. When `top -w` or `snapshot -w` opens a database without the snapshot tables, edc adds them and changes nothing else. The top records stay, and an earlier edc still reads and writes the same database; it ignores the snapshot tables. When this edc first opens an earlier database for recording, it also adds an index that `edc top --group --step` reads. On a database of 1.5 GB this took about 20 seconds, once. JSON output cannot overwrite the database or its journal files.
+The database schema stays version 1. When `top -w` or `snapshot -w` opens a database without the snapshot tables, edc adds them. The top records stay, and an earlier edc still reads and writes the same database; it ignores the snapshot tables. When this edc first opens an earlier database for recording, it also adds an index that `edc top --group --step` reads. On a database of 1.5 GB this took about 20 seconds, once. JSON output cannot overwrite the database or its journal files.
 
 ## Cron and application logs
 

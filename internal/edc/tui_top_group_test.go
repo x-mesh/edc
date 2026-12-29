@@ -100,6 +100,49 @@ func TestTopGroupModelSortsOnS(t *testing.T) {
 	}
 }
 
+func TestTopGroupListKeepsTheCursorOnScreen(t *testing.T) {
+	names := make([]string, 60)
+	for index := range names {
+		names[index] = fmt.Sprintf("host-%02d", index+1)
+	}
+	model := newTopGroupModel("fleet", names, time.Second, false)
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 120, Height: 24})
+	check := func(when, host, position string) {
+		t.Helper()
+		lines := strings.Split(strings.TrimRight(model.View().Content, "\n"), "\n")
+		selected := ""
+		for _, line := range lines {
+			if strings.HasPrefix(line, liveSelectedBar) {
+				selected = strings.Fields(line)[1]
+			}
+		}
+		if len(lines) > model.height || selected != host || !strings.Contains(lines[1], position) || !strings.Contains(lines[len(lines)-1], "Enter") {
+			t.Fatalf("%s: %d lines, selected %q, want %q at %s\n%s", when, len(lines), selected, host, position, strings.Join(lines, "\n"))
+		}
+	}
+	check("first", "host-01", "1/60")
+	for range 40 {
+		model = topGroupKey(model, "j")
+	}
+	check("middle", "host-41", "41/60")
+	for range 100 {
+		model = topGroupKey(model, "j")
+	}
+	check("last", "host-60", "60/60")
+	model = topGroupKey(model, "k")
+	check("one up from the last", "host-59", "59/60")
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 120, Height: 10})
+	check("small terminal", "host-59", "59/60")
+
+	// 필터로 목록이 줄면 cursor는 새 목록의 끝에서 이어진다.
+	for _, key := range []string{"/", "h", "o", "s", "t", "-", "0"} {
+		model = topGroupKey(model, key)
+	}
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	model = topGroupKey(model, "k")
+	check("one up after a filter", "host-08", "8/9")
+}
+
 func TestTopGroupModelFiltersOnSlash(t *testing.T) {
 	model, _ := topGroupTestModel()
 	model = topGroupKey(model, "/")

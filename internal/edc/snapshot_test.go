@@ -34,7 +34,7 @@ func TestCollectSnapshotSkipsASectionThatNeverReturns(t *testing.T) {
 	defer cancel()
 	started := time.Now()
 	results := collectSnapshot(ctx, sections, grace)
-	if elapsed := time.Since(started); elapsed > budget+grace+5*time.Second {
+	if elapsed := time.Since(started); elapsed > budget+grace+time.Second {
 		t.Fatalf("collectSnapshot waited %s, want about %s", elapsed, budget+grace)
 	}
 	indexed := snapshotResultsByProbe(results)
@@ -45,7 +45,7 @@ func TestCollectSnapshotSkipsASectionThatNeverReturns(t *testing.T) {
 	// 문장의 시간은 collectSnapshot이 시작할 때 남은 시간이라, context를 만든 뒤 늦게 시작하면 budget보다 짧다.
 	before, after, _ := strings.Cut(T("snapshot.skip.timeout", "info.disk", "|"), "|")
 	shown, err := time.ParseDuration(strings.TrimSuffix(strings.TrimPrefix(skipped.Summary, before), after))
-	if !ok || skipped.Status != StatusSkip || err != nil || shown > budget {
+	if !ok || skipped.Status != StatusSkip || err != nil || shown <= 0 || shown > budget {
 		t.Fatalf("info.disk = %+v, want a timeout skip", skipped)
 	}
 	if indexed["info.host"].Status != StatusPass || indexed["listen"].Status != StatusPass {

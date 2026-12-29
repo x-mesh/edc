@@ -445,25 +445,28 @@ func TestFileCertBrokenDERWarns(t *testing.T) {
 // 절대 시간은 공유 CI runner의 부하에 따라 바뀌므로, 입력을 8배로 늘렸을 때 걸린 시간의 비율을 잰다.
 // 선형이면 약 8배, 제곱이면 약 64배다. 기준 24배는 둘 사이에 있어, CPU를 나눠 쓰는 호스트에서 잰 선형 15배와 제곱 38배에서도 판정이 맞다.
 // 입력을 4배로 늘리면 선형 4배와 제곱 16배 사이가 좁아, 공유 runner에서 선형이 8배 기준을 넘은 적이 있다.
-// 각 크기에서 가장 빠른 실행을 써서 GC와 스케줄링 잡음을 줄인다.
+// 두 크기를 번갈아 재고 각각 가장 빠른 실행을 써서 GC와 스케줄링 잡음을 줄인다. 큰 입력은 오래 걸려 부하가 몰린 동안 한 번도 방해 없이
+// 끝나지 못할 수 있으므로(선형이 29.5배로 나온 적이 있다), 다섯 번 뒤에도 기준을 넘으면 더 잰다. 제곱이면 더 재도 기준 아래로 내려가지 않는다.
 func TestFileCertRepeatedBeginWithoutEndIsLinear(t *testing.T) {
 	const line = "-----BEGIN CERTIFICATE-----\n"
-	fastest := func(lines int) time.Duration {
+	measure := func(lines int) time.Duration {
 		data := []byte(strings.Repeat(line, lines))
-		best := time.Duration(math.MaxInt64)
-		for range 5 {
-			started := time.Now()
-			parsed := fileCertParse(data, "pem")
-			best = min(best, time.Since(started))
-			if parsed.Blocks != lines || len(parsed.Warnings) > fileCertShownMax+1 {
-				t.Fatalf("blocks %d of %d, warnings %d", parsed.Blocks, lines, len(parsed.Warnings))
-			}
+		started := time.Now()
+		parsed := fileCertParse(data, "pem")
+		elapsed := time.Since(started)
+		if parsed.Blocks != lines || len(parsed.Warnings) > fileCertShownMax+1 {
+			t.Fatalf("blocks %d of %d, warnings %d", parsed.Blocks, lines, len(parsed.Warnings))
 		}
-		return best
+		return elapsed
 	}
 	full := checkCertMaxSize / len(line)
-	small, large := fastest(full/8), fastest(full)
-	if ratio := float64(large) / float64(small); ratio > 24 {
+	small, large := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+	ratio, started := 0.0, time.Now()
+	for round := 1; round <= 5 || ratio > 24 && round <= 30 && time.Since(started) < 30*time.Second; round++ {
+		small, large = min(small, measure(full/8)), min(large, measure(full))
+		ratio = float64(large) / float64(small)
+	}
+	if ratio > 24 {
 		t.Fatalf("parsing 8x the input took %.1fx as long (%s vs %s)", ratio, large, small)
 	}
 }

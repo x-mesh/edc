@@ -1,0 +1,165 @@
+# edc top 기록 압축 저장 설계안
+
+상태: 제안. 구현하지 않았습니다.
+
+## 요약
+
+`edc top` 기록에서 지난 시간의 행을 1시간 단위 블록으로 모아 `github.com/x-mesh/fastcompress/zstd` 수준 1로 압축합니다. 30일 기록이 약 6.5 GB에서 약 72 MB(1/90)로 줄어듭니다.
+
+| 항목 | 30일 용량 | 근거 |
+|---|---|---|
+| 압축 블록 | 62 MB | 하루치 실측 × 30 |
+| 아직 압축하지 않은 최근 1시간 | 최대 9 MB | 현재 DB 217 MB/일 ÷ 24 |
+| 블록 요약 | 약 1 MB | 추정, 재지 않음 |
+| 합계 | 약 72 MB | |
+
+블록만 보면 1/105이고, 최근 구간까지 합치면 1/100에 조금 못 미칩니다.
+
+기록 CPU는 하루 약 10초 늘어납니다. 지금 `top serve`가 쓰는 하루 약 2,400초의 0.4%입니다.
+
+| 작업 | CPU 시간/일 |
+|---|---|
+| 행을 JSON에서 읽어 항목별로 모으기 | 6.4~7.0초 |
+| zstd-1 압축 | 0.1초 |
+| 압축한 행 삭제 (시간당 0.12초) | 2.9초 |
+
+## 왜 이렇게 줄어드는가
+
+- 호스트 표본의 약 80%는 거의 바뀌지 않는 `network_limits`입니다.
+- 하루의 프로세스 행 28.9만 개는 프로세스 약 1,050개의 반복입니다.
+- 지금은 프로세스 행마다 JSON 전체를 저장하고 인덱스 4개를 둡니다.
+
+## 저장 형식
+
+기존 테이블은 그대로 두고 테이블 하나를 더합니다.
+
+```sql
+CREATE TABLE top_blocks (
+  id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  from_ns INTEGER NOT NULL,
+  to_ns INTEGER NOT NULL,          -- 마지막 표본의 time_ns
+  format INTEGER NOT NULL,         -- 1
+  samples INTEGER NOT NULL,
+  process_rows INTEGER NOT NULL,
+  max_sample_id INTEGER NOT NULL,
+  max_process_id INTEGER NOT NULL,
+  summary TEXT NOT NULL,           -- 지표별 count, sum, max와 명령 이름 목록
+  host BLOB NOT NULL,              -- zstd frame
+  processes BLOB NOT NULL          -- zstd frame
+);
+CREATE INDEX top_blocks_run_time ON top_blocks(run_id, from_ns);
+CREATE INDEX top_blocks_time ON top_blocks(from_ns);
+```
+
+블록 하나는 실행(run) 하나의 1시간(UTC 정시 기준)입니다.
+
+압축 전 내용은 줄마다 `["항목", [값, ...]]` 하나인 JSON입니다.
+
+- `host`: 표본 payload의 항목별 열
+- `processes`: `(pid, started)`로 묶은 뒤 항목별 열
+- 정수 ID(`sample id`, `process row id`)는 앞 값과의 차이로 저장
+- 항목 순서와 프로세스 묶음 순서는 고정
+
+`null`과 없는 항목은 같게 다룹니다. 복원한 JSON을 `historyTopSample`, `topProcessSample`로 읽은 결과가 원본과 같아야 합니다.
+
+줄 단위 JSON이므로 필요한 항목의 줄만 해석할 수 있습니다. 프로세스를 따로 둔 이유는 호스트 지표만 읽는 조회가 프로세스 frame을 풀지 않게 하기 위해서입니다.
+
+### ID 저장 방식
+
+| 방식 | 30일 블록 용량 |
+|---|---|
+| ID 저장 안 함 (순서와 연결을 잃음) | 57.8 MB |
+| ID 그대로 | 82.3 MB |
+| ID를 차이값으로 (채택) | 61.8 MB |
+
+## 기록
+
+1. 지금처럼 `top_samples`, `top_process_samples`에 행으로 씁니다.
+2. 시간이 바뀌면 지난 시간의 행을 읽어 블록을 만듭니다. 압축은 쓰기 transaction 밖에서 합니다.
+3. transaction 하나에서 블록을 넣고 원래 행을 지웁니다. 중간에 죽으면 행이 그대로 남습니다.
+4. 시작할 때, 끝난 시간의 행이 남은 실행이 있으면 같은 방법으로 압축합니다.
+
+압축은 기록 queue(16칸)를 막지 않도록 `writeLoop`과 다른 goroutine에서 합니다. DB 연결이 하나라서 읽기와 삭제 동안에는 쓰기가 기다립니다. 1초 간격 대시보드 기록에서 queue가 넘치지 않는지 확인해야 합니다.
+
+`serve`와 대시보드가 같은 DB를 동시에 압축할 수 있습니다. 삭제 transaction 안에서 대상 행의 수를 다시 확인하고, 다르면 그 블록을 버립니다.
+
+### ID 재사용 방지
+
+`top_samples.id`는 `AUTOINCREMENT`가 아니어서, 행을 모두 지우면 1부터 다시 쓸 수 있습니다. `sample id`는 `history process`의 표본 지정에 쓰이므로 겹치면 안 됩니다. 새 행의 ID는 기록 transaction 안에서 다음 값으로 직접 정합니다.
+
+```text
+max(top_samples의 max(id), top_blocks의 max(max_sample_id)) + 1
+```
+
+프로세스 행 ID도 같은 방식입니다.
+
+## 조회
+
+행과 블록을 합쳐 시각순으로 넘기는 reader를 만들고, 테이블을 직접 읽는 코드를 모두 reader로 바꿉니다. 블록의 필터와 지표 계산은 Go에서 합니다.
+
+| 코드 | 지금 | 블록에서 |
+|---|---|---|
+| `history.go` (`top`, `process`, `export`) | SQL 필터와 `LIMIT` | 최신 블록부터 풀고 `limit`을 채우면 중단 |
+| `history_overview.go` | `COUNT`, `AVG`, `MAX`, p95 | 온전한 블록은 요약, 경계 블록과 p95는 해당 열 해석 |
+| `history_trend.go`, `tui_history_trend.go` | 지표 column | `host`의 해당 열 |
+| `history_process_trend.go`, `history_growth.go` | 프로세스 join | 요약의 명령 목록으로 블록을 거른 뒤 해석 |
+| `tui_history_process.go`, `history_prompt.go` | 행 조회, `EXISTS` | reader 사용 |
+| `top_serve.go` 이력 API (`--group --since`) | payload 조회 | `host`에서 필요한 8개 지표와 시각만 해석 |
+| `history_prune.go` | run별 행 삭제 | `top_blocks`도 삭제, 활동 시각과 표본 수에 반영 |
+
+SQL 지표 column의 값(`cpu_pct`는 user+system, 지원하지 않는 지표는 `NULL`)은 reader가 payload에서 같은 함수(`historyMetricValues`)로 계산합니다.
+
+### 예상 조회 시간
+
+30일 전체를 읽을 때의 CPU 시간입니다.
+
+| 작업 | 시간 |
+|---|---|
+| zstd 풀기 | 약 2초 |
+| 항목 하나만 해석 (`cpu_pct`, 표준 gzip 측정 때의 값) | 3~4초 |
+| 모든 항목 해석 | 90~100초 |
+
+- 지금 형식은 7.8일치에서 `history overview` 2.0초, `history top` 0.7초, `history process` 0.14초입니다. 긴 기간 조회는 지금보다 느려집니다.
+- 이력 API의 제한 시간은 10초입니다. 30일 `--step` 조회가 이 안에 끝나는지 구현 중에 재야 합니다. 넘으면 블록 요약에 8개 지표의 합과 최댓값을 두고 1시간 이상의 `--step`은 요약으로 답합니다.
+- 모든 항목이 필요한 `export`는 블록을 하나씩 풀어 흘려 보내며, 메모리에 전체를 올리지 않습니다.
+
+## 호환성
+
+- 첫 블록을 쓸 때 `user_version`을 2로 올립니다. 이전 `edc`는 이 DB를 읽기와 쓰기 모두 거부합니다. 올리지 않으면 이전 `edc`가 압축 구간을 빠뜨린 결과를 조용히 내기 때문입니다.
+- 새 `edc`는 버전 1과 2를 모두 읽습니다.
+- `--group` 조회는 HTTP API를 쓰므로 조회하는 쪽의 버전은 영향이 없습니다.
+- 버전 2 DB는 snapshot 기록도 이전 `edc`에서 열 수 없습니다. 그래서 처음에는 옵션을 준 경우에만 압축합니다.
+
+## 기존 DB 처리
+
+- 옵션을 켜면 남아 있는 지난 행을 오래된 것부터 한 블록씩 압축합니다. 7.8일치면 약 190블록입니다.
+- 행을 지워도 파일은 줄지 않습니다. 빈 페이지는 다시 쓰입니다. 파일을 줄이려면 `edc history prune --vacuum`처럼 `VACUUM`을 한 번 실행해야 하며, 그동안 기록이 막힐 수 있습니다.
+
+## 구현 단계
+
+| 단계 | 내용 | 완료 기준 |
+|---|---|---|
+| 1 | 블록 encode/decode와 reader. 조회 코드를 reader로 전환. 압축은 쓰지 않음 | 같은 기록을 행과 블록으로 만든 두 DB의 모든 조회 결과가 같음 |
+| 2 | `--compress` 옵션, 압축과 삭제, ID 지정, 정리 | 중단, 동시 writer, 전체 삭제 뒤 ID 시험 통과 |
+| 3 | 블록 요약과 긴 기간 조회 최적화 | 30일 DB에서 이력 API가 10초 안에 응답 |
+| 4 | 기본값 전환 여부 결정 | 운영 DB에서 용량과 queue 오류 확인 |
+
+보존 기간 기본값(7일)을 30일로 바꾸는 것은 이 설계와 별개로 정합니다.
+
+## 검토하고 택하지 않은 방법
+
+| 방법 | 택하지 않은 이유 |
+|---|---|
+| 블록을 임시 SQLite 테이블로 풀어 기존 SQL 사용 | 30일이면 프로세스 행 약 880만 개를 다시 만들어야 함 |
+| 하루 단위 블록 | 압축하지 않은 구간이 최대 217 MB가 됨 |
+| 표준 gzip-6 | 앞선 측정에서 zstd-1보다 크고(68 MB 대 57 MB) 압축이 느림 |
+| `network_limits` 중복만 제거 | 절감 약 18%(추정) |
+| 5분 간격, 프로세스 기록 없음 | 프로세스 기록과 짧은 급증을 잃음 |
+
+## 측정 조건과 한계
+
+- 8코어 Xeon Silver 4112, load 4~5, 낮은 우선순위
+- `top serve` 기본 설정(10초 간격, 프로세스 상위 20)의 운영 DB에서 최근 하루치
+- 호스트 1대의 하루치만 쟀으므로, 프로세스 종류와 명령줄 길이가 다르면 비율이 달라집니다.
+- 메모리 사용량, 블록 요약 크기, 압축 중 쓰기 지연, 30일 DB의 조회 시간은 재지 않았습니다.

@@ -49,7 +49,7 @@ func runCompletion(args []string) int {
 // writeCompletionAITasks는 지금 도는 agent, shell, monitor를 "ID:설명" 한 줄씩 쓴다. zsh는 _describe로 설명을 보이고
 // bash는 ID만 잘라 쓴다. 세션은 ID가 길고 edc ai sessions에서 고르므로 넣지 않는다.
 func writeCompletionAITasks(writer io.Writer, claudeDir string, now time.Time) int {
-	tasks, err := newAITaskReader().list(claudeDir, now)
+	tasks, err := newAITaskReader(newAIEventTail()).list(claudeDir, now)
 	if err != nil {
 		return 0
 	}

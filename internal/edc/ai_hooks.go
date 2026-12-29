@@ -468,64 +468,78 @@ func (session *aiSession) set(state aiSessionState, reason, detail string, at ti
 func foldAIHookEvents(events []aiHookEvent) map[string]*aiSession {
 	sessions := map[string]*aiSession{}
 	for _, event := range events {
-		key := event.Tool + "/" + event.Session
-		session := sessions[key]
-		if session == nil {
-			session = &aiSession{Tool: event.Tool, Session: event.Session, State: aiStateWaiting, Since: event.At}
-			sessions[key] = session
-		}
-		session.Last = event.At
-		if event.Cwd != "" {
-			session.Cwd = event.Cwd
-		}
-		if event.Transcript != "" {
-			session.Transcript = event.Transcript
-		}
-		switch event.Event {
-		case "SessionStart":
-			if event.PID > 0 {
-				session.PID, session.TTY = event.PID, event.TTY
-			}
-			session.set(aiStateWaiting, "started", "", event.At)
-		case "UserPromptSubmit":
-			if event.Detail != "" {
-				// 정리하기 전의 edc가 남긴 이벤트에는 알림 태그가 그대로 있다.
-				session.Task = aiPromptText(event.Detail)
-			}
-			session.set(aiStateWorking, "", "", event.At)
-		case "PermissionRequest":
-			reason := "permission"
-			if event.Kind == "ask" {
-				reason = "ask"
-			}
-			session.set(aiStateNeeds, reason, event.Detail, event.At)
-		case "Notification":
-			switch event.Kind {
-			case "permission_prompt":
-				// PermissionRequest가 이미 같은 승인 요청을 도구 이름과 함께 남겼으면 그 설명을 둔다.
-				if session.State != aiStateNeeds || session.Reason != "permission" && session.Reason != "ask" {
-					session.set(aiStateNeeds, "permission", event.Detail, event.At)
-				}
-			case "elicitation_dialog":
-				session.set(aiStateNeeds, "input", event.Detail, event.At)
-			case "idle_prompt":
-				if session.State != aiStateNeeds {
-					session.set(aiStateWaiting, "idle", session.Detail, session.Since)
-				}
-			}
-		case "Stop":
-			if event.Kind == "question" {
-				session.set(aiStateNeeds, "question", event.Detail, event.At)
-			} else {
-				session.set(aiStateWaiting, "done", event.Detail, event.At)
-			}
-		case "StopFailure":
-			session.set(aiStateFailed, "error", event.Detail, event.At)
-		case "SessionEnd":
-			session.set(aiStateEnded, "", "", event.At)
-		}
+		foldAIHookEvent(sessions, event)
 	}
 	return sessions
+}
+
+func foldAIHookEvent(sessions map[string]*aiSession, event aiHookEvent) {
+	key := event.Tool + "/" + event.Session
+	session := sessions[key]
+	if session == nil {
+		session = &aiSession{Tool: event.Tool, Session: event.Session, State: aiStateWaiting, Since: event.At}
+		sessions[key] = session
+	}
+	session.Last = event.At
+	if event.Cwd != "" {
+		session.Cwd = event.Cwd
+	}
+	if event.Transcript != "" {
+		session.Transcript = event.Transcript
+	}
+	switch event.Event {
+	case "SessionStart":
+		if event.PID > 0 {
+			session.PID, session.TTY = event.PID, event.TTY
+		}
+		session.set(aiStateWaiting, "started", "", event.At)
+	case "UserPromptSubmit":
+		if event.Detail != "" {
+			// 정리하기 전의 edc가 남긴 이벤트에는 알림 태그가 그대로 있다.
+			session.Task = aiPromptText(event.Detail)
+		}
+		session.set(aiStateWorking, "", "", event.At)
+	case "PermissionRequest":
+		reason := "permission"
+		if event.Kind == "ask" {
+			reason = "ask"
+		}
+		session.set(aiStateNeeds, reason, event.Detail, event.At)
+	case "Notification":
+		switch event.Kind {
+		case "permission_prompt":
+			// PermissionRequest가 이미 같은 승인 요청을 도구 이름과 함께 남겼으면 그 설명을 둔다.
+			if session.State != aiStateNeeds || session.Reason != "permission" && session.Reason != "ask" {
+				session.set(aiStateNeeds, "permission", event.Detail, event.At)
+			}
+		case "elicitation_dialog":
+			session.set(aiStateNeeds, "input", event.Detail, event.At)
+		case "idle_prompt":
+			if session.State != aiStateNeeds {
+				session.set(aiStateWaiting, "idle", session.Detail, session.Since)
+			}
+		}
+	case "Stop":
+		if event.Kind == "question" {
+			session.set(aiStateNeeds, "question", event.Detail, event.At)
+		} else {
+			session.set(aiStateWaiting, "done", event.Detail, event.At)
+		}
+	case "StopFailure":
+		session.set(aiStateFailed, "error", event.Detail, event.At)
+	case "SessionEnd":
+		session.set(aiStateEnded, "", "", event.At)
+	}
+}
+
+// cloneAISessions는 접은 상태의 사본이다. settleAISession은 세션을 고치므로 이어서 접을 원본을 넘기지 않는다.
+func cloneAISessions(sessions map[string]*aiSession) map[string]*aiSession {
+	copied := make(map[string]*aiSession, len(sessions))
+	for key, session := range sessions {
+		value := *session
+		copied[key] = &value
+	}
+	return copied
 }
 
 // settleAISession은 hook이 알리지 않는 변화를 반영한다. 승인 뒤에는 다음 Stop까지 이벤트가 없으므로 대화 기록이 늘었는지 보고,
@@ -560,11 +574,12 @@ func aiFileModified(path string) (time.Time, bool) {
 	return info.ModTime(), true
 }
 
-// aiEventTail은 이벤트 파일에서 새로 붙은 줄만 읽는다. 실시간 화면은 2초마다 읽으므로 8 MiB 파일을 매번 다시 읽지 않는다.
+// aiEventTail은 이벤트 파일에서 새로 붙은 줄만 읽어 세션 상태에 접는다. 실시간 화면은 2초마다 읽으므로 8 MiB 파일을 매번
+// 다시 읽지 않는다. 이벤트 자체는 남기지 않는다. 두 파일의 이벤트 수만 개를 들고 매번 다시 접으면 메모리와 CPU를 함께 쓴다.
 type aiEventTail struct {
 	path   string
 	offset int64
-	events []aiHookEvent
+	folded map[string]*aiSession
 }
 
 // read는 마지막으로 읽은 곳부터 끝난 줄만 더한다. hook이 쓰는 중인 마지막 줄은 다음에 읽는다.
@@ -572,19 +587,19 @@ type aiEventTail struct {
 func (tail *aiEventTail) read() error {
 	info, err := os.Stat(tail.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		tail.offset, tail.events = 0, nil
+		tail.offset, tail.folded = 0, nil
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if info.Size() < tail.offset || tail.offset == 0 && len(tail.events) == 0 {
-		tail.offset, tail.events = 0, nil
-		if _, err := readAIHookLines(tail.path+".1", 0, &tail.events); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if info.Size() < tail.offset || tail.offset == 0 && len(tail.folded) == 0 {
+		tail.offset, tail.folded = 0, map[string]*aiSession{}
+		if _, err := readAIHookLines(tail.path+".1", 0, tail.fold); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	next, err := readAIHookLines(tail.path, tail.offset, &tail.events)
+	next, err := readAIHookLines(tail.path, tail.offset, tail.fold)
 	if err != nil {
 		return err
 	}
@@ -592,24 +607,31 @@ func (tail *aiEventTail) read() error {
 	return nil
 }
 
+func (tail *aiEventTail) fold(event aiHookEvent) { foldAIHookEvent(tail.folded, event) }
+
+// sessions는 지금까지 접은 세션의 사본이다. 이벤트가 하나라도 있으면 비어 있지 않다.
+func (tail *aiEventTail) sessions() map[string]*aiSession { return cloneAISessions(tail.folded) }
+
 // readAIHookLines는 offset부터 마지막 줄바꿈까지 읽고 다음에 읽을 위치를 돌려준다.
-func readAIHookLines(path string, offset int64, events *[]aiHookEvent) (int64, error) {
+func readAIHookLines(path string, offset int64, each func(aiHookEvent)) (int64, error) {
 	return readAITranscriptLines(path, offset, func(line []byte) {
 		var event aiHookEvent
 		// 줄 하나가 깨져도 나머지 세션은 보인다.
 		if json.Unmarshal(line, &event) == nil && event.Session != "" {
-			*events = append(*events, event)
+			each(event)
 		}
 	})
 }
 
 func readAIHookEvents(path string) ([]aiHookEvent, error) {
-	tail := aiEventTail{path: path}
-	if err := tail.read(); err != nil {
-		return nil, err
+	var events []aiHookEvent
+	for _, file := range []string{path + ".1", path} {
+		if _, err := readAIHookLines(file, 0, func(event aiHookEvent) { events = append(events, event) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
-	sort.SliceStable(tail.events, func(i, j int) bool { return tail.events[i].At.Before(tail.events[j].At) })
-	return tail.events, nil
+	sort.SliceStable(events, func(i, j int) bool { return events[i].At.Before(events[j].At) })
+	return events, nil
 }
 
 func runAISessions(args []string) int {
@@ -651,7 +673,7 @@ func runAISessions(args []string) int {
 	}
 	tail := &aiEventTail{path: path}
 	activities := aiActivityReader{}
-	tasks := newAITaskReader()
+	tasks := newAITaskReader(tail)
 	home, _ := os.UserHomeDir()
 	claudeDir := aiClaudeDir(home)
 	for sample := range max(*count, 1) {
@@ -663,7 +685,7 @@ func runAISessions(args []string) int {
 			return 1
 		}
 		now := time.Now()
-		sessions := selectAISessions(foldAIHookEvents(tail.events), now, *needs, *all, aiProcessAlive, aiFileModified)
+		sessions := selectAISessions(tail.sessions(), now, *needs, *all, aiProcessAlive, aiFileModified)
 		activities.annotate(sessions, now)
 		// Claude Code를 쓰지 않는 host에는 projects 디렉터리가 없다. 세션 목록은 그대로 보인다.
 		running, _ := tasks.list(claudeDir, now)
@@ -679,7 +701,7 @@ func runAISessions(args []string) int {
 				fmt.Fprintln(os.Stderr, err)
 				return 1
 			}
-		case len(tail.events) == 0:
+		case len(tail.folded) == 0:
 			fmt.Fprintln(writer, T("observe.ai.sessions.no_events", path))
 		default:
 			if sample > 0 {

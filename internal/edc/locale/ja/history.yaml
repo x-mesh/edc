@@ -194,6 +194,7 @@ history:
     queue: "記録 queue が満杯のため観測を停止します"
     write: "記録に失敗: %v"
     retain: "古い実行を削除できませんでした: %v"
+    step_index: "新しいサンプルがメモリの上限に達したため、--step 用 index の作成を中止しました。記録は続け、serve が次の実行を開くときに作り直します: %v"
     read: "履歴を読み取れません: %v"
     time: "1678~2261 年の RFC3339 時刻を指定し、--from は --to より前にしてください"
     metric: "--metric と有限の --min または --max を指定してください (min <= max)。field: %s"

@@ -27,6 +27,10 @@ const historyApplicationID = 0x45444348
 // 올리면 버전 1만 여는 이전 edc가 같은 DB를 열지 못해, cron의 이전 top -w가 새 snapshot -w 뒤로 계속 실패한다.
 const historySchemaVersion = 1
 const historyQueueSize = 16
+
+// historyIndexBacklogLimit은 step index를 만드는 동안 메모리에 두는 sample payload의 합이다. 넘으면 index보다 기록을 앞세운다.
+// 모은 sample은 한 번에 쓰고 그동안 queue를 비우지 못하므로, 가장 짧은 기록 간격에서 queue가 차기 전에 쓸 수 있는 크기로 둔다.
+const historyIndexBacklogLimit = 4 << 20
 const historyBusyTimeout = 2 * time.Second
 
 func defaultHistoryPath() (string, error) {
@@ -680,7 +684,8 @@ func (recorder *topRecorder) addStepIndex() {
 }
 
 // buildStepIndex는 index를 만드는 동안 queue를 비워 그 sample을 돌려준다. DB가 수 GB면 수십 초가 걸려, 그대로 두면 queue가 넘쳐 기록이
-// 실패한다. 그 사이 recorder를 닫으면 만들기를 그만두고 open으로 false를 준다. 다음에 여는 serve가 다시 만든다.
+// 실패한다. 그 사이 recorder를 닫으면 만들기를 그만두고 open으로 false를 준다. 모은 sample이 historyIndexBacklogLimit에 닿아도 그만두고
+// 기록을 이어 간다. 그만둔 index는 다음 run을 열 때 다시 만든다.
 func (recorder *topRecorder) buildStepIndex() (pending [][]byte, open bool, err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -689,6 +694,7 @@ func (recorder *topRecorder) buildStepIndex() (pending [][]byte, open bool, err 
 		_, err := recorder.db.ExecContext(ctx, historyStepIndexStatement())
 		built <- err
 	}()
+	size := 0
 	for {
 		select {
 		case err := <-built:
@@ -700,6 +706,13 @@ func (recorder *topRecorder) buildStepIndex() (pending [][]byte, open bool, err 
 				return pending, false, nil
 			}
 			pending = append(pending, payload)
+			if size += len(payload); size >= historyIndexBacklogLimit {
+				cancel()
+				if err := <-built; err != nil {
+					fmt.Fprintln(os.Stderr, T("history.error.step_index", err))
+				}
+				return pending, true, nil
+			}
 		}
 	}
 }

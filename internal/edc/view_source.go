@@ -182,31 +182,40 @@ func followViewFile(ctx context.Context, path string, file *os.File, offset int6
 	defer ticker.Stop()
 	buffer := make([]byte, viewBlockSize)
 	// tail은 offset 바로 앞의 마지막 바이트다. copytruncate 뒤 파일이 옛 offset보다 크게 다시 쓰이면 크기로는 알 수 없으므로,
-	// 읽기 전에 그 자리가 그대로인지 비교해 다시 쓰인 파일을 알아챈다.
+	// 그 자리가 그대로인지 비교해 다시 쓰인 파일을 알아챈다. 비교와 읽기를 나누면 그 사이에 다시 쓰인 파일의 중간부터 내보내므로 한 번에 읽는다.
 	tail := viewReadTail(file, offset)
-	for {
-		if offset > 0 && len(tail) != 0 && !viewTailIntact(file, offset, tail) {
-			offset, tail = 0, nil
-			if !emit(viewFollowEvent{reset: viewResetTruncated}) {
-				return
-			}
-		}
+	// read는 file을 끝까지 읽어 내보낸다. 받는 쪽이 멈추면 false다.
+	read := func() (bool, error) {
 		for {
-			count, err := file.ReadAt(buffer, offset)
-			if count > 0 {
-				offset += int64(count)
-				tail = viewKeepTail(tail, buffer[:count])
-				if !emit(viewFollowEvent{data: bytes.Clone(buffer[:count])}) {
-					return
+			count, err := file.ReadAt(buffer, offset-int64(len(tail)))
+			if err != nil && !errors.Is(err, io.EOF) {
+				return true, err
+			}
+			if !bytes.HasPrefix(buffer[:count], tail) {
+				offset, tail = 0, nil
+				if !emit(viewFollowEvent{reset: viewResetTruncated}) {
+					return false, nil
+				}
+				continue
+			}
+			if fresh := bytes.Clone(buffer[len(tail):count]); len(fresh) > 0 {
+				offset += int64(len(fresh))
+				tail = viewKeepTail(tail, fresh)
+				if !emit(viewFollowEvent{data: fresh}) {
+					return false, nil
 				}
 			}
-			if err != nil && !errors.Is(err, io.EOF) {
-				emit(viewFollowEvent{err: err})
-				return
-			}
 			if count < len(buffer) {
-				break
+				return true, nil
 			}
+		}
+	}
+	for {
+		if ok, err := read(); !ok {
+			return
+		} else if err != nil {
+			emit(viewFollowEvent{err: err})
+			return
 		}
 		current, err := os.Stat(path)
 		opened, openedErr := file.Stat()
@@ -215,6 +224,11 @@ func followViewFile(ctx context.Context, path string, file *os.File, offset int6
 			next, openErr := os.Open(path)
 			if openErr != nil {
 				break
+			}
+			// 위에서 읽은 뒤 이름이 바뀌기 전에 덧붙은 줄이 있을 수 있다. 옛 파일을 읽지 못해도 새 파일은 계속 따라간다.
+			if ok, _ := read(); !ok {
+				next.Close()
+				return
 			}
 			file.Close()
 			file, offset, tail = next, 0, nil
@@ -265,16 +279,6 @@ func viewKeepTail(tail, data []byte) []byte {
 		tail = append([]byte(nil), tail[len(tail)-viewTailCheck:]...)
 	}
 	return tail
-}
-
-// viewTailIntact는 offset 앞의 바이트가 기억해 둔 tail과 같은지다. 다르면 같은 inode가 다시 쓰인 것이다.
-func viewTailIntact(file io.ReaderAt, offset int64, tail []byte) bool {
-	check := make([]byte, len(tail))
-	count, err := file.ReadAt(check, offset-int64(len(tail)))
-	if err != nil && !errors.Is(err, io.EOF) {
-		return true
-	}
-	return count == len(tail) && bytes.Equal(check, tail)
 }
 
 // viewSplitLines는 따라가며 받은 바이트를 줄로 나눈다. 줄바꿈으로 끝나지 않은 나머지는 pending으로 돌려주어 다음 바이트와 잇는다.

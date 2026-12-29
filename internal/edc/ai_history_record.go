@@ -2,6 +2,7 @@ package edc
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,8 +167,9 @@ func parseAIHistoryRecord(tool, path string, partial bool) (aiHistoryRecord, err
 
 	reader := bufio.NewReaderSize(file, 256<<10)
 	var offset int64
+	var long []byte
 	for {
-		line, readErr := aiHistoryReadLine(reader)
+		line, readErr := aiHistoryReadLine(reader, &long)
 		if errors.Is(readErr, errAIHistoryLongLine) {
 			return aiHistoryRecord{}, fmt.Errorf("%s: line %d: %w", path, builder.record.Lines+1, readErr)
 		}
@@ -176,15 +178,15 @@ func parseAIHistoryRecord(tool, path string, partial bool) (aiHistoryRecord, err
 		}
 		if len(line) > 0 {
 			terminated := line[len(line)-1] == '\n'
-			body := strings.TrimSpace(string(line))
-			if !terminated && !json.Valid([]byte(body)) {
+			body := bytes.TrimSpace(line)
+			if !terminated && !json.Valid(body) {
 				if !partial {
 					return aiHistoryRecord{}, &aiHistoryCutError{Path: path, Offset: offset}
 				}
 				builder.record.Partial = true
-			} else if body != "" {
+			} else if len(body) > 0 {
 				builder.record.Lines++
-				builder.add(tool, builder.record.Lines, []byte(body))
+				builder.add(tool, builder.record.Lines, body)
 			}
 			offset += int64(len(line))
 		}
@@ -211,16 +213,22 @@ func aiHistoryRecordText(text string) string {
 
 var errAIHistoryLongLine = errors.New("line longer than the limit")
 
-// aiHistoryReadLine reads one line like ReadBytes('\n') but stops at aiHistoryMaxLine.
-func aiHistoryReadLine(reader *bufio.Reader) ([]byte, error) {
-	var line []byte
+// aiHistoryReadLine reads one line like ReadBytes('\n') but stops at aiHistoryMaxLine. The line is valid only until the
+// next call: it points into the reader, or into long when it is longer than the reader's buffer.
+func aiHistoryReadLine(reader *bufio.Reader, long *[]byte) ([]byte, error) {
+	line := (*long)[:0]
 	for {
 		chunk, err := reader.ReadSlice('\n')
 		if len(line)+len(chunk) > aiHistoryMaxLine {
 			return nil, fmt.Errorf("%w (%d MiB)", errAIHistoryLongLine, aiHistoryMaxLine>>20)
 		}
+		full := errors.Is(err, bufio.ErrBufferFull)
+		if !full && len(line) == 0 {
+			return chunk, err
+		}
 		line = append(line, chunk...)
-		if !errors.Is(err, bufio.ErrBufferFull) {
+		*long = line
+		if !full {
 			return line, err
 		}
 	}
@@ -296,8 +304,9 @@ func (builder *aiHistoryBuilder) add(tool string, number int, line []byte) {
 }
 
 type aiHistoryClaudeBlock struct {
-	Type      string          `json:"type"`
-	Text      string          `json:"text"`
+	Type string `json:"type"`
+	// Text는 풀지 않은 JSON이다. 프롬프트에만 쓰므로 응답 본문의 escape는 풀지 않는다.
+	Text      json.RawMessage `json:"text"`
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
@@ -335,7 +344,102 @@ func aiHistoryDecode(line []byte, into any) bool {
 	return err == nil || errors.As(err, &mismatch)
 }
 
+// readAIHistoryClaudeLine은 aiJSONReader로 읽는다. false면 문법이 틀렸거나 필드 타입이 다른 줄이고, 호출 쪽이 encoding/json으로
+// 다시 읽어 어느 쪽인지 가린다. 돌려준 raw 값은 line을 가리킨다.
+func readAIHistoryClaudeLine(line []byte) (aiHistoryClaudeLine, bool) {
+	var entry aiHistoryClaudeLine
+	reader := aiJSONReader{data: line}
+	decision := func(key []byte) bool {
+		if string(key) == "decision" {
+			return reader.text(&entry.PermissionDecision.Decision)
+		}
+		return reader.skip()
+	}
+	compact := func(key []byte) bool {
+		if string(key) == "trigger" {
+			return reader.text(&entry.CompactMetadata.Trigger)
+		}
+		return reader.skip()
+	}
+	message := func(key []byte) bool {
+		switch string(key) {
+		case "id":
+			return reader.text(&entry.Message.ID)
+		case "content":
+			return reader.raw(&entry.Message.Content)
+		}
+		return reader.skip()
+	}
+	ok := reader.object(func(key []byte) bool {
+		switch string(key) {
+		case "type":
+			return reader.text(&entry.Type)
+		case "subtype":
+			return reader.text(&entry.Subtype)
+		case "isMeta":
+			return reader.boolean(&entry.IsMeta)
+		case "isVirtual":
+			return reader.boolean(&entry.IsVirtual)
+		case "isCompactSummary":
+			return reader.boolean(&entry.IsCompactSummary)
+		case "timestamp":
+			return reader.text(&entry.Timestamp)
+		case "sessionId":
+			return reader.text(&entry.SessionID)
+		case "cwd":
+			return reader.text(&entry.Cwd)
+		case "entrypoint":
+			return reader.text(&entry.Entrypoint)
+		case "permissionDecision":
+			return reader.null() || reader.object(decision)
+		case "compactMetadata":
+			return reader.null() || reader.object(compact)
+		case "message":
+			return reader.null() || reader.object(message)
+		}
+		return reader.skip()
+	})
+	return entry, ok && reader.end()
+}
+
+func readAIHistoryClaudeBlocks(raw json.RawMessage) ([]aiHistoryClaudeBlock, bool) {
+	var blocks []aiHistoryClaudeBlock
+	reader := aiJSONReader{data: raw}
+	ok := reader.array(func() bool {
+		var block aiHistoryClaudeBlock
+		if !reader.object(func(key []byte) bool {
+			switch string(key) {
+			case "type":
+				return reader.text(&block.Type)
+			case "text":
+				return reader.raw(&block.Text)
+			case "id":
+				return reader.text(&block.ID)
+			case "name":
+				return reader.text(&block.Name)
+			case "input":
+				return reader.raw(&block.Input)
+			case "tool_use_id":
+				return reader.text(&block.ToolUseID)
+			case "is_error":
+				return reader.boolean(&block.IsError)
+			case "content":
+				return reader.raw(&block.Content)
+			}
+			return reader.skip()
+		}) {
+			return false
+		}
+		blocks = append(blocks, block)
+		return true
+	})
+	return blocks, ok && reader.end()
+}
+
 func aiHistoryBlocks(raw json.RawMessage) (text string, blocks []aiHistoryClaudeBlock, isString bool) {
+	if blocks, ok := readAIHistoryClaudeBlocks(raw); ok {
+		return "", blocks, false
+	}
 	if json.Unmarshal(raw, &text) == nil {
 		return text, nil, true
 	}
@@ -344,10 +448,13 @@ func aiHistoryBlocks(raw json.RawMessage) (text string, blocks []aiHistoryClaude
 }
 
 func (builder *aiHistoryBuilder) addClaude(number int, line []byte) {
-	var entry aiHistoryClaudeLine
-	if !aiHistoryDecode(line, &entry) {
-		builder.record.Unknown++
-		return
+	entry, ok := readAIHistoryClaudeLine(line)
+	if !ok {
+		entry = aiHistoryClaudeLine{}
+		if !aiHistoryDecode(line, &entry) {
+			builder.record.Unknown++
+			return
+		}
 	}
 	at := aiHistoryTime(entry.Timestamp)
 	builder.seen(at)
@@ -450,7 +557,9 @@ func (builder *aiHistoryBuilder) addClaudeUser(number int, at time.Time, line []
 		var parts []string
 		for _, block := range blocks {
 			if block.Type == "text" {
-				parts = append(parts, block.Text)
+				var part string
+				_ = json.Unmarshal(block.Text, &part)
+				parts = append(parts, part)
 			}
 		}
 		text = strings.Join(parts, " ")
@@ -481,16 +590,73 @@ type aiHistoryCodexPayload struct {
 	Output       json.RawMessage `json:"output"`
 }
 
-func (builder *aiHistoryBuilder) addCodex(number int, line []byte) {
+// readAIHistoryCodexLine과 readAIHistoryCodexPayload는 readAIHistoryClaudeLine처럼 읽고, false면 호출 쪽이 encoding/json으로 다시 읽는다.
+func readAIHistoryCodexLine(line []byte) (aiHistoryCodexLine, bool) {
 	var entry aiHistoryCodexLine
-	if !aiHistoryDecode(line, &entry) {
-		builder.record.Unknown++
-		return
+	reader := aiJSONReader{data: line}
+	ok := reader.object(func(key []byte) bool {
+		switch string(key) {
+		case "timestamp":
+			return reader.text(&entry.Timestamp)
+		case "type":
+			return reader.text(&entry.Type)
+		case "payload":
+			return reader.raw(&entry.Payload)
+		}
+		return reader.skip()
+	})
+	return entry, ok && reader.end()
+}
+
+func readAIHistoryCodexPayload(raw json.RawMessage) (aiHistoryCodexPayload, bool) {
+	var payload aiHistoryCodexPayload
+	reader := aiJSONReader{data: raw}
+	ok := reader.object(func(key []byte) bool {
+		switch string(key) {
+		case "type":
+			return reader.text(&payload.Type)
+		case "id":
+			return reader.text(&payload.ID)
+		case "cwd":
+			return reader.text(&payload.Cwd)
+		case "originator":
+			return reader.text(&payload.Originator)
+		case "thread_source":
+			return reader.text(&payload.ThreadSource)
+		case "message":
+			return reader.text(&payload.Message)
+		case "name":
+			return reader.text(&payload.Name)
+		case "input":
+			return reader.text(&payload.Input)
+		case "arguments":
+			return reader.text(&payload.Arguments)
+		case "call_id":
+			return reader.text(&payload.CallID)
+		case "output":
+			return reader.raw(&payload.Output)
+		}
+		return reader.skip()
+	})
+	return payload, ok && reader.end()
+}
+
+func (builder *aiHistoryBuilder) addCodex(number int, line []byte) {
+	entry, ok := readAIHistoryCodexLine(line)
+	if !ok {
+		entry = aiHistoryCodexLine{}
+		if !aiHistoryDecode(line, &entry) {
+			builder.record.Unknown++
+			return
+		}
 	}
 	at := aiHistoryTime(entry.Timestamp)
 	builder.seen(at)
-	var payload aiHistoryCodexPayload
-	_ = json.Unmarshal(entry.Payload, &payload)
+	payload, ok := readAIHistoryCodexPayload(entry.Payload)
+	if !ok {
+		payload = aiHistoryCodexPayload{}
+		_ = json.Unmarshal(entry.Payload, &payload)
+	}
 	record := &builder.record
 	switch entry.Type {
 	case "session_meta":

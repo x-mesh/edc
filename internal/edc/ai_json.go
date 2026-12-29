@@ -274,6 +274,35 @@ func (reader *aiJSONReader) text(target *string) bool {
 	return json.Unmarshal(reader.data[start:reader.pos], target) == nil
 }
 
+func (reader *aiJSONReader) boolean(target *bool) bool {
+	switch reader.peek() {
+	case 't':
+		if !reader.literal("true") {
+			return false
+		}
+		*target = true
+		return true
+	case 'f':
+		if !reader.literal("false") {
+			return false
+		}
+		*target = false
+		return true
+	}
+	return reader.null()
+}
+
+// raw는 값의 글자를 복사하지 않고 넘긴다. 줄 버퍼를 다시 쓰면 바뀌므로 그 줄을 읽는 동안에만 쓴다.
+func (reader *aiJSONReader) raw(target *json.RawMessage) bool {
+	reader.peek()
+	start := reader.pos
+	if !reader.skip() {
+		return false
+	}
+	*target = json.RawMessage(reader.data[start:reader.pos:reader.pos])
+	return true
+}
+
 // aiJSONPlain은 문자열 내용에 escape도 제어 문자도 없는지 본다. encoding/json은 escape하지 않은 제어 문자가 든 문자열을
 // 거부한다. 고르는 값은 짧은 id이므로 바이트마다 봐도 된다.
 func aiJSONPlain(content []byte) bool {

@@ -7,10 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -52,11 +52,11 @@ func TestTCPWaitLimitFlag(t *testing.T) {
 
 // 나중에 뜨는 서버를 기다렸다가 연결한다. 결과에는 기다린 시간과 시도 수가 붙는다.
 func TestWaitTCPConnectsWhenTheServerStarts(t *testing.T) {
-	address, listen := tcpWaitClosedPort(t)
+	address := tcpWaitFreeAddress(t)
 	listening := make(chan net.Listener, 1)
 	go func() {
 		time.Sleep(600 * time.Millisecond)
-		listener, err := listen()
+		listener, err := net.Listen("tcp", address)
 		if err != nil {
 			listening <- nil
 			return
@@ -85,7 +85,7 @@ func TestWaitTCPConnectsWhenTheServerStarts(t *testing.T) {
 
 // 기다린 시간이 지나면 마지막 실패의 원인을 그대로 남기고 끝난다. 기한이 끝낸 시도의 취소가 원인을 덮지 않는다.
 func TestWaitTCPGivesUpWithTheLastCause(t *testing.T) {
-	address, _ := tcpWaitClosedPort(t)
+	address := tcpWaitFreeAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
 	defer cancel()
 	attempts := 0
@@ -131,30 +131,19 @@ func TestTCPWaitProgressWritesOnChange(t *testing.T) {
 	}
 }
 
-// tcpWaitClosedPort는 연결을 거부하는 주소와, 그 주소에서 듣기 시작하는 함수를 준다. 닫은 port의 번호만 쓰면 함께 도는 다른 시험이
-// 그 port를 열 수 있으므로, bind만 하고 듣지 않는 socket으로 시험이 끝날 때까지 잡아 둔다.
-func tcpWaitClosedPort(t *testing.T) (string, func() (net.Listener, error)) {
+// tcpWaitFreeAddress는 연결을 거부하는 주소다. 함께 도는 다른 시험이 그 port를 열지 않도록, OS가 port 0과 나가는 연결에
+// 나누어 주는 범위(Linux 32768부터, macOS 49152부터)보다 낮은 번호에서 고른다. bind만 한 socket으로 잡아 두면 macOS는 거부하지 않고 답하지 않는다.
+func tcpWaitFreeAddress(t *testing.T) string {
 	t.Helper()
-	socket, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	syscall.CloseOnExec(socket)
-	file := os.NewFile(uintptr(socket), "closed port")
-	t.Cleanup(func() { file.Close() })
-	if err := syscall.Bind(socket, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
-		t.Fatal(err)
-	}
-	bound, err := syscall.Getsockname(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fmt.Sprintf("127.0.0.1:%d", bound.(*syscall.SockaddrInet4).Port), func() (net.Listener, error) {
-		if err := syscall.Listen(socket, 16); err != nil {
-			return nil, err
+	for range 100 {
+		address := fmt.Sprintf("127.0.0.1:%d", 20000+rand.IntN(10000))
+		if listener, err := net.Listen("tcp", address); err == nil {
+			listener.Close()
+			return address
 		}
-		return net.FileListener(file)
 	}
+	t.Fatal("no free port from 20000 to 29999")
+	return ""
 }
 
 // -w는 마지막 값을 따른다. --wait=false면 꺼지고 그 flag를 빼서 보통 check로 넘긴다. -w=0은 끝없이 기다리는 값이다.
@@ -222,7 +211,7 @@ func TestRunTCPWaitCommand(t *testing.T) {
 		}
 		return code, report.Results[0].Metrics, elapsed, report.Results[0].Error.Kind
 	}
-	closed, _ := tcpWaitClosedPort(t)
+	closed := tcpWaitFreeAddress(t)
 	if code, metrics, elapsed, _ := run("-w=2500ms", closed); code != 1 || elapsed < 2500*time.Millisecond || metrics["attempts"].(float64) < 3 {
 		t.Fatalf("-w=2500ms: code %d elapsed %v metrics %v", code, elapsed, metrics)
 	}
@@ -235,11 +224,11 @@ func TestRunTCPWaitCommand(t *testing.T) {
 			t.Fatalf("%s: code %d kind %q elapsed %v metrics %v", target, code, kind, elapsed, metrics)
 		}
 	}
-	late, listen := tcpWaitClosedPort(t)
+	late := tcpWaitFreeAddress(t)
 	listening := make(chan net.Listener, 1)
 	go func() {
 		time.Sleep(600 * time.Millisecond)
-		listener, _ := listen()
+		listener, _ := net.Listen("tcp", late)
 		listening <- listener
 	}()
 	defer func() {

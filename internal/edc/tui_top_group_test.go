@@ -171,6 +171,24 @@ func TestTopGroupCursorStopsAtTheFilteredEndsInEachOrder(t *testing.T) {
 	}
 }
 
+// 정렬은 메모리를 더 할당하므로, 정렬 순서에서도 할당이 inventory 순서와 같으면 cursor 이동이 정렬하지 않은 것이다.
+func TestTopGroupCursorMovesWithoutSorting(t *testing.T) {
+	model, _ := topGroupTestModel()
+	for _, key := range []string{"j", "k"} {
+		press := tea.KeyPressMsg{Code: rune(key[0]), Text: key}
+		allocations := func(order topGroupOrder) float64 {
+			model.order = order
+			return testing.AllocsPerRun(100, func() { model.Update(press) })
+		}
+		want := allocations(topGroupOrderInventory)
+		for _, order := range []topGroupOrder{topGroupOrderCPU, topGroupOrderMemory} {
+			if got := allocations(order); got != want {
+				t.Errorf("%s in %s order: %v allocations, want %v", key, order.name(), got, want)
+			}
+		}
+	}
+}
+
 func TestTopGroupModelFiltersOnSlash(t *testing.T) {
 	model, _ := topGroupTestModel()
 	model = topGroupKey(model, "/")

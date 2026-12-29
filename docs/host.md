@@ -99,7 +99,7 @@ On macOS, the checks read other sources:
 | `storage` | `diskutil list physical`, `diskutil info` | edc reads the SMART status and the NVMe values of each physical disk. It does not need root or `smartctl`. macOS has no md RAID. |
 | `network` | `route -n get default`, `ifconfig <interface>`, the neighbor table, `/etc/resolv.conf`, the Tailscale socket or the `/Library/Tailscale` port file | conntrack, TCP memory, orphan sockets, and drop counters are not checked. An interface without a `status` line, such as `utun`, has the link state `unknown`. |
 | `kernel` | `/Library/Logs/DiagnosticReports`, `~/Library/Logs/DiagnosticReports` | A report written in the last hour counts. A kernel panic and a `JetsamEvent`, which means that the kernel ended processes for memory, fail. An app crash report or a hang report warns. CPU and wakeup reports do not count. |
-| `load` | `vm.loadavg` | Same as Linux. |
+| `load` | `vm.loadavg` | The same limits. |
 | `container`, `filehandles` | Docker socket, `kern.num_files` and `kern.maxfiles` | Same as Linux. |
 | `thermal` | `notifyutil -g com.apple.system.thermalpressurelevel` | macOS only. `heavy` warns, and `trapping` or `sleeping` fails. `moderate` is common under load and does not warn. |
 | `backup` | `tmutil destinationinfo`, `tmutil latestbackup` | macOS only. A latest Time Machine backup older than seven days warns. Without a destination, it shows `skip`. |

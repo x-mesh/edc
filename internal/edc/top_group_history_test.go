@@ -396,7 +396,43 @@ func TestTopGroupHistoryTableShowsTruncated(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	row := strings.Fields(strings.Split(strings.TrimSpace(fixture.stdout.String()), "\n")[1])
-	if row[1] != T("topgroup.state.truncated") || row[2] != "2" || !strings.Contains(fixture.stdout.String(), T("topgroup.detail.truncated_samples", 2, base.Add(2*time.Second).Format(time.RFC3339Nano))) {
+	if row[1] != T("topgroup.state.truncated") || row[2] != "2" || !strings.Contains(fixture.stdout.String(), T("topgroup.detail.truncated_samples", 2, 1, base.Add(2*time.Second).Format(time.RFC3339Nano))) {
 		t.Fatalf("table:\n%s", fixture.stdout)
+	}
+}
+
+// 권한 --step으로 다시 읽으면 구간 수가 limit을 넘지 않아야 한다.
+func TestTopGroupHistoryStepHoursFitsTheLimit(t *testing.T) {
+	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		name     string
+		from, to time.Time
+		limit    int
+		want     int64
+	}{
+		{"a week", day, day.Add(7 * 24 * time.Hour), topGroupHistoryLimit, 1},
+		{"exactly the limit", day, day.Add(10 * time.Hour), 10, 1},
+		{"one more period than the limit", day.Add(30 * time.Minute), day.Add(10*time.Hour + 30*time.Minute), 10, 2},
+		{"500 days", day, day.Add(500 * 24 * time.Hour), topGroupHistoryLimit, 2},
+		{"no step fits", day, day.Add(5000 * 24 * time.Hour), 3, 0},
+	} {
+		if got := topGroupHistoryStepHours(topGroupHistoryWindow{from: test.from, to: test.to, limit: test.limit}); got != test.want {
+			t.Errorf("%s: step %dh, want %dh", test.name, got, test.want)
+		}
+	}
+}
+
+// 맞는 --step이 없으면 --step을 권하지 않는다.
+func TestTopGroupHistoryTruncatedWithoutAFittingStep(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)
+	handler, _ := topGroupHistoryHandler(t, "a", base, []float64{10, 20, 30})
+	fixture := newTopGroupFixture(t, map[string]http.Handler{"a": handler}, "a")
+	options := topGroupHistoryOptions(fixture, base, 2, false)
+	options.from = base.Add(-5000 * 24 * time.Hour)
+	if code := runTopGroup(options); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if text := fixture.stdout.String(); !strings.Contains(text, T("topgroup.detail.truncated", 2, base.Add(2*time.Second).Format(time.RFC3339Nano))) || strings.Contains(text, "--step") {
+		t.Fatalf("table:\n%s", text)
 	}
 }

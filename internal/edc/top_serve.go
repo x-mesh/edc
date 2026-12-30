@@ -812,14 +812,10 @@ type topServeHistoryRow struct {
 var topServeStepMetrics = []string{"cpu_user_pct", "cpu_system_pct", "memory_pct", "load1",
 	"disk_read_bytes_per_s", "disk_write_bytes_per_s", "net_in_bytes_per_s", "net_out_bytes_per_s"}
 
-// topServeStepQuery는 지표를 column에서 읽는다. 재지 못한 지표는 column이 NULL이지만 /v1/history의 sample에는 payload의 값이
-// 나가므로, 그때만 payload를 읽어 두 응답을 맞춘다. s.payload를 직접 쓰면 SQLite가 top_time_metrics를 고르지 않아 하위 조회로 읽는다.
+// topServeStepQuery는 지표를 top_time_metrics index에서만 읽는다. 재지 못한 disk와 network 지표는 column이 NULL이고, 그때 calculateRate가
+// 0으로 둔 값이 /v1/history의 sample에 나가므로 여기서도 0이다. payload를 읽으면 그런 host에서는 행마다 table을 읽어 큰 DB에서 시간이 넘친다.
 func topServeStepQuery() string {
-	values := make([]string, 0, len(topServeStepMetrics))
-	for _, name := range topServeStepMetrics {
-		values = append(values, "COALESCE(s."+name+", (SELECT json_extract(p.payload, '$."+name+"') FROM top_samples p WHERE p.id = s.id))")
-	}
-	return "SELECT s.time_ns, " + strings.Join(values, ", ") + ` FROM top_samples s JOIN runs r ON r.id = s.run_id
+	return "SELECT s.time_ns, COALESCE(s." + strings.Join(topServeStepMetrics, ", 0), COALESCE(s.") + `, 0) FROM top_samples s JOIN runs r ON r.id = s.run_id
 		WHERE s.time_ns >= ? AND s.time_ns < ? AND json_extract(r.payload, '$.source') = ? ORDER BY s.time_ns`
 }
 

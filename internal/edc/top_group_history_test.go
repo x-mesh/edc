@@ -389,7 +389,8 @@ func TestTopGroupHistoryCancelWritesNoFailure(t *testing.T) {
 }
 
 func TestTopGroupHistoryTableShowsTruncated(t *testing.T) {
-	base := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)
+	// 시각에 따라 걸치는 구간 수가 달라 권하는 step도 바뀐다. 시작을 정시에 맞춰 늘 같은 값이 나오게 한다.
+	base := time.Now().UTC().Truncate(time.Hour).Add(-24 * time.Hour)
 	handler, _ := topGroupHistoryHandler(t, "a", base, []float64{10, 20, 30})
 	fixture := newTopGroupFixture(t, map[string]http.Handler{"a": handler}, "a")
 	if code := runTopGroup(topGroupHistoryOptions(fixture, base, 2, false)); code != 0 {

@@ -695,7 +695,7 @@ func TestTopServeKeepsSamplesThatArriveWhileTheIndexIsBuilt(t *testing.T) {
 	}
 	defer conn.Close()
 	recorder.addStepIndex()
-	topServeTestWait(t, "the index build did not start", func() bool { return len(recorder.stepIndex) == 0 })
+	topServeTestWait(t, "the index build did not start", func() bool { return recorder.db.Stats().WaitCount >= 1 })
 	const samples = 3 * historyQueueSize
 	start := time.Now()
 	for index := range samples {
@@ -733,7 +733,7 @@ func TestTopServeStopsBuildingTheIndexAtTheMemoryLimit(t *testing.T) {
 	}
 	defer conn.Close()
 	recorder.addStepIndex()
-	topServeTestWait(t, "the index build did not start", func() bool { return len(recorder.stepIndex) == 0 })
+	topServeTestWait(t, "the index build did not start", func() bool { return recorder.db.Stats().WaitCount >= 1 })
 	const samples = 4
 	filter := strings.Repeat("x", historyIndexBacklogLimit/samples)
 	start := time.Now()
@@ -787,7 +787,8 @@ func TestTopServeStopsBuildingTheIndexOnClose(t *testing.T) {
 	}
 	defer conn.Close()
 	recorder.addStepIndex()
-	topServeTestWait(t, "the index build did not start", func() bool { return len(recorder.stepIndex) == 0 })
+	// index 만들기가 연결을 기다리기 전에 닫으면 기다리지 않고 취소되어, 아래의 두 번째 대기가 생기지 않는다.
+	topServeTestWait(t, "the index build did not start", func() bool { return recorder.db.Stats().WaitCount >= 1 })
 	if err := recorder.Record(historyTopSample{topSample: topSample{Time: time.Now()}, WindowS: 1}); err != nil {
 		t.Fatal(err)
 	}

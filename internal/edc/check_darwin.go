@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -25,6 +26,7 @@ func hostCheckSources() (checkSources, bool) {
 	return checkSources{
 		services:       readDarwinLaunchd,
 		processes:      readDarwinCheckProcesses,
+		load:           readDarwinCheckLoad,
 		memory:         collectInfoMemory,
 		memoryPressure: readDarwinMemoryPressure,
 		disks:          readDarwinCheckDisks,
@@ -63,6 +65,11 @@ func readDarwinLaunchd(ctx context.Context) ([]svcListItem, error) {
 		return nil, err
 	}
 	return parseLaunchctlList(output), nil
+}
+
+func readDarwinCheckLoad() (checkLoad, error) {
+	averages, err := readDarwinLoadAverages()
+	return checkLoad{Averages: averages, Cores: runtime.NumCPU()}, err
 }
 
 func readDarwinCheckProcesses() ([]checkProcess, error) {

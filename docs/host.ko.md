@@ -45,7 +45,7 @@ Linux에서는 `edc info`의 `Network Limits`에 conntrack 사용량과 한도, 
 
 ## 상태 점검 (Linux와 macOS)
 
-`edc check`는 Linux나 macOS 호스트에서 지금 고장 난 곳을 찾습니다. service, process, 메모리, 디스크, 커널 로그, 시간, 네트워크, container, 파일 핸들, 재부팅 필요 여부, 미적용 보안 업데이트를 읽습니다. 기본 점검은 아무것도 바꾸지 않고 외부로 보내지 않습니다. 예외는 `endpoint` 하나이며, 설정 파일에 `require_endpoints`를 적었을 때만 돕니다. [루틴](#점검-루틴)은 설정 파일에 적은 셸 명령도 실행합니다. 문제마다 이어서 볼 edc 명령을 알려 줍니다.
+`edc check`는 Linux나 macOS 호스트에서 지금 고장 난 곳을 찾습니다. service, process, load average, 메모리, 디스크, 커널 로그, 시간, 네트워크, container, 파일 핸들, 재부팅 필요 여부, 미적용 보안 업데이트를 읽습니다. 기본 점검은 아무것도 바꾸지 않고 외부로 보내지 않습니다. 예외는 `endpoint` 하나이며, 설정 파일에 `require_endpoints`를 적었을 때만 돕니다. [루틴](#점검-루틴)은 설정 파일에 적은 셸 명령도 실행합니다. 문제마다 이어서 볼 edc 명령을 알려 줍니다.
 
 ```bash
 edc check
@@ -57,6 +57,7 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 |---|---|---|
 | `service` | unit이 실패했거나 `require_units`의 unit이 inactive이거나 없음 | unit의 상태가 바뀌는 중이거나 `auto-restart`에 머묾 |
 | `process` | | defunct process가 있거나, 1초 동안 계속 D 상태인 process가 있음 (250ms 간격으로 다섯 번 읽음) |
+| `load` | 1분과 5분 load average가 모두 core 수의 2배 이상 | 같은 값이 core 수의 1배 이상 |
 | `memory` | 가용 메모리가 5% 미만 | 가용 메모리가 10% 미만 |
 | `disk` | mount의 사용률이나 inode 사용률이 95% 이상 | 같은 값이 90% 이상이거나 mount가 읽기 전용 |
 | `cert` | 인증서 파일이 만료됨 | 인증서 파일이 30일 안에 만료됨 |
@@ -70,6 +71,8 @@ edc check --group daily             # edc remote 그룹의 호스트마다 edc c
 | `reboot` | | 패키지가 재부팅을 요구하거나 `/boot`에 실행 중인 커널보다 새 커널이 있음 |
 | `updates` | | Ubuntu에 설치하지 않은 보안 업데이트가 1개 이상 있음 |
 | `bmc` | BMC 임계값 센서(온도, 팬, 전압)가 critical(`cr`)이나 non-recoverable(`nr`) 단계임 | BMC 임계값 센서가 non-critical(`nc`) 단계임 |
+
+`load`는 1분과 5분 load average 중 낮은 값으로 판정합니다. 그래서 짧은 빌드에는 warn이 나오지 않고, 일이 끝나면 곧 warn이 사라집니다. Linux의 load average에는 디스크 I/O를 기다리는 task도 들어갑니다. Linux의 core 수는 호스트에서 online인 core 전체이며, `taskset`이나 `CPUAffinity`로 edc가 쓸 core를 줄여도 같습니다. `next`는 process를 보여 주는 `edc top`입니다.
 
 fail이 하나라도 있으면 종료 코드가 1입니다. NIC drop처럼 부팅 뒤 늘어나기만 하는 카운터는 한 번 읽어서는 언제 늘었는지 알 수 없습니다. 그래서 Linux의 `network`는 drop 카운터를 1초 간격으로 두 번 읽고, 늘어난 카운터가 있으면 warn입니다. 보는 카운터는 listen 대기열의 overflow와 drop, softnet drop, NIC의 missed·FIFO 오류, conntrack drop과 insert 실패, UDP 수신 buffer 오류, TCP 메모리 pressure와 abort입니다. 두 번째로 읽기 전에 `--timeout`이 끝나면 카운터는 판정하지 않고 요약에 그렇게 적습니다. tun, WireGuard, Tailscale 같은 가상 interface는 link 상태를 `unknown`으로 알리므로 판정하지 않습니다. gateway는 neighbor table만 읽고 패킷을 보내지 않습니다. table에 gateway 항목이 없으면 아직 gateway로 보낸 적이 없는 것이라 경고하지 않습니다. Linux에서는 backup slave까지 bond slave마다 `mii_status`와 속도를 읽습니다. active-backup 모드에서 bond의 속도는 활성 slave의 속도뿐이므로, 느린 slave로 failover하면 bond가 그 속도로 떨어집니다. 802.3ad 모드에서는 커널이 속도가 다른 포트를 묶지 않습니다. `mii_status`를 읽지 못한 slave는 판정하지 않습니다. bond slave의 link failure 수는 부팅 뒤 늘어나기만 하므로 판정하지 않습니다. Linux에서는 링크가 올라온 물리 NIC도 읽고, 쓰지 않아 내려간 포트는 판정하지 않습니다. NIC와 상대 장비가 광고한 link mode는 root 없이 `ETHTOOL_GSET` ioctl로 읽습니다. 양쪽이 모두 광고한 최고 속도보다 낮게 붙었으면 케이블 불량으로 속도를 낮춘 것입니다. 1 Gb/s 이상을 지원하는 NIC가 100 Mb/s 이하로 붙었으면 상대가 광고한 최고 속도를 경고에 적습니다. 상대 광고를 알리지 않는 드라이버도 있고, 그때는 10 Gb/s NIC가 1 Gb/s로 붙어도 의도한 연결일 수 있어 판정하지 않습니다. 커널은 부팅 뒤 링크가 오르내릴 때마다 `carrier_changes`를 셉니다. 끊긴 횟수가 10번 이상이면 warn이고, 기간 없이는 횟수를 판단할 수 없으므로 부팅 뒤 지난 시간을 함께 적습니다. CRC·frame 오류는 1초 사이에 늘었을 때만 경고하고, 부팅 뒤 합계는 같은 NIC에 다른 경고가 있을 때 옆에 붙입니다. NIC 경고가 이미 적은 bond slave는 bond 경고에 다시 적지 않습니다. `tailscaled`가 실행 중이면 로컬 socket에 상태를 묻고, tailnet으로는 패킷을 보내지 않습니다. `tailscale down`은 의도한 상태일 수 있어 `Stopped`는 판정하지 않습니다. socket이 1초 안에 답하지 않으면 요약에 적고 판정하지 않습니다. Mac App Store판 Tailscale은 읽지 않습니다.
 
@@ -86,6 +89,7 @@ macOS에서는 다음 원천을 읽습니다.
 | `storage` | `diskutil list physical`, `diskutil info` | 물리 디스크마다 SMART 상태와 NVMe 값을 읽습니다. root와 `smartctl`이 필요 없습니다. macOS에는 md RAID가 없습니다. |
 | `network` | `route -n get default`, `ifconfig <interface>`, neighbor table, `/etc/resolv.conf`, Tailscale socket이나 `/Library/Tailscale`의 port 파일 | conntrack, TCP 메모리, orphan socket, drop 카운터는 보지 않습니다. `utun`처럼 `status` 줄이 없는 interface는 link 상태를 `unknown`으로 봅니다. |
 | `kernel` | `/Library/Logs/DiagnosticReports`, `~/Library/Logs/DiagnosticReports` | 최근 1시간에 쓰인 보고서를 셉니다. kernel panic과 `JetsamEvent`(메모리가 모자라 커널이 process를 끝냄)는 fail, 앱 crash와 hang 보고서는 warn입니다. CPU·wakeup 보고서는 세지 않습니다. |
+| `load` | `vm.loadavg` | 기준이 같습니다. |
 | `container`, `filehandles` | Docker socket, `kern.num_files`와 `kern.maxfiles` | Linux와 같습니다. |
 | `thermal` | `notifyutil -g com.apple.system.thermalpressurelevel` | macOS에만 있습니다. `heavy`는 warn, `trapping`과 `sleeping`은 fail입니다. `moderate`는 부하가 걸리면 흔히 나오는 단계라 경고하지 않습니다. |
 | `backup` | `tmutil destinationinfo`, `tmutil latestbackup` | macOS에만 있습니다. 마지막 Time Machine 백업이 7일보다 오래되면 warn입니다. 백업 대상이 없으면 `skip`입니다. |
@@ -390,7 +394,7 @@ job 하나를 볼 때는 `gui/<uid>`, `user/<uid>`, `system` domain에서 찾고
 
 ```bash
 edc proc 1234
-sudo edc proc nginx      # 이름이 nginx인 process가 여럿이면 PID 목록을 보여 줍니다
+sudo edc proc nginx      # 이름이 nginx인 process가 여럿이면 CPU를 많이 쓰는 순서로 보여 줍니다
 edc proc -v 1234         # 명령행 전체
 ```
 
@@ -402,7 +406,7 @@ edc proc -v 1234         # 명령행 전체
 | `proc.sockets` | 대기 포트, 상태별 연결 수, 연결이 많은 상대 | `CLOSE_WAIT` 연결이 10개 이상일 때 |
 | `proc.cgroup` | cgroup v2 경로, `memory.max` 대비 메모리 사용량, OOM kill, CPU 제한 횟수. Linux에서만 읽습니다. | 메모리가 `memory.max`의 80% 이상이거나 OOM kill이 있었을 때 |
 
-명령행의 비밀 옵션과 URL 인증 정보는 `edc listen`과 같은 규칙으로 가립니다. `-v`가 없으면 명령행을 200자 한 줄로 자릅니다. process의 대기 포트로 들어온 연결은 상대 주소로, 나간 연결은 상대 주소와 포트로 묶습니다. Linux에서는 `/proc/<pid>`와 그 process의 network namespace에서 본 TCP 표를 읽으므로 container process는 자기 연결이 보입니다. macOS에서는 `lsof`로 fd와 소켓을 읽습니다. root가 아니면 다른 계정의 fd와 소켓은 `skip`입니다. 지워진 파일은 process가 닫을 때까지 디스크 공간을 차지합니다. memfd와 `/dev/shm` 파일은 세지 않습니다. edc는 끝에 그 process가 아직 PID를 쥐고 있는지 확인합니다. Linux에서는 읽는 동안 `/proc/<pid>`를 열어 두고, macOS에서는 `kern.proc.pid`의 시작 시각을 마이크로초까지 대조합니다. 그 사이에 process가 끝났으면 세부 정보가 비었거나 다른 process의 것일 수 있으므로, 결과를 내지 않고 1로 끝납니다. 그 사이에 zombie가 된 process도 끝난 것으로 봅니다. PID를 주면 CPU 표본을 뜨기 전에 처음 확인하고, 이름을 주면 표본을 뜬 뒤에 확인하며 표본의 시작 시각과 대조합니다. 그래서 이름으로 고를 때는 Linux에서는 같은 clock tick 안에, macOS에서는 같은 초 안에 그 PID를 다시 쓴 process를 가르지 못합니다.
+명령행의 비밀 옵션과 URL 인증 정보는 `edc listen`과 같은 규칙으로 가립니다. `-v`가 없으면 명령행을 200자 한 줄로 보여 줍니다. 명령행이 더 길면 앞과 끝을 남기고 가운데를 ` … `로 줄입니다. 이때 JSON에서는 `proc.process`의 `metrics.command_truncated`가 `true`이고, `next`는 `edc proc -v <pid>`입니다. process의 대기 포트로 들어온 연결은 상대 주소로, 나간 연결은 상대 주소와 포트로 묶습니다. Linux에서는 `/proc/<pid>`와 그 process의 network namespace에서 본 TCP 표를 읽으므로 container process는 자기 연결이 보입니다. macOS에서는 `lsof`로 fd와 소켓을 읽습니다. root가 아니면 다른 계정의 fd와 소켓은 `skip`입니다. 지워진 파일은 process가 닫을 때까지 디스크 공간을 차지합니다. memfd와 `/dev/shm` 파일은 세지 않습니다. edc는 끝에 그 process가 아직 PID를 쥐고 있는지 확인합니다. Linux에서는 읽는 동안 `/proc/<pid>`를 열어 두고, macOS에서는 `kern.proc.pid`의 시작 시각을 마이크로초까지 대조합니다. 그 사이에 process가 끝났으면 세부 정보가 비었거나 다른 process의 것일 수 있으므로, 결과를 내지 않고 1로 끝납니다. 그 사이에 zombie가 된 process도 끝난 것으로 봅니다. PID를 주면 CPU 표본을 뜨기 전에 처음 확인하고, 이름을 주면 표본을 뜬 뒤에 확인하며 표본의 시작 시각과 대조합니다. 그래서 이름으로 고를 때는 Linux에서는 같은 clock tick 안에, macOS에서는 같은 초 안에 그 PID를 다시 쓴 process를 가르지 못합니다.
 
 Linux에서 `proc.process`는 process가 어디서 왔는지도 보여 줍니다. `exe`는 실행 파일입니다. `패키지`는 이 파일을 가진 dpkg 패키지와, dpkg가 그 패키지를 마지막으로 설치하거나 업그레이드한 시각입니다. 이 시각은 `/var/lib/dpkg/info`에 있는 그 패키지 파일 목록의 수정 시각입니다. 이 파일을 가진 패키지가 없으면 `없음`으로 표시하고, dpkg가 없는 host에서는 `패키지` 줄이 없습니다. `세션`은 process를 띄운 로그인 세션입니다. 사용자, 원격 host, 서비스, 시작 시각을 `/run/systemd/sessions`에서 읽습니다. 사용자가 로그아웃했는데 process가 아직 돌고 있으면 그 사실도 표시합니다. system 서비스처럼 로그인 세션 밖에서 뜬 process에는 `세션` 줄이 없습니다.
 

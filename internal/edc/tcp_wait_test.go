@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"strings"
@@ -129,15 +131,19 @@ func TestTCPWaitProgressWritesOnChange(t *testing.T) {
 	}
 }
 
+// tcpWaitFreeAddress는 연결을 거부하는 주소다. 함께 도는 다른 시험이 그 port를 열지 않도록, OS가 port 0과 나가는 연결에
+// 나누어 주는 범위(Linux 32768부터, macOS 49152부터)보다 낮은 번호에서 고른다. bind만 한 socket으로 잡아 두면 macOS는 거부하지 않고 답하지 않는다.
 func tcpWaitFreeAddress(t *testing.T) string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		address := fmt.Sprintf("127.0.0.1:%d", 20000+rand.IntN(10000))
+		if listener, err := net.Listen("tcp", address); err == nil {
+			listener.Close()
+			return address
+		}
 	}
-	address := listener.Addr().String()
-	listener.Close()
-	return address
+	t.Fatal("no free port from 20000 to 29999")
+	return ""
 }
 
 // -w는 마지막 값을 따른다. --wait=false면 꺼지고 그 flag를 빼서 보통 check로 넘긴다. -w=0은 끝없이 기다리는 값이다.

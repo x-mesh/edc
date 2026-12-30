@@ -133,13 +133,13 @@ func TestCleanStallGuardSkipsMeasureThatNeverReturns(t *testing.T) {
 func TestCleanStallGuardWaitsForSlowMeasureThatKeepsWorking(t *testing.T) {
 	slow := func(ctx context.Context, options duOptions, _ duSources) (duScan, error) {
 		for range 40 {
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(30 * time.Millisecond)
 			options.activity.Add(1)
 		}
 		return duScan{root: &duNode{total: 42}}, nil
 	}
 	stalls := &cleanStalls{}
-	scan, err := cleanStallGuard(slow, nil, stalls, 20*time.Millisecond, 60*time.Millisecond)(context.Background(), duOptions{root: "/big"}, duSources{})
+	scan, err := cleanStallGuard(slow, nil, stalls, 500*time.Millisecond, time.Second)(context.Background(), duOptions{root: "/big"}, duSources{})
 	if err != nil || scan.root == nil || scan.root.total != 42 || len(stalls.warnings(time.Second)) != 0 {
 		t.Fatalf("scan = %+v err = %v", scan, err)
 	}

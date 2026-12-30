@@ -15,7 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        # develop의 커밋은 release PR에서 같은 SHA로 macOS 검사를 다시 받는다. macOS runner는 모자라 오래 기다리므로
+        # develop push에서는 뺀다. main push는 PR이 쓸 macOS cache를 저장하므로 남긴다.
+        os: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/develop' && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5

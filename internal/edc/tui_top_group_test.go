@@ -100,6 +100,124 @@ func TestTopGroupModelSortsOnS(t *testing.T) {
 	}
 }
 
+func TestTopGroupListKeepsTheCursorOnScreen(t *testing.T) {
+	names := make([]string, 60)
+	for index := range names {
+		names[index] = fmt.Sprintf("host-%02d", index+1)
+	}
+	model := newTopGroupModel("fleet", names, time.Second, false)
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 120, Height: 24})
+	check := func(when, host, position string) {
+		t.Helper()
+		lines := strings.Split(strings.TrimRight(model.View().Content, "\n"), "\n")
+		selected := ""
+		for _, line := range lines {
+			if strings.HasPrefix(line, liveSelectedBar) {
+				selected = strings.Fields(line)[1]
+			}
+		}
+		if len(lines) > model.height || selected != host || !strings.Contains(lines[1], position) || !strings.Contains(lines[len(lines)-1], "Enter") {
+			t.Fatalf("%s: %d lines, selected %q, want %q at %s\n%s", when, len(lines), selected, host, position, strings.Join(lines, "\n"))
+		}
+	}
+	check("first", "host-01", "1/60")
+	for range 40 {
+		model = topGroupKey(model, "j")
+	}
+	check("middle", "host-41", "41/60")
+	for range 100 {
+		model = topGroupKey(model, "j")
+	}
+	check("last", "host-60", "60/60")
+	model = topGroupKey(model, "k")
+	check("one up from the last", "host-59", "59/60")
+	model = topGroupSend(model, tea.WindowSizeMsg{Width: 120, Height: 10})
+	check("small terminal", "host-59", "59/60")
+
+	// 필터로 목록이 줄면 cursor는 새 목록의 끝에서 이어진다.
+	for _, key := range []string{"/", "h", "o", "s", "t", "-", "0"} {
+		model = topGroupKey(model, key)
+	}
+	model = topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+	model = topGroupKey(model, "k")
+	check("one up after a filter", "host-08", "8/9")
+}
+
+func TestTopGroupCursorStopsAtTheFilteredEndsInEachOrder(t *testing.T) {
+	model, start := topGroupTestModel()
+	for index, cpu := range []float64{10, 90, 50} {
+		model = topGroupSend(model, topGroupResultMsg{index: index, result: topGroupOKResult(model.hosts[index].name, cpu, cpu, start), at: start})
+	}
+	for order := range topGroupOrders {
+		model.order = order
+		for _, test := range []struct {
+			filter string
+			last   int
+		}{{"", 2}, {"ET", 0}, {"none", 0}} {
+			model.filter, model.cursor = test.filter, 0
+			for range 5 {
+				model = topGroupKey(model, "j")
+			}
+			if model.cursor != test.last {
+				t.Errorf("%s, filter %q: cursor = %d, want %d", order.name(), test.filter, model.cursor, test.last)
+			}
+			for range 5 {
+				model = topGroupKey(model, "k")
+			}
+			if model.cursor != 0 {
+				t.Errorf("%s, filter %q: cursor = %d after going up", order.name(), test.filter, model.cursor)
+			}
+		}
+	}
+}
+
+func TestTopGroupCursorFollowsTheShownOrder(t *testing.T) {
+	model, start := topGroupTestModel()
+	for index, metrics := range [][2]float64{{10, 50}, {90, 10}, {50, 90}} {
+		model = topGroupSend(model, topGroupResultMsg{index: index, result: topGroupOKResult(model.hosts[index].name, metrics[0], metrics[1], start), at: start})
+	}
+	for order, want := range map[topGroupOrder][]string{
+		topGroupOrderInventory: {"alpha", "beta", "gamma"},
+		topGroupOrderCPU:       {"beta", "gamma", "alpha"},
+		topGroupOrderMemory:    {"gamma", "alpha", "beta"},
+	} {
+		model.order, model.cursor = order, 0
+		check := func(cursor int) {
+			t.Helper()
+			opened := topGroupSend(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+			if shown := topGroupRowNames(model); !slices.Equal(shown, want) || model.cursor != cursor || opened.detail < 0 || opened.hosts[opened.detail].name != want[cursor] {
+				t.Fatalf("%s order: rows %v, cursor %d, detail %d, want %v with %s selected", order.name(), shown, model.cursor, opened.detail, want, want[cursor])
+			}
+		}
+		check(0)
+		for _, step := range []struct {
+			key    string
+			cursor int
+		}{{"j", 1}, {"j", 2}, {"k", 1}, {"k", 0}} {
+			model = topGroupKey(model, step.key)
+			check(step.cursor)
+		}
+	}
+}
+
+// 정렬은 메모리를 더 할당하므로, 정렬 순서에서도 할당이 inventory 순서와 같으면 cursor 이동이 정렬하지 않은 것이다.
+func TestTopGroupCursorMovesWithoutSorting(t *testing.T) {
+	model, _ := topGroupTestModel()
+	for _, key := range []string{"j", "k"} {
+		press := tea.KeyPressMsg{Code: rune(key[0]), Text: key}
+		allocations := func(order topGroupOrder) float64 {
+			model.order = order
+			return testing.AllocsPerRun(100, func() { model.Update(press) })
+		}
+		want := allocations(topGroupOrderInventory)
+		for _, order := range []topGroupOrder{topGroupOrderCPU, topGroupOrderMemory} {
+			if got := allocations(order); got != want {
+				t.Errorf("%s in %s order: %v allocations, want %v", key, order.name(), got, want)
+			}
+		}
+	}
+}
+
 func TestTopGroupModelFiltersOnSlash(t *testing.T) {
 	model, _ := topGroupTestModel()
 	model = topGroupKey(model, "/")

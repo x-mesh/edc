@@ -144,7 +144,11 @@ func TestDarwinReaderOmitsKernelTaskWhenRusageIsDenied(t *testing.T) {
 
 func darwinKernelTaskRow(t *testing.T, read func() ([]topProcess, bool)) topProcess {
 	t.Helper()
-	processes, _ := read()
+	// 바쁜 runner에서 ps가 제한 시간을 넘기면 행이 하나도 없다. kernel_task는 ps 뒤에 읽으므로 다시 읽어도 직전 값이 바뀌지 않는다.
+	processes, ok := read()
+	for try := 0; !ok && try < 5; try++ {
+		processes, ok = read()
+	}
 	index := slices.IndexFunc(processes, func(process topProcess) bool { return process.PID == 0 })
 	if index < 0 {
 		t.Fatal("no kernel_task row")

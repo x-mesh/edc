@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -206,6 +207,7 @@ func (recording *topServeRecording) observe(current resourceSnapshot) error {
 		if err := recording.prune(current.TakenAt); err != nil {
 			fmt.Fprintln(os.Stderr, T("history.error.retain", err))
 		}
+		recording.recorder.addStepIndex()
 	}
 	kept := current
 	if recording.top == 0 {
@@ -385,6 +387,7 @@ func runTopServe(args []string, version string) int {
 			recording.recorder.Close("error")
 			return 1
 		}
+		recording.recorder.addStepIndex()
 	}
 	served := net.Listener(listener)
 	if tlsConfig != nil {
@@ -805,8 +808,22 @@ type topServeHistoryRow struct {
 	sample topServeHistorySample
 }
 
+// topServeStepMetrics는 step 조회가 읽는 지표다. buckets가 이 순서로 scan하고, top_time_metrics index가 이 column을 담는다.
+var topServeStepMetrics = []string{"cpu_user_pct", "cpu_system_pct", "memory_pct", "load1",
+	"disk_read_bytes_per_s", "disk_write_bytes_per_s", "net_in_bytes_per_s", "net_out_bytes_per_s"}
+
+// topServeStepQuery는 지표를 column에서 읽는다. 재지 못한 지표는 column이 NULL이지만 /v1/history의 sample에는 payload의 값이
+// 나가므로, 그때만 payload를 읽어 두 응답을 맞춘다. s.payload를 직접 쓰면 SQLite가 top_time_metrics를 고르지 않아 하위 조회로 읽는다.
+func topServeStepQuery() string {
+	values := make([]string, 0, len(topServeStepMetrics))
+	for _, name := range topServeStepMetrics {
+		values = append(values, "COALESCE(s."+name+", (SELECT json_extract(p.payload, '$."+name+"') FROM top_samples p WHERE p.id = s.id))")
+	}
+	return "SELECT s.time_ns, " + strings.Join(values, ", ") + ` FROM top_samples s JOIN runs r ON r.id = s.run_id
+		WHERE s.time_ns >= ? AND s.time_ns < ? AND json_extract(r.payload, '$.source') = ? ORDER BY s.time_ns`
+}
+
 // buckets는 구간을 시각순으로 읽어 step마다 묶는다. limit+1번째 구간의 첫 표본에서, 또는 행 상한을 넘은 뒤의 첫 구간 경계에서 멈춘다.
-// 값은 /v1/history가 보내는 sample과 같은 payload에서 계산한다. 지표 column은 반올림되고 플랫폼에 따라 비어 있어 결과가 다를 수 있다.
 func (history *topServeHistory) buckets(ctx context.Context, query topServeHistoryQuery, reply topServeHistoryReply) (topServeHistoryReply, error) {
 	reply.StepS = query.step.Seconds()
 	reply.Buckets = []topServeHistoryBucket{}
@@ -821,12 +838,7 @@ func (history *topServeHistory) buckets(ctx context.Context, query topServeHisto
 			CPU: summary.cpu.span(), Memory: summary.memory.span(), Load: summary.load.span(), Disk: summary.disk.span(), Net: summary.net.span()})
 		summary = topGroupHistorySummary{}
 	}
-	// payload 전체를 decode하면 1초 기록 7일(60만 행)에 수 초가 걸린다. 쓰는 지표만 한 번의 json_extract로 꺼낸다.
-	result, err := history.db.QueryContext(ctx, `SELECT s.time_ns, json_extract(s.payload, '$.cpu_user_pct', '$.cpu_system_pct', '$.memory_pct', '$.load1',
-		'$.disk_read_bytes_per_s', '$.disk_write_bytes_per_s', '$.net_in_bytes_per_s', '$.net_out_bytes_per_s')
-		FROM top_samples s JOIN runs r ON r.id = s.run_id
-		WHERE s.time_ns >= ? AND s.time_ns < ? AND json_extract(r.payload, '$.source') = ? ORDER BY s.time_ns, s.id`,
-		query.from.UnixNano(), query.to.UnixNano(), historySourceServe)
+	result, err := history.db.QueryContext(ctx, topServeStepQuery(), query.from.UnixNano(), query.to.UnixNano(), historySourceServe)
 	if err != nil {
 		return reply, err
 	}
@@ -835,8 +847,8 @@ func (history *topServeHistory) buckets(ctx context.Context, query topServeHisto
 	for result.Next() {
 		rows++
 		var at int64
-		var values string
-		if err := result.Scan(&at, &values); err != nil {
+		var metrics [8]*float64
+		if err := result.Scan(&at, &metrics[0], &metrics[1], &metrics[2], &metrics[3], &metrics[4], &metrics[5], &metrics[6], &metrics[7]); err != nil {
 			return reply, err
 		}
 		// time_ns는 1970년 이후라 양수이므로 정수 나눗셈이 내림이다.
@@ -850,10 +862,6 @@ func (history *topServeHistory) buckets(ctx context.Context, query topServeHisto
 				return reply, nil
 			}
 			current = start
-		}
-		var metrics [8]*float64
-		if err := json.Unmarshal([]byte(values), &metrics); err != nil {
-			return reply, err
 		}
 		summary.add(topGroupMetrics{CPUUser: metrics[0], CPUSystem: metrics[1], Memory: metrics[2], Load: metrics[3],
 			DiskRead: metrics[4], DiskWrite: metrics[5], NetIn: metrics[6], NetOut: metrics[7]})

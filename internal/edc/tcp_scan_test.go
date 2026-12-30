@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -152,15 +154,25 @@ func TestScannerMarksPortsNotScannedWhenTheBudgetEnds(t *testing.T) {
 }
 
 func TestScannerReportsProgress(t *testing.T) {
-	var last [3]int
+	var mu sync.Mutex
+	var reports [][3]int
 	scanner := tcpScanner{
 		dial:     func(context.Context, string) error { return nil },
 		parallel: 3, timeout: time.Second,
-		observe: func(done, total, open int) { last = [3]int{done, total, open} },
+		observe: func(done, total, open int) {
+			// 첫 보고를 늦춰, 다른 worker의 보고가 앞지를 수 있으면 순서가 바뀌게 한다.
+			if done == 1 {
+				time.Sleep(20 * time.Millisecond)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			reports = append(reports, [3]int{done, total, open})
+		},
 	}
 	scanner.scan(context.Background(), "192.0.2.1", []int{1, 2, 3, 4, 5})
-	if last != [3]int{5, 5, 5} {
-		t.Fatalf("last progress = %v, want 5/5 with 5 open", last)
+	want := [][3]int{{1, 5, 1}, {2, 5, 2}, {3, 5, 3}, {4, 5, 4}, {5, 5, 5}}
+	if !slices.Equal(reports, want) {
+		t.Fatalf("progress = %v, want %v", reports, want)
 	}
 }
 

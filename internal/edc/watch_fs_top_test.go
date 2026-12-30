@@ -187,7 +187,10 @@ func TestFSWatchStreamNeverPrintsTheTopDirectoriesInJSON(t *testing.T) {
 	for index := range 14 {
 		events <- fsWatchEvent{Time: time.Now(), Event: "modify", Path: fmt.Sprintf("busy/f%d", index)}
 	}
-	time.Sleep(60 * time.Millisecond)
+	// ready와 이벤트 14건이 나온 뒤에 멈춘다. 그 전에 멈추면 받지 않은 이벤트는 기록되지 않는다.
+	for deadline := time.Now().Add(10 * time.Second); strings.Count(output.String(), "\n") < 15 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
 	cancel()
 	<-done
 	text := output.String()

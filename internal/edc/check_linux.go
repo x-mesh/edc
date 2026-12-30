@@ -29,6 +29,7 @@ func hostCheckSources() (checkSources, bool) {
 			return collectSvcList(ctx, sources, false)
 		},
 		processes: readCheckProcesses,
+		load:      readCheckLoad,
 		memory:    collectInfoMemory,
 		disks:     readCheckDisks,
 		kernel: func(ctx context.Context, since time.Duration) eventsFacts {
@@ -52,6 +53,23 @@ func hostCheckSources() (checkSources, bool) {
 		kernelHistory: readLinuxKernelHistory,
 		bmc:           linuxBMCSource(),
 	}, true
+}
+
+func readCheckLoad() (checkLoad, error) {
+	data, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return checkLoad{}, err
+	}
+	averages, err := parseCheckLoad(string(data))
+	if err != nil {
+		return checkLoad{}, err
+	}
+	stat, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return checkLoad{}, err
+	}
+	cores, err := parseCheckCores(string(stat))
+	return checkLoad{Averages: averages, Cores: cores}, err
 }
 
 func readCheckProcesses() ([]checkProcess, error) {

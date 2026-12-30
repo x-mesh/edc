@@ -27,6 +27,10 @@ const historyApplicationID = 0x45444348
 // 올리면 버전 1만 여는 이전 edc가 같은 DB를 열지 못해, cron의 이전 top -w가 새 snapshot -w 뒤로 계속 실패한다.
 const historySchemaVersion = 1
 const historyQueueSize = 16
+
+// historyIndexBacklogLimit은 step index를 만드는 동안 메모리에 두는 sample payload의 합이다. 넘으면 index보다 기록을 앞세운다.
+// 모은 sample은 한 번에 쓰고 그동안 queue를 비우지 못하므로, 가장 짧은 기록 간격에서 queue가 차기 전에 쓸 수 있는 크기로 둔다.
+const historyIndexBacklogLimit = 4 << 20
 const historyBusyTimeout = 2 * time.Second
 
 func defaultHistoryPath() (string, error) {
@@ -285,7 +289,7 @@ func initializeHistoryDB(db *sql.DB, write bool) error {
 		return fmt.Errorf("%s", T("history.error.schema"))
 	}
 	statements := append(historyV1Statements(), historySnapshotStatements()...)
-	statements = append(statements, fmt.Sprintf("PRAGMA application_id=%d", historyApplicationID))
+	statements = append(statements, historyStepIndexStatement(), fmt.Sprintf("PRAGMA application_id=%d", historyApplicationID))
 	if err := historyMigrate(db, statements); err != nil {
 		return err
 	}
@@ -412,6 +416,12 @@ func historyOverviewIndexStatements() []string {
 	}
 }
 
+// historyStepIndexStatement의 index는 serve의 step 조회가 읽는 지표를 모두 담는다. 없으면 표본마다 수 KB인 payload 행을 읽어, 캐시에 없는
+// 7일 기록이 10초를 넘긴다. 이전 DB에 만들 때도 그 행을 모두 읽으므로, historyUpgrade가 아니라 serve의 addStepIndex가 만든다.
+func historyStepIndexStatement() string {
+	return "CREATE INDEX IF NOT EXISTS top_time_metrics ON top_samples(time_ns, run_id, " + strings.Join(topServeStepMetrics, ", ") + ")"
+}
+
 func historyHasProcessMemoryColumn(db *sql.DB) bool {
 	rows, err := db.Query("PRAGMA table_info(top_process_samples)")
 	if err != nil {
@@ -530,6 +540,7 @@ type topRecorder struct {
 	db        *sql.DB
 	runID     string
 	queue     chan []byte
+	stepIndex chan struct{}
 	done      chan struct{}
 	failed    chan struct{}
 	mutex     sync.Mutex
@@ -589,7 +600,7 @@ func newTriggeredTopRecorder(path, version string, details hostDetails, interval
 		db.Close()
 		return nil, err
 	}
-	recorder := &topRecorder{automatic: trigger != "", summary: topRecordingSummary{runID: run.ID, path: absolute, trigger: trigger, started: run.StartedAt}, db: db, runID: run.ID, queue: make(chan []byte, historyQueueSize), done: make(chan struct{}), failed: make(chan struct{})}
+	recorder := &topRecorder{automatic: trigger != "", summary: topRecordingSummary{runID: run.ID, path: absolute, trigger: trigger, started: run.StartedAt}, db: db, runID: run.ID, queue: make(chan []byte, historyQueueSize), stepIndex: make(chan struct{}, 1), done: make(chan struct{}), failed: make(chan struct{})}
 	go recorder.writeLoop(pending)
 	return recorder, nil
 }
@@ -635,13 +646,73 @@ func (recorder *topRecorder) writeLoop(backlog [][]byte) {
 		recorder.fail(err)
 		return
 	}
-	for payload := range recorder.queue {
-		if err := recorder.Err(); err != nil {
+	for {
+		var pending [][]byte
+		var err error
+		open := true
+		select {
+		case <-recorder.stepIndex:
+			pending, open, err = recorder.buildStepIndex()
+		case payload, ok := <-recorder.queue:
+			if !ok {
+				return
+			}
+			pending = [][]byte{payload}
+		}
+		if recorder.Err() != nil {
 			return
 		}
-		if err := recorder.writeSamples([][]byte{payload}); err != nil {
+		if err == nil {
+			err = recorder.writeSamples(pending)
+		}
+		if err != nil {
 			recorder.fail(err)
 			return
+		}
+		if !open {
+			return
+		}
+	}
+}
+
+// addStepIndex는 이전 edc가 만든 DB에 step 조회용 index를 더하도록 맡기고 바로 돌아온다.
+func (recorder *topRecorder) addStepIndex() {
+	select {
+	case recorder.stepIndex <- struct{}{}:
+	default:
+	}
+}
+
+// buildStepIndex는 index를 만드는 동안 queue를 비워 그 sample을 돌려준다. DB가 수 GB면 수십 초가 걸려, 그대로 두면 queue가 넘쳐 기록이
+// 실패한다. 그 사이 recorder를 닫으면 만들기를 그만두고 open으로 false를 준다. 모은 sample이 historyIndexBacklogLimit에 닿아도 그만두고
+// 기록을 이어 간다. 그만둔 index는 다음 run을 열 때 다시 만든다.
+func (recorder *topRecorder) buildStepIndex() (pending [][]byte, open bool, err error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	built := make(chan error, 1)
+	go func() {
+		_, err := recorder.db.ExecContext(ctx, historyStepIndexStatement())
+		built <- err
+	}()
+	size := 0
+	for {
+		select {
+		case err := <-built:
+			return pending, true, err
+		case payload, ok := <-recorder.queue:
+			if !ok {
+				cancel()
+				<-built
+				return pending, false, nil
+			}
+			pending = append(pending, payload)
+			if size += len(payload); size >= historyIndexBacklogLimit {
+				cancel()
+				if err := <-built; err != nil {
+					fmt.Fprintln(os.Stderr, T("history.error.step_index", err))
+				}
+				return pending, true, nil
+			}
 		}
 	}
 }
@@ -703,7 +774,7 @@ func (recorder *topRecorder) writeSample(tx *sql.Tx, payload []byte) error {
 	}
 	if sample.Processes != nil {
 		for _, process := range *sample.Processes {
-			data, err := json.Marshal(process)
+			data, err := json.Marshal(historyProcessPayload{PPID: process.PPID, CWD: process.CWD, Limits: process.Limits, EBPF: process.EBPF})
 			if err != nil {
 				return err
 			}
@@ -739,10 +810,34 @@ func (recorder *topRecorder) Close(status string) error {
 
 func historyFinite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
+// historyProcessPayload는 top_process_samples의 column에 없는 값이다. column에 있는 값까지 payload에 다시 넣으면 DB가
+// 약 1.4배로 커진다.
+type historyProcessPayload struct {
+	PPID   int               `json:"ppid,omitempty"`
+	CWD    string            `json:"cwd,omitempty"`
+	Limits *topProcessLimits `json:"limits,omitempty"`
+	EBPF   *topProbeSample   `json:"ebpf,omitempty"`
+}
+
+// historyProcessJSON은 process 행 하나를 topProcessSample의 JSON으로 되돌리는 SQL 식이다. 이전 edc가 쓴 행은 payload에 모든 값이
+// 있고 json_patch가 그 값을 우선한다. 읽기로 연 이전 DB에는 memory_bytes column이 없을 수 있어 그때는 뺀다.
+func historyProcessJSON(alias string, memoryMissing bool) string {
+	fields := []string{"'started', " + alias + ".started", "'command', " + alias + ".command"}
+	for _, name := range historyMetricNames(historyProcessMetrics) {
+		if name == "memory_bytes" && memoryMissing {
+			continue
+		}
+		fields = append(fields, "'"+name+"', "+alias+"."+name)
+	}
+	return "json_patch(json_object(" + strings.Join(fields, ", ") + "), " + alias + ".payload)"
+}
+
 // historyStoredProcessesColumn은 sample의 process 행을 기록 순서대로 JSON 배열 하나로 읽는다. top_samples payload에는
 // process 목록을 다시 넣지 않으므로 history top --json이 같은 목록을 내려면 여기서 붙인다. 한 query로 읽어야 연결이
 // 하나뿐인 DB에서 행을 읽는 도중에 다른 query를 기다리지 않는다.
-const historyStoredProcessesColumn = "(SELECT json_group_array(json(payload)) FROM (SELECT payload FROM top_process_samples WHERE sample_id = top_samples.id ORDER BY id))"
+func historyStoredProcessesColumn(memoryMissing bool) string {
+	return "(SELECT json_group_array(json(process)) FROM (SELECT " + historyProcessJSON("p", memoryMissing) + " AS process FROM top_process_samples p WHERE p.sample_id = top_samples.id ORDER BY p.id))"
+}
 
 // attachStoredProcesses는 process 목록을 읽은 sample에 행으로 남은 목록을 붙인다. 맞은 process가 없으면 빈 배열이고,
 // 목록을 읽지 못한 sample에는 붙이지 않는다. 이전 기록처럼 payload에 이미 목록이 있으면 그대로 둔다.

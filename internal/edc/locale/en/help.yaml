@@ -122,7 +122,7 @@ command:
       inventory: "inventory file for --group"
       notify: "send the result to the webhooks in [notify]"
     notes:
-      - "It checks services, processes, memory, disks, disk health, certificate files, the kernel log, time, network, containers, file handles, reboot, and security updates."
+      - "It checks services, processes, load, memory, disks, disk health, certificate files, the kernel log, time, network, containers, file handles, reboot, and security updates."
       - "The built-in checks change nothing. They send nothing over the network unless you give --notify."
       - "Each finding names the edc command that shows more."
       - "Without root, some checks show skip, not pass."
@@ -497,8 +497,9 @@ command:
   proc:
     summary: "Command line, resources, fds, sockets, and cgroup of one process"
     notes:
-      - "Give a PID or a command name. If several processes have the name, edc lists them."
+      - "Give a PID or a command name. If several processes have the name, edc lists them, highest CPU use first."
       - "The command line hides secret options and URL credentials, as listen does."
+      - "A long command line shows its start and its end. Then metrics.command_truncated is true in JSON, and -v shows all of it."
       - "Deleted files that the process still holds keep their disk space until the process closes them."
       - "Without root, the fds and sockets of another account show skip."
   jobs:

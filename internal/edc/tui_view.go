@@ -151,8 +151,11 @@ func (model *viewScreenModel) receive(msg viewDataMsg, now time.Time) {
 }
 
 func viewResetText(reset string) string {
-	if reset == viewResetTruncated {
+	switch reset {
+	case viewResetTruncated:
 		return "— file truncated, reading from the start"
+	case viewResetReplacedPartial:
+		return "— file replaced, the end of the old file could not be read; reading the new file from the start"
 	}
 	return "— file replaced, reading the new file from the start"
 }

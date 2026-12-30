@@ -636,3 +636,176 @@ func TestTopServeTLSListenerAnswersOverHTTPS(t *testing.T) {
 		t.Fatalf("status %d, name %q", response.StatusCode, sample.Name)
 	}
 }
+
+// topServeTestOldDatabase는 step 조회용 index가 없는 이전 DB다.
+func topServeTestOldDatabase(t *testing.T, path string) {
+	t.Helper()
+	db, err := openHistoryDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, statement := range []string{
+		"DROP INDEX top_time_metrics",
+		"INSERT INTO runs(id, command, hostname, started_ns, status, payload) VALUES ('old', 'top', 'fixture', 1, 'finished', '{}')",
+		"INSERT INTO top_samples(run_id, time_ns, payload) VALUES ('old', 1, '{}')",
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func topServeTestWait(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out: %s", what)
+		}
+	}
+}
+
+const topServeTestIndexCount = "SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name='top_time_metrics'"
+
+func TestTopServeAddsTheStepIndexAfterOpeningAnOldDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	topServeTestOldDatabase(t, path)
+	recording := topServeTestRecording(t, path, time.Second, time.Second, time.Hour, 0)
+	var indexes int
+	if topServeTestQuery(t, path, topServeTestIndexCount, &indexes); indexes != 0 {
+		t.Fatal("opening the database must not build the index")
+	}
+	recording.recorder.addStepIndex()
+	topServeTestWait(t, "the index was not built", func() bool {
+		topServeTestQuery(t, path, topServeTestIndexCount, &indexes)
+		return indexes == 1
+	})
+}
+
+// index를 만드는 동안 queue 칸 수보다 많은 sample이 와도 기록은 실패하지 않고 모두 남는다.
+func TestTopServeKeepsSamplesThatArriveWhileTheIndexIsBuilt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	topServeTestOldDatabase(t, path)
+	recording := topServeTestRecording(t, path, time.Second, time.Second, time.Hour, 0)
+	recorder := recording.recorder
+	// 연결이 하나라, 여기서 잡고 있으면 index 만들기가 끝나지 않는다.
+	conn, err := recorder.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	recorder.addStepIndex()
+	topServeTestWait(t, "the index build did not start", func() bool { return recorder.db.Stats().WaitCount >= 1 })
+	const samples = 3 * historyQueueSize
+	start := time.Now()
+	for index := range samples {
+		topServeTestWait(t, "the queue was not read", func() bool { return len(recorder.queue) < historyQueueSize/2 })
+		if err := recorder.Record(historyTopSample{topSample: topSample{Time: start.Add(time.Duration(index) * time.Second)}, WindowS: 1}); err != nil {
+			t.Fatalf("sample %d: %v", index, err)
+		}
+	}
+	conn.Close()
+	if err := recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if topServeTestQuery(t, path, "SELECT COUNT(*) FROM top_samples WHERE run_id != 'old'", &count); count != samples {
+		t.Fatalf("samples = %d, want %d", count, samples)
+	}
+}
+
+// 모은 sample이 상한에 닿으면 index를 그만두고 기록을 잇는다. index는 다음에 맡길 때 만든다.
+func TestTopServeStopsBuildingTheIndexAtTheMemoryLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	topServeTestOldDatabase(t, path)
+	// recorder의 goroutine이 os.Stderr를 읽으므로 recorder를 열기 전에 바꾸고, 닫은 뒤에 되돌린다.
+	notices, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stderr
+	os.Stderr = notices
+	t.Cleanup(func() { os.Stderr = previous; notices.Close() })
+	recorder := topServeTestRecording(t, path, time.Second, time.Second, time.Hour, 0).recorder
+	conn, err := recorder.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	recorder.addStepIndex()
+	topServeTestWait(t, "the index build did not start", func() bool { return recorder.db.Stats().WaitCount >= 1 })
+	const samples = 4
+	filter := strings.Repeat("x", historyIndexBacklogLimit/samples)
+	start := time.Now()
+	record := func(index int, filter string) {
+		t.Helper()
+		if err := recorder.Record(historyTopSample{topSample: topSample{Time: start.Add(time.Duration(index) * time.Second)}, WindowS: 1, ProcessFilter: filter}); err != nil {
+			t.Fatalf("sample %d: %v", index, err)
+		}
+	}
+	for index := range samples {
+		record(index, filter)
+	}
+	// index와 sample이 차례로 연결을 기다리므로, 두 번째 대기는 만들기를 그만두고 sample을 쓰려는 것이다.
+	topServeTestWait(t, "the index build did not stop at the limit", func() bool { return recorder.db.Stats().WaitCount >= 2 })
+	conn.Close()
+	record(samples, "")
+	var indexes, count int
+	topServeTestWait(t, "the samples were not written", func() bool {
+		topServeTestQuery(t, path, "SELECT COUNT(*) FROM top_samples WHERE run_id != 'old'", &count)
+		return count == samples+1
+	})
+	if topServeTestQuery(t, path, topServeTestIndexCount, &indexes); indexes != 0 {
+		t.Fatal("the index was built past the limit")
+	}
+	recorder.addStepIndex()
+	topServeTestWait(t, "the index was not built on the next try", func() bool {
+		topServeTestQuery(t, path, topServeTestIndexCount, &indexes)
+		return indexes == 1
+	})
+	if err := recorder.Close("finished"); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(notices.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 그만둔 한 번만 알린다. 다음에 끝까지 만든 index는 알리지 않는다.
+	if want := T("history.error.step_index", context.Canceled) + "\n"; string(written) != want {
+		t.Fatalf("stderr = %q, want %q", written, want)
+	}
+}
+
+// 닫을 때는 index를 끝까지 기다리지 않는다. 받은 sample은 남기고, index는 다음에 여는 serve가 만든다.
+func TestTopServeStopsBuildingTheIndexOnClose(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	topServeTestOldDatabase(t, path)
+	recorder := topServeTestRecording(t, path, time.Second, time.Second, time.Hour, 0).recorder
+	conn, err := recorder.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	recorder.addStepIndex()
+	// index 만들기가 연결을 기다리기 전에 닫으면 기다리지 않고 취소되어, 아래의 두 번째 대기가 생기지 않는다.
+	topServeTestWait(t, "the index build did not start", func() bool { return recorder.db.Stats().WaitCount >= 1 })
+	if err := recorder.Record(historyTopSample{topSample: topSample{Time: time.Now()}, WindowS: 1}); err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- recorder.Close("finished") }()
+	// 만들기를 그만둔 recorder는 받은 sample을 쓰려고 연결을 기다린다. index와 sample이 차례로 기다리므로 두 번째 대기다.
+	topServeTestWait(t, "the index build did not stop", func() bool { return recorder.db.Stats().WaitCount >= 2 })
+	conn.Close()
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	var indexes, count int
+	var status string
+	topServeTestQuery(t, path, topServeTestIndexCount, &indexes)
+	topServeTestQuery(t, path, "SELECT COUNT(*) FROM top_samples WHERE run_id != 'old'", &count)
+	topServeTestQuery(t, path, "SELECT status FROM runs WHERE id != 'old'", &status)
+	if indexes != 0 || count != 1 || status != "finished" {
+		t.Fatalf("indexes = %d, samples = %d, status = %q", indexes, count, status)
+	}
+}

@@ -311,11 +311,28 @@ type aiTranscript struct {
 	order    []string
 	// halted는 이 기록의 TaskStop 호출이 멈춘 작업 ID다. 다른 기록이 띄운 작업을 멈출 수도 있어 목록에서 모아 쓴다.
 	halted  map[string]time.Time
-	stopped bool
 	cwd     string
 	started time.Time
 	step    *aiAgentStep
 	meta    aiAgentMeta
+	// parser는 끝부분을 처음 읽은 뒤 새 줄을 이어 읽는 상태다. nil이면 아직 끝부분을 읽지 않았다.
+	parser *aiAgentParser
+}
+
+// stopped는 본 대화가 도구 호출 없이 끝났는지다. 끝부분을 읽지 못했으면 false다.
+func (transcript *aiTranscript) stopped() bool {
+	return transcript.parser != nil && transcript.parser.stopped
+}
+
+// follow는 새로 끝난 줄에서 멈춤 여부와 마지막 활동을 고친다.
+func (transcript *aiTranscript) follow(line []byte) {
+	// api-request 줄은 다음 요청이 시작됐다는 표시라 읽는다. 나머지 api-request 계열은 수 MB인 사본이고 상태를 바꾸지 않는다.
+	if classifyAILine(line) == aiLineSkip && !bytes.HasPrefix(line, []byte(`{"type":"api-request"`)) {
+		return
+	}
+	for _, step := range transcript.parser.line(line) {
+		transcript.step = &step
+	}
 }
 
 type aiAgentMeta struct {
@@ -384,6 +401,9 @@ func classifyAILine(line []byte) aiLineKind {
 func (transcript *aiTranscript) index(path string) {
 	transcript.offset, _ = readAITranscriptLines(path, transcript.offset, func(line []byte) {
 		kind := classifyAILine(line)
+		if transcript.parser != nil {
+			transcript.follow(line)
+		}
 		if kind == aiLineSkip {
 			return
 		}
@@ -592,7 +612,8 @@ func (transcript *aiTranscript) indexNotification(line []byte) {
 	}
 }
 
-// tail은 끝부분에서 멈춤 여부와 마지막 활동을 다시 읽는다. 첫 줄의 시작 시각과 디렉터리는 한 번만 읽는다.
+// tail은 첫 줄의 시작 시각과 디렉터리, 끝부분의 멈춤 여부와 마지막 활동을 읽는다. 끝부분은 한 번만 읽고, 그 뒤에 붙은 줄은
+// index가 parser에 이어 넘긴다. 기록이 한 줄 늘 때마다 끝부분을 다시 해석하면 실시간 화면 CPU의 절반을 썼다.
 func (transcript *aiTranscript) tail(path string) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -625,14 +646,22 @@ func (transcript *aiTranscript) tail(path string) {
 			}
 		}
 	}
-	var parser *aiAgentParser
-	var last *aiAgentStep
+	if transcript.parser == nil {
+		transcript.readTail(file)
+	}
+	if transcript.cwd == "" && transcript.parser != nil {
+		transcript.cwd = transcript.parser.cwd
+	}
+}
+
+// readTail은 index가 읽은 위치에서 끝나는 창을 읽는다. 다음 index가 그 위치부터 읽으므로 줄이 빠지거나 겹치지 않는다.
+func (transcript *aiTranscript) readTail(file *os.File) {
 	for window := aiActivityTail; ; window *= 4 {
-		start := transcript.size - window
+		start := transcript.offset - window
 		if start < 0 {
 			start = 0
 		}
-		data := make([]byte, transcript.size-start)
+		data := make([]byte, transcript.offset-start)
 		if _, err := file.ReadAt(data, start); err != nil && err != io.EOF {
 			return
 		}
@@ -642,26 +671,16 @@ func (transcript *aiTranscript) tail(path string) {
 				data = data[cut+1:]
 			}
 		}
-		parser, last = newAIAgentParser(), nil
-		for _, line := range bytes.SplitAfter(data, []byte{'\n'}) {
-			// 줄바꿈이 없는 마지막 줄은 아직 쓰는 중이다.
-			if !bytes.HasSuffix(line, []byte{'\n'}) {
-				break
-			}
-			for _, step := range parser.line(line) {
-				last = &step
-			}
+		transcript.parser, transcript.step = newAIAgentParser(), nil
+		for line := range bytes.Lines(data) {
+			transcript.follow(line)
 		}
 		// 창 안에 대화 줄이 하나도 없으면 마지막 응답이나 도구 결과 한 줄이 창보다 길다. 그 뒤에 attachment 같은 짧은 줄이
 		// 붙어 있어도 같다. 넓혀 읽어야 그 줄의 stop_reason을 본다.
-		if start == 0 || parser.decided || window >= aiTranscriptTailLimit {
-			break
+		if start == 0 || transcript.parser.decided || window >= aiTranscriptTailLimit {
+			return
 		}
 	}
-	if transcript.cwd == "" {
-		transcript.cwd = parser.cwd
-	}
-	transcript.stopped, transcript.step = parser.stopped, last
 }
 
 // aiTaskReader는 바뀐 대화 기록만 다시 읽는다. 실시간 화면은 1초마다 모든 기록을 본다.
@@ -690,12 +709,18 @@ type aiProjectDir struct {
 	sessions []string
 }
 
-func newAITaskReader() *aiTaskReader {
-	reader := &aiTaskReader{transcripts: map[string]*aiTranscript{}}
-	if path, err := aiEventsPath(); err == nil {
-		reader.hooks = &aiEventTail{path: path}
+// newAITaskReader는 hooks를 세션 목록과 함께 쓸 수 있다. 같은 goroutine에서 차례로 읽을 때만 함께 쓴다. nil이면 hook을 보지 않는다.
+func newAITaskReader(hooks *aiEventTail) *aiTaskReader {
+	return &aiTaskReader{transcripts: map[string]*aiTranscript{}, hooks: hooks}
+}
+
+// newAIEventTail은 기록 DB 옆의 이벤트 파일을 읽는다. 경로를 정하지 못하면 nil이다.
+func newAIEventTail() *aiEventTail {
+	path, err := aiEventsPath()
+	if err != nil {
+		return nil
 	}
-	return reader
+	return &aiEventTail{path: path}
 }
 
 func (reader *aiTaskReader) read(path string, stat os.FileInfo) *aiTranscript {
@@ -776,7 +801,7 @@ func (reader *aiTaskReader) endedSessions(now time.Time) map[string]bool {
 	if reader.hooks == nil || reader.hooks.read() != nil {
 		return ended
 	}
-	for _, session := range foldAIHookEvents(reader.hooks.events) {
+	for _, session := range reader.hooks.sessions() {
 		if session.Tool != "claude" {
 			continue
 		}
@@ -944,7 +969,7 @@ func (reader *aiTaskReader) list(claudeDir string, now time.Time) ([]aiTask, err
 		entry.session.Transcript, entry.session.Step = file.path, transcript.step
 		// AskUserQuestion의 답을 기다리는 본 대화는 일하는 중이 아니다. 사용자를 기다리는 세션은 edc ai sessions가 보인다.
 		asking := transcript.step != nil && transcript.step.Kind == "tool" && transcript.step.Tool == "AskUserQuestion"
-		entry.working = !transcript.stopped && !asking && now.Sub(transcript.modified) <= aiAgentStale
+		entry.working = !transcript.stopped() && !asking && now.Sub(transcript.modified) <= aiAgentStale
 		for _, task := range runningAIShells(transcript, file.path, "", id, 1, entry.session.Cwd) {
 			entry.shells = append(entry.shells, task)
 		}
@@ -998,7 +1023,7 @@ func (reader *aiTaskReader) list(claudeDir string, now time.Time) ([]aiTask, err
 				shells = append(shells, task)
 			}
 		}
-		running := !transcript.stopped || len(shells) > 0
+		running := !transcript.stopped() || len(shells) > 0
 		// 강제로 멈춘 agent는 마지막 응답이 도구 호출이어도 killed 알림이 온다. 알림 뒤에 기록이 늘었으면 다시 시작한 것이다.
 		if task := launched[agent.ID]; task != nil && (task.status == "killed" || task.status == "failed") && !transcript.modified.After(task.ended) && len(shells) == 0 {
 			running = false
@@ -1325,7 +1350,7 @@ func runAIAgents(args []string) int {
 	if len(positional) == 1 {
 		return runAIAgentLog(writer, claudeDir, positional[0], follow, *jsonPath != "")
 	}
-	reader := newAITaskReader()
+	reader := newAITaskReader(newAIEventTail())
 	for sample := range max(*count, 1) {
 		if sample > 0 {
 			time.Sleep(aiScanInterval)
@@ -1600,7 +1625,7 @@ func (log *aiTaskLog) shellEnd(reader *aiTaskReader, claudeDir string, now time.
 // agent와 세션은 멈췄다 다시 시작할 수 있어 끝내지 않는다. JSON이면 활동 하나를 한 줄로 쓴다.
 func runAIAgentLog(writer io.Writer, claudeDir, query string, follow, jsonOutput bool) int {
 	now := time.Now()
-	reader := newAITaskReader()
+	reader := newAITaskReader(newAIEventTail())
 	matches := findAITasks(reader, claudeDir, query, now)
 	switch len(matches) {
 	case 0:

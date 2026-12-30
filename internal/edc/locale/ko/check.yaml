@@ -87,6 +87,8 @@ check:
     recent: "최근 24시간 안에 오류로 멈춘 container %d개: %s"
     attention: "손볼 일이 있는 container %d개: %s"
     ok: "container %d개, 실패 없음"
+  load:
+    usage: "load %.2f %.2f %.2f · core %d개 (core당 %.1f)"
   filehandles:
     unlimited: "파일 핸들 %d개 사용 중, 시스템 한도 없음"
     unknown: "파일 핸들 한도를 읽지 못했습니다"

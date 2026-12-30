@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,6 +89,8 @@ type aiActivityCache struct {
 	seen   map[string]aiSeenMessage
 	tokens aiUsage
 	points []aiTokenPoint
+	// lines는 Claude 기록의 끝 aiActivityTail에 시작하는 대화 줄이다.
+	lines []aiClaudeActivityLine
 }
 
 // aiActivityReader는 대화 기록이 바뀌었을 때만 다시 읽는다.
@@ -107,12 +110,15 @@ func (reader aiActivityReader) read(tool, path string) (aiActivity, bool, aiSess
 	}
 	cached.size, cached.modified = stat.Size(), stat.ModTime()
 	previous := cached.info
-	cached.activity, cached.ok, cached.info = readAITranscriptActivity(tool, path, stat.Size())
-	keepAISessionInfo(&cached.info, previous)
 	if tool == "claude" {
-		readAIClaudeTokens(path, cached)
+		readAIClaudeLines(path, cached)
+		cached.info = aiSessionInfo{}
+		cached.activity, cached.ok = foldAIClaudeActivity(cached.lines, &cached.info)
 		cached.info.Tokens, cached.info.points = cached.tokens, cached.points
+	} else {
+		cached.activity, cached.ok, cached.info = readAICodexTranscriptActivity(path, stat.Size())
 	}
+	keepAISessionInfo(&cached.info, previous)
 	return cached.activity, cached.ok, cached.info
 }
 
@@ -134,14 +140,23 @@ func keepAISessionInfo(info *aiSessionInfo, previous aiSessionInfo) {
 	}
 }
 
-// readAIClaudeTokens는 읽은 위치부터 끝난 줄의 token을 더한다. 처음에는 파일 전체를 읽는다.
-func readAIClaudeTokens(path string, cached *aiActivityCache) {
+// readAIClaudeLines는 읽은 위치부터 끝난 줄의 token을 더하고, 끝부분의 줄은 활동을 고르려고 해석해 둔다. 처음에는 파일 전체를 읽는다.
+func readAIClaudeLines(path string, cached *aiActivityCache) {
+	start, tail := cached.offset, cached.size-aiActivityTail
 	cached.offset, _ = readAITranscriptLines(path, cached.offset, func(line []byte) {
 		if at, usage, ok := aiClaudeUsageDelta(line, cached.seen); ok {
 			cached.tokens.add(usage)
 			cached.points = append(cached.points, aiTokenPoint{at: at, total: cached.tokens.total()})
 		}
+		if start >= tail {
+			if parsed, ok := parseAIClaudeActivityLine(line); ok {
+				parsed.start = start
+				cached.lines = append(cached.lines, parsed)
+			}
+		}
+		start += int64(len(line))
 	})
+	cached.lines = slices.DeleteFunc(cached.lines, func(line aiClaudeActivityLine) bool { return line.start < tail })
 }
 
 // aiTokenRate는 최근 aiRateWindow의 분당 token과, 그 값이 세션 평균보다 빠른지 돌려준다.
@@ -184,7 +199,7 @@ func (reader aiActivityReader) annotate(sessions []aiSession, now time.Time) {
 	}
 }
 
-func readAITranscriptActivity(tool, path string, size int64) (aiActivity, bool, aiSessionInfo) {
+func readAICodexTranscriptActivity(path string, size int64) (aiActivity, bool, aiSessionInfo) {
 	var info aiSessionInfo
 	file, err := os.Open(path)
 	if err != nil {
@@ -208,13 +223,7 @@ func readAITranscriptActivity(tool, path string, size int64) (aiActivity, bool, 
 			data = data[cut+1:]
 		}
 	}
-	var activity aiActivity
-	var ok bool
-	if tool == "codex" {
-		activity, ok = parseAICodexActivity(data, &info)
-	} else {
-		activity, ok = parseAIClaudeActivity(data, &info)
-	}
+	activity, ok := parseAICodexActivity(data, &info)
 	return activity, ok, info
 }
 
@@ -235,84 +244,137 @@ func aiClaudeResultText(raw json.RawMessage) string {
 	return builder.String()
 }
 
-// parseAIClaudeActivity는 마지막 활동을 고른다. 결과가 온 도구 호출은 끝난 것으로 표시한다.
-func parseAIClaudeActivity(data []byte, info *aiSessionInfo) (aiActivity, bool) {
+// aiClaudeActivityLine은 user나 assistant 줄 하나에서 활동과 세션 정보에 쓰는 값이다. 기록이 늘 때마다 끝부분을 다시 해석하지
+// 않도록 줄마다 남긴다. 도구 출력은 붙잡지 않는다.
+type aiClaudeActivityLine struct {
+	start               int64
+	branch, mode, model string
+	context             int64
+	last                aiUsage
+	// prompt면 턴이 시작된 줄이다. parts는 비어 있다.
+	prompt bool
+	parts  []aiClaudeActivityPart
+}
+
+// aiClaudeActivityPart는 응답 조각 하나다. 도구 결과는 activity.Kind가 비어 있고, 실패했으면 failed와 failure가 있다.
+type aiClaudeActivityPart struct {
+	activity aiActivity
+	toolID   string
+	failed   bool
+	failure  string
+}
+
+func parseAIClaudeActivityLine(line []byte) (aiClaudeActivityLine, bool) {
+	var parsed aiClaudeActivityLine
+	// api-request 계열은 user나 assistant 줄이 아니고 수 MB일 수 있다.
+	if bytes.HasPrefix(line, []byte(`{"type":"api-request`)) {
+		return parsed, false
+	}
+	var entry struct {
+		Type           string    `json:"type"`
+		Timestamp      time.Time `json:"timestamp"`
+		GitBranch      string    `json:"gitBranch"`
+		PermissionMode string    `json:"permissionMode"`
+		IsMeta         bool      `json:"isMeta"`
+		Message        struct {
+			Model   string          `json:"model"`
+			Content json.RawMessage `json:"content"`
+			Usage   *struct {
+				Input         int64 `json:"input_tokens"`
+				CacheCreation int64 `json:"cache_creation_input_tokens"`
+				CacheRead     int64 `json:"cache_read_input_tokens"`
+				Output        int64 `json:"output_tokens"`
+			} `json:"usage"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &entry) != nil || entry.Type != "assistant" && entry.Type != "user" {
+		return parsed, false
+	}
+	parsed.branch, parsed.mode = entry.GitBranch, entry.PermissionMode
+	// <synthetic>은 Claude Code가 API 없이 만든 응답이다. 모델과 컨텍스트가 없다.
+	if entry.Message.Model != "" && entry.Message.Model != "<synthetic>" {
+		parsed.model = entry.Message.Model
+		if usage := entry.Message.Usage; usage != nil {
+			parsed.context = usage.Input + usage.CacheCreation + usage.CacheRead
+			parsed.last = aiUsage{Requests: 1, Input: usage.Input + usage.CacheCreation, Output: usage.Output, Cache: usage.CacheRead}
+		}
+	}
+	// 문자열 content는 사용자가 친 프롬프트다. 도구 결과는 배열로 온다.
+	var prompt string
+	if entry.Type == "user" && !entry.IsMeta && json.Unmarshal(entry.Message.Content, &prompt) == nil {
+		parsed.prompt = true
+		return parsed, true
+	}
+	var parts []struct {
+		Type      string          `json:"type"`
+		ID        string          `json:"id"`
+		ToolUseID string          `json:"tool_use_id"`
+		Name      string          `json:"name"`
+		Input     json.RawMessage `json:"input"`
+		Text      string          `json:"text"`
+		IsError   bool            `json:"is_error"`
+		Content   json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(entry.Message.Content, &parts) != nil {
+		return parsed, true
+	}
+	for _, part := range parts {
+		switch {
+		case part.Type == "tool_use":
+			parsed.parts = append(parsed.parts, aiClaudeActivityPart{toolID: part.ID, activity: aiActivity{Kind: "tool", Text: aiHookToolDetail(part.Name, part.Input), At: entry.Timestamp}})
+		case part.Type == "tool_result":
+			result := aiClaudeActivityPart{toolID: part.ToolUseID, failed: part.IsError}
+			if part.IsError {
+				result.failure = aiHookClip(aiClaudeResultText(part.Content), false)
+			}
+			parsed.parts = append(parsed.parts, result)
+		case part.Type == "text" && entry.Type == "assistant" && strings.TrimSpace(part.Text) != "":
+			parsed.parts = append(parsed.parts, aiClaudeActivityPart{activity: aiActivity{Kind: "text", Text: aiHookClip(part.Text, true), At: entry.Timestamp}})
+		case part.Type == "thinking":
+			parsed.parts = append(parsed.parts, aiClaudeActivityPart{activity: aiActivity{Kind: "thinking", At: entry.Timestamp}})
+		}
+	}
+	return parsed, true
+}
+
+// foldAIClaudeActivity는 마지막 활동을 고른다. 결과가 온 도구 호출은 끝난 것으로 표시한다.
+func foldAIClaudeActivity(lines []aiClaudeActivityLine, info *aiSessionInfo) (aiActivity, bool) {
 	// 턴 시작을 만나기 전까지 센 값은 읽은 범위 안의 하한이다.
 	info.TurnPartial = true
 	var last aiActivity
 	found := false
 	pending := map[string]bool{}
-	for _, line := range bytes.Split(data, []byte{'\n'}) {
-		var entry struct {
-			Type           string    `json:"type"`
-			Timestamp      time.Time `json:"timestamp"`
-			GitBranch      string    `json:"gitBranch"`
-			PermissionMode string    `json:"permissionMode"`
-			IsMeta         bool      `json:"isMeta"`
-			Message        struct {
-				Model   string          `json:"model"`
-				Content json.RawMessage `json:"content"`
-				Usage   *struct {
-					Input         int64 `json:"input_tokens"`
-					CacheCreation int64 `json:"cache_creation_input_tokens"`
-					CacheRead     int64 `json:"cache_read_input_tokens"`
-					Output        int64 `json:"output_tokens"`
-				} `json:"usage"`
-			} `json:"message"`
+	for _, line := range lines {
+		if line.branch != "" {
+			info.Branch = line.branch
 		}
-		if json.Unmarshal(line, &entry) != nil || entry.Type != "assistant" && entry.Type != "user" {
-			continue
+		if line.mode != "" {
+			info.Mode = line.mode
 		}
-		if entry.GitBranch != "" {
-			info.Branch = entry.GitBranch
-		}
-		if entry.PermissionMode != "" {
-			info.Mode = entry.PermissionMode
-		}
-		// <synthetic>은 Claude Code가 API 없이 만든 응답이다. 모델과 컨텍스트가 없다.
-		if entry.Message.Model != "" && entry.Message.Model != "<synthetic>" {
-			info.Model = entry.Message.Model
-			if usage := entry.Message.Usage; usage != nil {
-				info.Context = usage.Input + usage.CacheCreation + usage.CacheRead
-				info.Last = aiUsage{Requests: 1, Input: usage.Input + usage.CacheCreation, Output: usage.Output, Cache: usage.CacheRead}
+		if line.model != "" {
+			info.Model = line.model
+			if line.last.Requests > 0 {
+				info.Context, info.Last = line.context, line.last
 			}
 		}
-		// 문자열 content는 사용자가 친 프롬프트다. 도구 결과는 배열로 온다.
-		var prompt string
-		if entry.Type == "user" && !entry.IsMeta && json.Unmarshal(entry.Message.Content, &prompt) == nil {
+		if line.prompt {
 			info.TurnTools, info.TurnFailed, info.LastError, info.TurnPartial = 0, 0, "", false
 			continue
 		}
-		var parts []struct {
-			Type      string          `json:"type"`
-			ID        string          `json:"id"`
-			ToolUseID string          `json:"tool_use_id"`
-			Name      string          `json:"name"`
-			Input     json.RawMessage `json:"input"`
-			Text      string          `json:"text"`
-			IsError   bool            `json:"is_error"`
-			Content   json.RawMessage `json:"content"`
-		}
-		if json.Unmarshal(entry.Message.Content, &parts) != nil {
-			continue
-		}
-		for _, part := range parts {
-			switch {
-			case part.Type == "tool_use":
-				pending[part.ID] = true
-				info.TurnTools++
-				last, found = aiActivity{Kind: "tool", Text: aiHookToolDetail(part.Name, part.Input), At: entry.Timestamp, Running: true}, true
-			case part.Type == "tool_result":
-				delete(pending, part.ToolUseID)
-				if part.IsError {
+		for _, part := range line.parts {
+			switch part.activity.Kind {
+			case "":
+				delete(pending, part.toolID)
+				if part.failed {
 					info.TurnFailed++
-					info.LastError = aiHookClip(aiClaudeResultText(part.Content), false)
+					info.LastError = part.failure
 				}
-			case part.Type == "text" && entry.Type == "assistant" && strings.TrimSpace(part.Text) != "":
-				last, found = aiActivity{Kind: "text", Text: aiHookClip(part.Text, true), At: entry.Timestamp}, true
-			case part.Type == "thinking":
-				last, found = aiActivity{Kind: "thinking", At: entry.Timestamp}, true
+				continue
+			case "tool":
+				pending[part.toolID] = true
+				info.TurnTools++
 			}
+			last, found = part.activity, true
 		}
 	}
 	// 병렬 호출 가운데 하나라도 결과가 없으면 아직 실행 중이다.

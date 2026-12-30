@@ -1,8 +1,11 @@
 package edc
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +13,16 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 )
+
+func parseAIClaudeActivity(data []byte, info *aiSessionInfo) (aiActivity, bool) {
+	var lines []aiClaudeActivityLine
+	for line := range bytes.Lines(data) {
+		if parsed, ok := parseAIClaudeActivityLine(line); ok {
+			lines = append(lines, parsed)
+		}
+	}
+	return foldAIClaudeActivity(lines, info)
+}
 
 func TestParseAIClaudeActivityFollowsTheLastStep(t *testing.T) {
 	use := `{"type":"assistant","timestamp":"2026-10-29T06:40:20Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo test"}}]}}`
@@ -128,7 +141,7 @@ func BenchmarkReadAIClaudeTokens(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		readAIClaudeTokens(path, &aiActivityCache{seen: map[string]aiSeenMessage{}})
+		readAIClaudeLines(path, &aiActivityCache{seen: map[string]aiSeenMessage{}})
 	}
 }
 
@@ -221,5 +234,34 @@ func TestAISessionContextEstimatesTheClaudeWindow(t *testing.T) {
 	line := aiSessionFit(head, strings.Repeat("긴 설명 ", 40), large, 140, true)
 	if width := liveWidth(line); width != 140 || !strings.HasSuffix(ansi.Strip(line), "722K 72%") {
 		t.Fatalf("fit width %d: %q", width, ansi.Strip(line))
+	}
+}
+
+// 새 줄만 해석한 결과는 줄마다 끝부분을 처음부터 읽은 결과와 같아야 한다. 끝 aiActivityTail 밖으로 밀린 줄은 두 쪽 모두 쓰지 않는다.
+func TestAIActivityReaderFollowsNewLinesLikeAFreshRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	live := aiActivityReader{}
+	big := strings.Repeat("x", int(aiActivityTail)/5)
+	testWrite(t, path, `{"type":"user","timestamp":"2026-10-29T06:40:00Z","gitBranch":"main","message":{"content":"prompt"}}`+"\n")
+	partial := false
+	for index := range 12 {
+		id := fmt.Sprint("t", index)
+		for _, line := range []string{
+			`{"type":"assistant","timestamp":"2026-10-29T06:40:01Z","requestId":"` + id + `","message":{"id":"` + id + `","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":2},"content":[{"type":"tool_use","id":"` + id + `","name":"Bash","input":{"command":"make ` + id + `"}}]}}`,
+			`{"type":"user","timestamp":"2026-10-29T06:40:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"` + id + `","is_error":true,"content":"` + big + `"}]}}`,
+		} {
+			appendAIFixture(t, path, line+"\n")
+			activity, ok, info := live.read("claude", path)
+			wantActivity, wantOK, wantInfo := aiActivityReader{}.read("claude", path)
+			// 브랜치는 끝부분에서 밀려도 앞서 읽은 값을 남긴다.
+			wantInfo.Branch = info.Branch
+			if ok != wantOK || activity != wantActivity || !reflect.DeepEqual(info, wantInfo) {
+				t.Fatalf("step %d\n got %+v %+v\nwant %+v %+v", index, activity, info, wantActivity, wantInfo)
+			}
+			partial = info.TurnPartial
+		}
+	}
+	if lines := live[path].lines; !partial || len(lines) > 12 {
+		t.Fatalf("partial = %v, kept %d lines", partial, len(lines))
 	}
 }

@@ -339,6 +339,7 @@ To read the recorded samples of a period, add `--since`, `--from`, or `--to` to 
 
 ```bash
 edc top --group web --since 6h
+edc top --group web --since 7d --step 6h
 edc top --group web --from 2026-12-08T00:00:00Z --to 2026-12-08T06:00:00Z --json -
 ```
 
@@ -356,7 +357,7 @@ edc top --group web --since 24h --step 1h
 
 The periods start at multiples of `--step` from 1970-01-01 00:00 UTC. If the step does not divide one day, such as `7m`, the periods do not start at midnight. The first period and the last period can be shorter, because `--from` and `--to` cut them. Thus, these periods can have fewer samples. `--step` must be 1s or more. The table shows one row for each host and period, in time order. The `START` column shows the start of the period in local time. A host that fails or has no periods gets one more row with its state and detail. With `--json`, edc writes one line for each period: `{"host", "state": "ok", "bucket"}`. The bucket has `start`, `count`, and `avg` and `max` for `cpu_pct`, `memory_pct`, `load1`, `disk_bytes_per_s`, and `net_bytes_per_s`. With `--step`, `--limit` counts periods.
 
-edc stops reading a host after 10000 samples. Use `--limit` to change this number. The samples of one time stay together, thus a host can give some more samples than the limit. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. Each host has its own `next`. To read the remaining samples of a host, run the command again with `--from` set to the `next` of that host.
+edc stops reading a host after 10000 samples. Use `--limit` to change this number. The samples of one time stay together, thus a host can give some more samples than the limit. If a host has more samples, its state is `truncated`, and its last JSON line has `next`. Each host has its own `next`. In the table, the average and the maximum of that host then cover only the samples before `next`. To see the whole period, use `--step`. To read the remaining samples of a host, run the command again with `--from` set to the `next` of that host.
 
 The exit code is 0 if each host is `ok` or `truncated`, and 1 if not. If you stop the command before all hosts end, the exit code is 1. A period adds these states:
 
@@ -846,7 +847,7 @@ A filter is a list of terms with spaces between them. A line must match all term
 
 Put quotes around text with a space to find it as one phrase, for example `"connection refused"`. Without quotes, each word is a term. Put quotes around a field value with a space too, for example `path:"/api/v3 icx_sendTransaction"`. Put `\` before `*`, `"`, `\`, or a space to use it as a letter, for example `path:/api/a\*b`. A filter that the panel adds uses these escapes, so it selects only the value in the panel. An unknown field name is text, so `10:00:01` finds a time. If `edc` cannot read the filter, the input stays open and shows the problem.
 
-If logrotate moves the file, `edc view` reads the rest of the old file. Then it marks the place and reads the new file from the start. If the file becomes smaller, or if the bytes it last read are no longer there because the file was rewritten in place, it reads the file from the start again.
+If logrotate moves the file, `edc view` reads the rest of the old file. If it cannot read the rest, it says so. Then it marks the place and reads the new file from the start. If the file becomes smaller, or if the bytes it last read are no longer there because the file was rewritten in place, it reads the file from the start again.
 
 If the output is not a terminal, or if `NO_COLOR` is set, `edc view` writes the bytes unchanged, like `cat`. `-n N` writes the last N lines. When the input is a pipe, it keeps at most 64 MB of one line; a longer line keeps its first part, and stderr says how many lines were cut. `-f` follows the file like `tail -F`. If you give `-f` without `-n`, it starts with the last 10 lines.
 

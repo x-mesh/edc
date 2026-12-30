@@ -125,6 +125,7 @@ func historyProcessTableLine(columns []historyTopColumn, samples []historyProces
 }
 
 func loadHistoryProcess(db *sql.DB, options historyOptions) ([]historyProcessSample, error) {
+	options.memoryMissing = !historyHasProcessMemoryColumn(db)
 	query, args := historyQuery("process", options)
 	rows, err := db.Query(query, args...)
 	if err != nil {
@@ -151,7 +152,7 @@ func loadHistoryProcess(db *sql.DB, options historyOptions) ([]historyProcessSam
 }
 
 func loadHistoryProcessSample(db *sql.DB, run string, sampleID int64) ([]historyProcessSample, error) {
-	rows, err := db.Query(`SELECT p.payload, s.payload FROM top_process_samples p JOIN top_samples s ON s.id=p.sample_id WHERE p.run_id=? AND p.sample_id=? ORDER BY p.id`, run, sampleID)
+	rows, err := db.Query("SELECT "+historyProcessJSON("p", !historyHasProcessMemoryColumn(db))+`, s.payload FROM top_process_samples p JOIN top_samples s ON s.id=p.sample_id WHERE p.run_id=? AND p.sample_id=? ORDER BY p.id`, run, sampleID)
 	if err != nil {
 		return nil, err
 	}

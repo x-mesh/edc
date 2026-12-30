@@ -18,8 +18,8 @@ const (
 )
 
 func runAIAgentsDashboard(claudeDir string) int {
-	model := aiAgentsModel{feed: &aiAgentsFeed{claudeDir: claudeDir, reader: newAITaskReader()}}
-	if _, err := tea.NewProgram(model, tea.WithInput(os.Stdin), tea.WithOutput(os.Stdout)).Run(); err != nil {
+	model := aiAgentsModel{feed: &aiAgentsFeed{claudeDir: claudeDir, reader: newAITaskReader(newAIEventTail())}}
+	if _, err := tea.NewProgram(model, tea.WithInput(os.Stdin), tea.WithOutput(os.Stdout), tea.WithFPS(topRenderFPS)).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

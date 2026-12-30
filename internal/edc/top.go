@@ -52,7 +52,7 @@ func runTop(args []string, version string) (code int) {
 	tokenFileValue := set.String("token-file", "", T("command.top.option.token_file"))
 	portValue := set.Int("port", topServeDefaultPort, T("command.top.option.port"))
 	caValue := set.String("ca", "", T("command.top.option.ca"))
-	sinceValue := durationFlag(set, "since", 0, T("command.top.option.since"))
+	sinceValue := ageFlag(set, "since", T("command.top.option.since"))
 	fromValue := set.String("from", "", T("command.top.option.from"))
 	toValue := set.String("to", "", T("command.top.option.to"))
 	limitValue := set.Int("limit", topGroupHistoryLimit, T("command.top.option.limit"))

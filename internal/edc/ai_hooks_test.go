@@ -198,29 +198,43 @@ func TestAIEventTailReadsOnlyNewLinesAndFollowsRotation(t *testing.T) {
 		return aiHookEvent{At: time.Unix(1, 0).UTC(), Tool: "claude", Event: name, Session: "a"}
 	}
 	tail := &aiEventTail{path: path}
-	if err := tail.read(); err != nil || len(tail.events) != 0 {
-		t.Fatalf("a missing file is empty: %v, %v", tail.events, err)
+	state := func() string {
+		session := tail.folded["claude/a"]
+		return string(session.State) + "/" + session.Reason
+	}
+	if err := tail.read(); err != nil || len(tail.folded) != 0 {
+		t.Fatalf("a missing file is empty: %v, %v", tail.folded, err)
 	}
 	if err := appendAIHookEvent(path, event("SessionStart")); err != nil {
 		t.Fatal(err)
 	}
 	appendAIFixture(t, path, `{"at":"1970-01-01T00:00:02Z","tool":"claude","event":"Stop","session":"a"`)
-	if err := tail.read(); err != nil || len(tail.events) != 1 {
-		t.Fatalf("a line without its newline must wait: %+v, %v", tail.events, err)
+	if err := tail.read(); err != nil || state() != "waiting/started" {
+		t.Fatalf("a line without its newline must wait: %s, %v", state(), err)
 	}
 	appendAIFixture(t, path, "}\n")
-	if err := tail.read(); err != nil || len(tail.events) != 2 || tail.events[1].Event != "Stop" {
-		t.Fatalf("the finished line must arrive once: %+v, %v", tail.events, err)
+	if err := tail.read(); err != nil || state() != "waiting/done" {
+		t.Fatalf("the finished line must arrive: %s, %v", state(), err)
 	}
 
+	other := event("Stop")
+	other.Session = "b"
+	if err := appendAIHookEvent(path, other); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(path, path+".1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := appendAIHookEvent(path, event("UserPromptSubmit")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tail.read(); err != nil || len(tail.events) != 3 || tail.events[2].Event != "UserPromptSubmit" {
-		t.Fatalf("after rotation both files must be read once: %+v, %v", tail.events, err)
+	if err := tail.read(); err != nil || state() != "working/" || len(tail.folded) != 2 {
+		t.Fatalf("after rotation both files must be read: %s, %+v, %v", state(), tail.folded, err)
+	}
+	// 화면은 받은 사본을 판정하며 고친다. 이어서 접을 원본은 그대로여야 한다.
+	tail.sessions()["claude/a"].set(aiStateEnded, "exited", "", time.Now())
+	if state() != "working/" {
+		t.Fatalf("a settled copy must not change the folded state: %s", state())
 	}
 }
 
@@ -228,7 +242,7 @@ func TestAISessionsModelAlertsOnlyOnNewRequests(t *testing.T) {
 	start := time.Now().Add(-time.Minute).UTC()
 	request := aiHookEvent{At: start, Tool: "codex", Event: "Stop", Session: "b", Kind: "question", Detail: "merge?"}
 	model := aiSessionsModel{tail: &aiEventTail{}, alerted: map[string]time.Time{}, now: time.Now()}
-	model.events = []aiHookEvent{request}
+	model.folded = foldAIHookEvents([]aiHookEvent{request})
 	if model.refresh() {
 		t.Fatal("requests that exist when the screen opens must not ring")
 	}
@@ -238,7 +252,7 @@ func TestAISessionsModelAlertsOnlyOnNewRequests(t *testing.T) {
 	}
 	later := request
 	later.At = start.Add(30 * time.Second)
-	model.events = append(model.events, later)
+	model.folded = foldAIHookEvents([]aiHookEvent{request, later})
 	if !model.refresh() {
 		t.Fatal("a new request must ring")
 	}

@@ -5,4 +5,5 @@ view:
   truncated_lines: "edc view: %d lines were longer than %s; only their first part was kept"
   reset:
     replaced: "edc view: %s was replaced; following the new file"
+    replaced_partial: "edc view: %s was replaced and the end of the old file could not be read; following the new file"
     truncated: "edc view: %s was truncated; reading from the start"

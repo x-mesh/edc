@@ -166,6 +166,12 @@ const fsWatchEventWait = 30 * time.Second
 
 func fsWatchWaitEvent(t *testing.T, source fsWatchSource, kind, path string) {
 	t.Helper()
+	fsWatchWaitEvents(t, source, fsWatchEvent{Event: kind, Path: path})
+}
+
+// fsWatchWaitEvents는 want가 순서와 관계없이 모두 올 때까지 기다린다.
+func fsWatchWaitEvents(t *testing.T, source fsWatchSource, want ...fsWatchEvent) {
+	t.Helper()
 	timer := time.NewTimer(fsWatchEventWait)
 	defer timer.Stop()
 	for {
@@ -174,13 +180,14 @@ func fsWatchWaitEvent(t *testing.T, source fsWatchSource, kind, path string) {
 			if !ok {
 				t.Fatal("event source closed")
 			}
-			if event.Event == kind && event.Path == path {
+			want = slices.DeleteFunc(want, func(wanted fsWatchEvent) bool { return event.Event == wanted.Event && event.Path == wanted.Path })
+			if len(want) == 0 {
 				return
 			}
 		case err := <-source.errors:
 			t.Fatalf("watch error: %v", err)
 		case <-timer.C:
-			t.Fatalf("missing %s %s", kind, path)
+			t.Fatalf("missing %s %s", want[0].Event, want[0].Path)
 		}
 	}
 }
@@ -266,7 +273,8 @@ func TestFSWatchNativeFileLifecycle(t *testing.T) {
 		if err := os.Rename(file, renamed); err != nil {
 			t.Fatal(err)
 		}
-		fsWatchWaitEvent(t, source, "rename", "text.txt")
+		// 새 이름의 create도 기다린다. FSEvents는 변경을 모아 보내므로, 그 전에 지우면 새 이름은 한 번도 확인되지 않아 remove가 나오지 않는다.
+		fsWatchWaitEvents(t, source, fsWatchEvent{Event: "rename", Path: "text.txt"}, fsWatchEvent{Event: "create", Path: "renamed.txt"})
 		if err := os.Remove(renamed); err != nil {
 			t.Fatal(err)
 		}
@@ -571,13 +579,13 @@ func TestFSWatchActionEnvironmentFailuresAndTimeout(t *testing.T) {
 	if record.Status != "failed" || record.ExitCode != nil {
 		t.Fatalf("start failure=%+v", record)
 	}
-	rule.Command = []string{"/bin/sh", "-c", `(sleep 0.2; printf bad > "$EDC_WATCH_ROOT/leaked.txt") & wait`}
+	rule.Command = []string{"/bin/sh", "-c", `(sleep 2; printf bad > "$EDC_WATCH_ROOT/leaked.txt") & wait`}
 	rule.timeout = 30 * time.Millisecond
 	record = executeFSWatchAction(context.Background(), rule, event, root)
 	if record.Status != "timeout" {
 		t.Fatalf("timeout=%+v", record)
 	}
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(2200 * time.Millisecond)
 	if _, err := os.Stat(filepath.Join(root, "leaked.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("timed-out descendant survived")
 	}

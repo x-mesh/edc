@@ -185,7 +185,10 @@ func TestTopServeInstallRefusesWithoutChanges(t *testing.T) {
 		{"line break", func(*topServeInstallHost, *topServeFakeHost, string) {}, []string{"--name", "a\nExecStartPre=/bin/sh"}, 2},
 		{"loose token", func(_ *topServeInstallHost, _ *topServeFakeHost, directory string) {
 			os.MkdirAll(filepath.Join(directory, "config"), 0o700)
-			os.WriteFile(filepath.Join(directory, "config", "top-serve.token"), []byte("loose-token-0123456789"), 0o644)
+			token := filepath.Join(directory, "config", "top-serve.token")
+			os.WriteFile(token, []byte("loose-token-0123456789"), 0o600)
+			// umask가 077이면 WriteFile에 0644를 주어도 0600이 된다.
+			os.Chmod(token, 0o644)
 		}, nil, 2},
 		{"extra argument", func(*topServeInstallHost, *topServeFakeHost, string) {}, []string{"now"}, 2},
 	}

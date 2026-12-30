@@ -847,7 +847,7 @@ A filter is a list of terms with spaces between them. A line must match all term
 
 Put quotes around text with a space to find it as one phrase, for example `"connection refused"`. Without quotes, each word is a term. Put quotes around a field value with a space too, for example `path:"/api/v3 icx_sendTransaction"`. Put `\` before `*`, `"`, `\`, or a space to use it as a letter, for example `path:/api/a\*b`. A filter that the panel adds uses these escapes, so it selects only the value in the panel. An unknown field name is text, so `10:00:01` finds a time. If `edc` cannot read the filter, the input stays open and shows the problem.
 
-If logrotate moves the file, `edc view` reads the rest of the old file. Then it marks the place and reads the new file from the start. If the file becomes smaller, or if the bytes it last read are no longer there because the file was rewritten in place, it reads the file from the start again.
+If logrotate moves the file, `edc view` reads the rest of the old file. If it cannot read the rest, it says so. Then it marks the place and reads the new file from the start. If the file becomes smaller, or if the bytes it last read are no longer there because the file was rewritten in place, it reads the file from the start again.
 
 If the output is not a terminal, or if `NO_COLOR` is set, `edc view` writes the bytes unchanged, like `cat`. `-n N` writes the last N lines. When the input is a pipe, it keeps at most 64 MB of one line; a longer line keeps its first part, and stderr says how many lines were cut. `-f` follows the file like `tail -F`. If you give `-f` without `-n`, it starts with the last 10 lines.
 

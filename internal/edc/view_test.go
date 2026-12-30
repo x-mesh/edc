@@ -250,6 +250,48 @@ func TestFollowViewFileFollowsRotationAndTruncation(t *testing.T) {
 	}
 }
 
+// 읽기를 마친 뒤 이름이 바뀌기 전에 덧붙은 줄도 새 파일로 넘어가기 전에 나와야 한다.
+func TestFollowViewFileReadsTheOldFileToTheEndBeforeItSwitches(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(path, []byte("one\ntwo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var got string
+	followViewFile(ctx, path, file, 4, func(event viewFollowEvent) bool {
+		if event.reset != "" {
+			got += "<" + event.reset + ">"
+		}
+		got += string(event.data)
+		if got == "two\n" {
+			old, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Error(err)
+				return false
+			}
+			defer old.Close()
+			if _, err := old.WriteString("three\n"); err != nil {
+				t.Error(err)
+			}
+			if err := os.Rename(path, path+".1"); err != nil {
+				t.Error(err)
+			}
+			if err := os.WriteFile(path, []byte("new\n"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		return !strings.HasSuffix(got, "new\n")
+	})
+	if got != "two\nthree\n<replaced>new\n" {
+		t.Fatalf("followed %q", got)
+	}
+}
+
 func viewHasField(fields []viewField, name, value string) bool {
 	for _, field := range fields {
 		if field.name == name && field.value == value {

@@ -5,4 +5,5 @@ view:
   truncated_lines: "edc view: %d 行が %s より長いため先頭部分だけを残しました"
   reset:
     replaced: "edc view: %s が置き換わったため、新しいファイルを追従します"
+    replaced_partial: "edc view: %s が置き換わりましたが、古いファイルの末尾を読めませんでした。新しいファイルを追従します"
     truncated: "edc view: %s が切り詰められたため、先頭から読みます"

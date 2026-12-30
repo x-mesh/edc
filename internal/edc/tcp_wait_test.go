@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,27 @@ func TestWaitTCPGivesUpWithTheLastCause(t *testing.T) {
 	}
 	if got := result.Metrics["attempts"].(int); got < 3 || got != attempts || !strings.Contains(result.Summary, "not connected · waited") {
 		t.Fatalf("attempts %d reported %d summary %q", got, attempts, result.Summary)
+	}
+}
+
+// lateDoneContext는 기한이 지나도 한동안 끝나지 않은 context다. 연결의 기한과 context의 기한은 서로 다른 timer라서 이 순서가 될 수 있다.
+type lateDoneContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (ctx lateDoneContext) Deadline() (time.Time, bool) { return ctx.deadline, true }
+
+// 기한이 끊은 시도는 ctx가 아직 끝나지 않았어도 원인으로 쓰지 않는다.
+func TestWaitTCPKeepsTheCauseWhenTheDialTimerFiresFirst(t *testing.T) {
+	address := tcpWaitFreeAddress(t)
+	parent, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ctx := lateDoneContext{parent, time.Now().Add(250 * time.Millisecond)}
+	var causes []string
+	result := waitTCP(ctx, address, time.Second, 100*time.Millisecond, func(_ int, row Result) { causes = append(causes, tcpWaitCause(row)) })
+	if result.Status != StatusFail || result.Error == nil || result.Error.Kind != "connection_refused" || result.Metrics["attempts"].(int) != len(causes) || slices.Contains(causes, "timeout") {
+		t.Fatalf("result %+v causes %v", result, causes)
 	}
 }
 

@@ -104,16 +104,20 @@ func TestTopGroupStepMatchesSamples(t *testing.T) {
 	}
 }
 
-// 재지 못한 지표는 column이 NULL이어도 sample에는 payload의 값이 나간다. 구간 값도 그 값을 써야 두 응답이 맞는다.
+// 재지 못한 disk와 network 지표는 column이 NULL이고 sample에는 0으로 나간다. 구간 값도 0으로 세야 두 응답이 맞는다.
 func TestTopServeStepReadsUnmeasuredMetricsLikeSamples(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.db")
 	base := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
 	recording := topServeTestRecording(t, path, 10*time.Second, time.Second, time.Hour, 0)
+	snapshot := func(index int) resourceSnapshot {
+		total := uint64(1000 * (index + 1) * (index + 1))
+		return resourceSnapshot{TakenAt: base.Add(time.Duration(index-1) * time.Second), CPUTotal: total, CPUUser: total / 4,
+			DiskRead: total, DiskWrite: 2 * total, NetInterfaces: []netInterfaceCounters{{Name: "eth0", BytesIn: 3 * total, BytesOut: total}}}
+	}
 	for index := range 4 {
-		sample := historyFixtureSample(1, 30, topProcess{PID: 1})
-		sample.Time, sample.Processes = base.Add(time.Duration(index)*time.Second), nil
-		sample.DiskRead, sample.NetIn = float64(index+1), float64(10*index)
-		sample.DiskValid, sample.NetworkValid = index%2 == 0, index%2 == 1
+		previous, current := snapshot(index), snapshot(index+1)
+		current.DiskMissing, current.NetMissing = index%2 == 1, index%2 == 0
+		sample := newHistoryTopSample(hostDetails{}, previous, current, calculateRate(previous, current), "")
 		if err := recording.recorder.Record(sample); err != nil {
 			t.Fatal(err)
 		}
@@ -126,9 +130,9 @@ func TestTopServeStepReadsUnmeasuredMetricsLikeSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var empty int
-	if err := db.QueryRow("SELECT count(*) FROM top_samples WHERE disk_read_bytes_per_s IS NULL OR net_in_bytes_per_s IS NULL").Scan(&empty); err != nil || empty != 4 {
-		t.Fatalf("rows with an empty column = %d, %v", empty, err)
+	var disk, network int
+	if err := db.QueryRow("SELECT count(*) FILTER (WHERE disk_read_bytes_per_s IS NULL AND net_in_bytes_per_s > 0), count(*) FILTER (WHERE net_in_bytes_per_s IS NULL AND disk_read_bytes_per_s > 0) FROM top_samples").Scan(&disk, &network); err != nil || disk != 2 || network != 2 {
+		t.Fatalf("rows without disk = %d, without network = %d, %v", disk, network, err)
 	}
 	history := &topServeHistory{db: db, name: "a"}
 	query := topServeHistoryQuery{from: base, to: base.Add(time.Minute), limit: 10}
@@ -163,7 +167,7 @@ func TestTopServeStepUsesTheMetricsIndex(t *testing.T) {
 		}
 		plan = append(plan, detail)
 	}
-	if text := strings.Join(plan, "\n"); !strings.Contains(text, "top_time_metrics") || strings.Contains(text, "TEMP B-TREE") {
+	if text := strings.Join(plan, "\n"); !strings.Contains(text, "COVERING INDEX top_time_metrics") || strings.Contains(text, "TEMP B-TREE") {
 		t.Fatalf("plan:\n%s", text)
 	}
 }

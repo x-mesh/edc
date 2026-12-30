@@ -70,7 +70,7 @@ topgroup:
     idle: "%s 동안 sample이 오지 않았습니다"
     no_history: "serve가 /v1/history에 답하지 않습니다. -w 없이 실행 중이거나 이전 판입니다"
     truncated: "제한 %d건에서 멈췄습니다. --from %s로 이어 읽습니다"
-    truncated_samples: "앞의 %d건만 집계한 값입니다. --step 1h로 전체 기간을 보거나 --from %s로 이어 읽습니다"
+    truncated_samples: "앞의 %d건만 집계한 값입니다. --step %dh로 전체 기간을 보거나 --from %s로 이어 읽습니다"
     stalled: "다음 page 시각이 앞으로 가지 않았습니다"
     step_unsupported: "serve가 --step을 모르는 이전 판입니다"
   error:

@@ -180,12 +180,15 @@ func waitTCP(ctx context.Context, address string, attemptTimeout, interval time.
 			attempted(attempt, result)
 			return tcpWaitResult(result, started, attempt)
 		}
-		if ctx.Err() != nil && attempt > 1 {
+		// 연결의 기한과 ctx의 기한은 서로 다른 timer라, 기한이 끊은 시도가 ctx보다 먼저 돌아올 수 있다. 그래서 시각도 본다.
+		deadline, limited := ctx.Deadline()
+		ended := ctx.Err() != nil || limited && !time.Now().Before(deadline)
+		if ended && attempt > 1 {
 			return tcpWaitResult(last, started, attempt-1)
 		}
 		attempted(attempt, result)
 		last = result
-		if ctx.Err() != nil {
+		if ended {
 			return tcpWaitResult(last, started, attempt)
 		}
 		select {

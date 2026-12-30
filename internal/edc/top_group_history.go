@@ -230,14 +230,26 @@ func (client topGroupClient) history(ctx context.Context, target topGroupTarget,
 		cursor = *next
 		if count >= window.limit {
 			at := cursor.UTC()
-			detail := "topgroup.detail.truncated"
-			if window.step == 0 {
-				detail = "topgroup.detail.truncated_samples"
+			detail := T("topgroup.detail.truncated", window.limit, at.Format(time.RFC3339Nano))
+			if step := topGroupHistoryStepHours(window); window.step == 0 && step > 0 {
+				detail = T("topgroup.detail.truncated_samples", window.limit, step, at.Format(time.RFC3339Nano))
 			}
-			return topGroupHistoryLine{Host: target.name, State: topGroupStateTruncated,
-				Detail: T(detail, window.limit, at.Format(time.RFC3339Nano)), Next: &at}, nil
+			return topGroupHistoryLine{Host: target.name, State: topGroupStateTruncated, Detail: detail, Next: &at}, nil
 		}
 	}
+}
+
+// topGroupHistoryStepHours는 window 전체가 limit개 이하의 구간에 들어가는 가장 짧은 --step을 시간 단위로 준다. --step에서는 limit이 구간 수를
+// 세므로, 더 짧은 step을 권하면 다시 truncated가 된다. 구간은 UTC 기준 step 배수에서 시작한다. 맞는 step이 없으면 0이다.
+func topGroupHistoryStepHours(window topGroupHistoryWindow) int64 {
+	hour := time.Hour.Nanoseconds()
+	first, last := window.from.UnixNano()/hour, (window.to.UnixNano()-1)/hour
+	for _, step := range []int64{1, 2, 3, 6, 12, 24, 48, 96, 168, 336, 672} {
+		if last/step-first/step < int64(window.limit) {
+			return step
+		}
+	}
+	return 0
 }
 
 type topGroupHistoryStat struct {

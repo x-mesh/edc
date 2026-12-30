@@ -259,6 +259,32 @@ func TestAIHistoryRecordCodexCallForms(t *testing.T) {
 	}
 }
 
+// 필드 하나의 타입이 달라 aiJSONReader가 줄이나 payload를 거부해도, encoding/json으로 다시 읽어 나머지 필드를 남긴다.
+func TestAIHistoryRecordCodexKeepsFieldsBesideAMismatch(t *testing.T) {
+	path := writeAIHistoryFixture(t,
+		codexLine("2026-12-01T00:00:00Z", "session_meta", `{"originator":7,"id":"c1","cwd":"/work"}`),
+		`{"timestamp":7,"type":"event_msg","payload":{"type":"task_started"}}`,
+		codexLine("2026-12-01T00:00:01Z", "event_msg", `{"id":[1],"type":"user_message","message":"do it"}`),
+		codexLine("2026-12-01T00:00:02Z", "response_item", `{"input":{"x":1},"type":"custom_tool_call","name":"exec","call_id":"a"}`),
+		codexLine("2026-12-01T00:00:04Z", "response_item", `{"name":false,"type":"custom_tool_call_output","call_id":"a","output":"ok"}`),
+		codexLine("2026-12-01T00:00:05Z", "response_item", `"text"`),
+		`{"timestamp":"2026-12-01T00:00:06Z","type":"event_msg","payload":{"type":"task_started"}`,
+	)
+	record, err := parseAIHistoryRecord("codex", path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.ID != "c1" || record.Cwd != "/work" || record.Originator != "" || record.Lines != 7 || record.Unknown != 1 {
+		t.Fatalf("record %+v", record)
+	}
+	if len(record.Turns) != 1 || record.Turns[0].Prompt != "do it" || len(record.Turns[0].Steps) != 1 || len(record.Turns[0].Steps[0].Calls) != 1 {
+		t.Fatalf("turns %+v", record.Turns)
+	}
+	if call := record.Turns[0].Steps[0].Calls[0]; call.Tool != "exec" || !call.Done || call.Ended.Sub(call.Started) != 2*time.Second {
+		t.Fatalf("call %+v", call)
+	}
+}
+
 func TestAIHistoryRecordCodexRunOfThreeCalls(t *testing.T) {
 	call := func(ts, id string) string {
 		return codexLine(ts, "response_item", `{"type":"custom_tool_call","name":"exec","input":"ls","call_id":"`+id+`"}`)

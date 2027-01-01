@@ -182,22 +182,22 @@ _edc() {
         top)
           if [[ $words[2] == setup ]] && (( CURRENT > 2 )); then return 1; fi
           if [[ $words[2] == serve ]] && (( CURRENT > 3 )) && [[ $words[3] == uninstall ]]; then
-            _arguments '(-n --dry-run)'{-n,--dry-run}'[바꾸지 않고 계획만 출력]' '--yes[확인 생략]'
+            _arguments '1:subcommand:(setup serve)' '2:action:' '(-n --dry-run)'{-n,--dry-run}'[바꾸지 않고 계획만 출력]' '--yes[확인 생략]'
             return
           fi
           if [[ $words[2] == serve ]] && (( CURRENT > 3 )) && [[ $words[3] == install ]]; then
-            _arguments '(-n --dry-run)'{-n,--dry-run}'[바꾸지 않고 계획만 출력]' '--yes[확인 생략]' '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록 경로]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
+            _arguments '1:subcommand:(setup serve)' '2:action:' '--group[설치할 inventory group]:group:_edc_remote_groups' '--host[--group에서 고를 host]:hosts' '--inventory[inventory 파일]:path:_files' '(-n --dry-run)'{-n,--dry-run}'[바꾸지 않고 계획만 출력]' '--yes[확인 생략]' '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록 경로]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
             return
           fi
           if [[ $words[2] == serve ]] && (( CURRENT == 3 )) && [[ $PREFIX != -* ]]; then
-            _arguments '1::subcommand:(install uninstall)'
+            _arguments '1:subcommand:(setup serve)' '2::action:(install uninstall)'
             return
           fi
           if [[ $words[2] == serve ]] && (( CURRENT > 2 )); then
-            _arguments '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
+            _arguments '1:subcommand:(setup serve)' '--listen[수신 주소]:address' '--token-file[토큰 파일, 권한 0600]:path:_files' '--name[sample에 쓸 host 이름]:name' '--interval[sampling interval]:duration' '--tls-cert[TLS 인증서]:path:_files' '--tls-key[TLS 개인 키]:path:_files' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--record-interval[기록할 sample 간격]:duration' '--record-top[순위별로 기록할 process 수]:count' '--retain[serve가 기록한 run 보존 기간]:age'
             return
           fi
-          _arguments '1::subcommand:(setup serve)' '--group[inventory group의 top serve를 읽음]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '--token-file[토큰 파일]:path:_files' '--port[top serve port]:port' '--ca[serve 인증서 CA PEM]:path:_files' '--since[--group 기록을 읽을 최근 기간]:duration' '--from[--group 기록 시작 RFC3339]:time' '--to[--group 기록 끝 RFC3339]:time' '--limit[호스트마다 읽을 최대 표본 수]:count' '--step[--group 기록을 묶을 구간 길이]:duration' '--local[serve 없이 이 머신 행 추가]' '--interval[sampling interval]:duration' '--count[출력 row 수]:count' '--auto-record[이상 감지 시 기록]' '--retain[이력 보존 기간]:age' '--top[표시할 process 수]:count' '--sort[process 정렬]:order:(cpu mem)' '--full[전체 명령줄]' '--interactive[NO_COLOR에서도 터미널 대시보드]' '--no-header[header 생략]' '--process[process filter]:filter' '--split=-[박스 화면, =all은 전체]::views:(all none cpu mem disk net psi)' '--interface[net 값에 더할 interface]:interfaces:(all physical)' '--view[처음 보기]:view:(all cpu memory disk network pressure split)' '--panels[표 아래 패널]:panels:(none cpu mem disk net psi ai events)' '--columns[all 보기 열 그룹, +는 자세히]:columns:(all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+)' '(-d --detail)'{-d,--detail}'[eBPF details]' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--json[sample당 한 줄 JSON 출력 경로]:path:_files'
+          _arguments '1::subcommand:(setup serve)' '--group[inventory group의 top serve를 읽음]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '--token-file[토큰 파일]:path:_files' '--port[top serve port]:port' '--ca[serve 인증서 CA PEM]:path:_files' '--since[--group 기록을 읽을 최근 기간]:duration' '--from[--group 기록 시작 RFC3339]:time' '--to[--group 기록 끝 RFC3339]:time' '--limit[호스트마다 읽을 최대 표본 수]:count' '--step[--group 기록을 묶을 구간 길이]:duration' '--local[serve 없이 이 머신 행 추가]' '--interval[sampling interval]:duration' '--count[출력 row 수]:count' '--auto-record[이상 감지 시 기록]' '--retain[이력 보존 기간]:age' '--top[표시할 process 수]:count' '--sort[process 정렬]:order:(cpu mem)' '--full[전체 명령줄]' '--interactive[NO_COLOR에서도 터미널 대시보드]' '--no-header[header 생략]' '--process[process filter]:filter' '--split=-[박스 화면, =all은 전체]::views:(all none cpu mem disk net psi)' '--interface[net 값에 더할 interface]:interfaces:(all physical)' '--view[처음 보기]:view:(all cpu memory disk network pressure split)' '--panels[표 아래 패널]:panels:(none cpu mem disk net psi ai events)' '--columns[all 보기 열 그룹, +는 자세히]:columns:(all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+)' '(-d --detail --ebpf)'{-d,--detail,--ebpf}'[eBPF details]' '(-w --write)'{-w,--write}'[SQLite 기록, 경로 생략 시 기본 DB]::path:_files' '--json[sample당 한 줄 JSON 출력 경로]:path:_files'
           ;;
         history)
           local -a history_time history_run history_json history_limit history_metrics history_process
@@ -222,7 +222,7 @@ _edc() {
           ;;
         watch)
           if [[ $words[2] == fs ]]; then
-            _arguments '1:subcommand:(http fs)' '(-r --recursive)'{-r,--recursive}'[하위 디렉터리 감시]' '--event[파일 이벤트]:events:(create modify remove rename)' '--match[감시 루트 기준 glob]:glob' '--exec[실행할 shell command]:command' '--rules[YAML rule 파일]:path:_files' '--exclude[제외 glob]:glob' '--debounce[이벤트 묶음 시간]:duration' '--timeout[action 제한 시간]:duration' '--duration[감시 시간]:duration' '--json[JSONL 출력 경로]:path:_files' '--dry-run[action 미실행]' '--smart[한 변경을 한 줄로 합치고 시끄러운 디렉터리를 알림]' '--no-smart[이벤트를 모두 출력]' '2:directory:_files -/'
+            _arguments '1:subcommand:(http fs)' '(-r --recursive)'{-r,--recursive}'[하위 디렉터리 감시]' '--event[파일 이벤트]:events:(create modify remove rename)' '--match[감시 루트 기준 glob]:glob' '--exec[실행할 shell command]:command' '--rules[YAML rule 파일]:path:_files' '--exclude[제외 glob]:glob' '--debounce[이벤트 묶음 시간]:duration' '--timeout[action 제한 시간]:duration' '--duration[감시 시간]:duration' '--json[JSONL 출력 경로]:path:_files' '--dry-run[action 미실행]' '--smart[한 변경을 한 줄로 합치고 시끄러운 디렉터리를 알림]' '--no-smart[이벤트를 모두 출력]' '--driver[감시 방식]:driver:(auto fanotify inotify)' '--no-default-exclude[기본 제외 목록을 쓰지 않음]' '2:directory:_files -/'
           else
             _arguments $common '(-i --interval)'{-i,--interval}'[sample 간격(초)]:seconds' '--duration[관측 시간]:duration' '--expect-status[기대 HTTP status]:code' '1:subcommand:(http fs)' '2:host or URL:_hosts'
           fi
@@ -237,13 +237,13 @@ _edc() {
           _arguments $common '--resolver[비교할 DNS 서버]:IP' '1:subcommand:(lookup compare config)' '2:host:_hosts'
           ;;
         tcp)
-          _arguments $common '--identify[연결 뒤 프로토콜 판별]' '--debug[과정과 탐침 송수신 해석]' '--diagnose[이벤트 추적과 함께 반복 시도]' {-c,--count}'[시도 횟수]:count' {-i,--interval}'[시도 간격, -c 없으면 Ctrl-C까지 반복]:duration' '-t[--timeout과 같음]:duration' '--peer[함께 tcp expect를 실행할 ssh host]:host:_hosts' '--from[expect: 출발 주소나 대역]:address' '--duration[expect: 기다릴 시간]:duration' '--until[expect: 멈출 때]:until:(syn handshake)' '--stop-after[expect: 연결 시도 N개 뒤 멈춤]:count' '--listen[expect: 임시 listener 열기]' '--ports[scan: 확인할 port와 범위]:ports' '--parallel[scan: 동시 연결 수]:count' '1:subcommand:(check expect scan)' '2:host\:port, port, or host'
+          _arguments $common '--identify[연결 뒤 프로토콜 판별]' '--debug[과정과 탐침 송수신 해석]' '-vv[--debug와 같음]' '-vvv[--debug=raw와 같음]' '(-w --wait)'{-w,--wait}'[연결될 때까지 대기, 제한은 =5m처럼]' '--diagnose[이벤트 추적과 함께 반복 시도]' {-c,--count}'[시도 횟수]:count' {-i,--interval}'[시도 간격, -c 없으면 Ctrl-C까지 반복]:duration' '-t[--timeout과 같음]:duration' '--peer[함께 tcp expect를 실행할 ssh host]:host:_hosts' '--from[expect: 출발 주소나 대역]:address' '--duration[expect: 기다릴 시간]:duration' '--until[expect: 멈출 때]:until:(syn handshake)' '--stop-after[expect: 연결 시도 N개 뒤 멈춤]:count' '--listen[expect: 임시 listener 열기]' '--ports[scan: 확인할 port와 범위]:ports' '--parallel[scan: 동시 연결 수]:count' '1:subcommand:(check expect scan)' '2:host\:port, port, or host'
           ;;
         tls)
           _arguments $common '--min-days[인증서 남은 일수 하한, 미만이면 fail]:days' '1:subcommand:(check)' '2:host\:port'
           ;;
         http)
-          _arguments $common '--expect-status[기대 HTTP status code]:code' '1:subcommand:(check)' '2:URL'
+          _arguments $common '--expect-status[기대 HTTP status code]:code' '*'{-H,--header}'[요청 header 추가]:header' '--body[마지막 응답 본문 저장, stdout은 -]:path:_files' '1:subcommand:(check)' '2:URL'
           ;;
         net)
           _arguments $common '--max[mtu: 시도할 가장 큰 packet 크기]:bytes' '1:subcommand:(interfaces route ping trace mtu)' '2:host:_hosts'
@@ -251,7 +251,7 @@ _edc() {
         route)
           case $words[2] in
             switch)
-              _arguments \
+              _arguments $common '1:subcommand:(check switch status rollback)' \
                 '--to[전환할 출구 이름]:name:_edc_route_exits' \
                 '--seconds[롤백 유예(초), 10-900]:seconds' \
                 '--exits[exits.yaml 경로]:path:_files' \
@@ -260,10 +260,10 @@ _edc() {
                 '(-n --dry-run)'{-n,--dry-run}'[아무것도 바꾸지 않고 계획만 출력]'
               ;;
             rollback)
-              _arguments '--state[route 상태 파일 경로]:path:_files'
+              _arguments $common '1:subcommand:(check switch status rollback)' '--state[route 상태 파일 경로]:path:_files'
               ;;
             check|status)
-              _arguments $common
+              _arguments $common '1:subcommand:(check switch status rollback)'
               ;;
             *)
               _arguments '1:subcommand:(check switch status rollback)'
@@ -273,13 +273,13 @@ _edc() {
         change)
           case $words[2] in
             apply)
-              _arguments '--kind[change adapter]:kind:(authorized-keys iptables)' '--path[authorized_keys path]:path:_files' '--content-file[new authorized_keys file]:path:_files' '--rules-file[iptables-save rules file]:path:_files' '--seconds[rollback grace in seconds]:seconds' '--yes[confirm after apply]' $common
+              _arguments '1:subcommand:(apply status confirm rollback)' '--kind[change adapter]:kind:(authorized-keys iptables)' '--path[authorized_keys path]:path:_files' '--content-file[new authorized_keys file]:path:_files' '--rules-file[iptables-save rules file]:path:_files' '--seconds[rollback grace in seconds]:seconds' '--yes[confirm after apply]' $common
               ;;
             confirm|rollback)
-              _arguments '--state[change state file]:path:_files' $common
+              _arguments '1:subcommand:(apply status confirm rollback)' '--state[change state file]:path:_files' $common
               ;;
             status)
-              _arguments $common
+              _arguments $common '1:subcommand:(apply status confirm rollback)'
               ;;
             *)
               _arguments '1:subcommand:(apply status confirm rollback)'
@@ -304,7 +304,41 @@ _edc() {
           ;;
         listen)
           # listen의 -v는 evidence를 펼치지 않고 열을 늘린다. 공용 설명을 빼고 이 명령의 것을 쓴다.
-          _arguments ${common:#*verbose*} '(-b --browse -B --no-browse)'{-b,--browse}'[소켓 목록 탐색; r로 새로고침]' '(-B --no-browse -b --browse)'{-B,--no-browse}'[한 번 출력 후 종료]' '--tcp[TCP socket만 봅니다]' '(-u --udp)'{-u,--udp}'[바인드된 UDP socket만 봅니다]' '--unix[unix domain socket만 봅니다]' '--all[TCP와 UDP, unix domain socket을 모두 봅니다]' '--watch[포트 변화 관측]' '(-i --interval)'{-i,--interval}'[관측 간격(초)]:seconds' '--duration[관측 시간]:duration' '(-v --verbose)'{-v,--verbose}'[계정과 descriptor, 큐 열을 함께 엽니다]'
+          _arguments ${common:#*verbose*} '(-b --browse -B --no-browse)'{-b,--browse}'[소켓 목록 탐색; r로 새로고침]' '(-B --no-browse -b --browse)'{-B,--no-browse}'[한 번 출력 후 종료]' '--tcp[TCP socket만 봅니다]' '(-u --udp)'{-u,--udp}'[바인드된 UDP socket만 봅니다]' '--unix[unix domain socket만 봅니다]' '--all[TCP와 UDP, unix domain socket을 모두 봅니다]' '--full[행마다 작업 디렉터리와 명령줄 표시]' '--watch[포트 변화 관측]' '(-i --interval)'{-i,--interval}'[관측 간격(초)]:seconds' '--duration[관측 시간]:duration' '(-v --verbose)'{-v,--verbose}'[계정과 descriptor, 큐 열을 함께 엽니다]'
+          ;;
+        audit)
+          _arguments $common
+          ;;
+        check)
+          _arguments $common '--routine[실행할 점검 루틴]:routine' '--group[호스트마다 실행할 inventory group]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '--notify[결과를 webhook으로 전송]' '1::routine'
+          ;;
+        events)
+          _arguments $common '--since[읽을 기간]:duration'
+          ;;
+        clean)
+          # clean의 -v는 evidence를 펼치지 않고 모든 후보를 보인다.
+          _arguments ${common:#*verbose*} '--progress[진행 상황을 stderr에 출력]' '(-w --workers)'{-w,--workers}'[병렬 작업 수]:count' '*--project[빌드 폴더를 찾을 루트]:path:_files -/' '--group[호스트마다 실행할 inventory group]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '(-v --verbose)'{-v,--verbose}'[모든 후보와 정리 명령 표시]'
+          ;;
+        where)
+          _arguments $common '--provider[측정할 사업자]:provider:(all aws gcp)' '--count[지역마다 측정할 횟수]:count'
+          ;;
+        svc)
+          _arguments $common '--all[실행 중이 아닌 service도 포함]' '1::unit'
+          ;;
+        proc)
+          _arguments $common '1:pid or name'
+          ;;
+        jobs)
+          _arguments $common '--notify[결과를 webhook으로 전송]'
+          ;;
+        ctr)
+          _arguments $common '--all[정상 종료된 container도 포함]' '--collector-image[상세 조회에 쓸 로컬 collector image]:image' '1::container'
+          ;;
+        alias)
+          _arguments '1::shell:(zsh bash)' '--plain[guard 없이 alias 줄만 출력]'
+          ;;
+        update)
+          _arguments '--check[새 버전이 있는지만 확인]' '--yes[확인 생략]' '--timeout[실행 제한 시간]:duration'
           ;;
         changes)
           # changes의 -v는 evidence를 펼치지 않고 표의 모든 줄을 보인다.
@@ -321,10 +355,16 @@ _edc() {
           local trace_command=$words[2]
           local -a words=("${words[@]:1}")
           local CURRENT=$((CURRENT-1))
-          local -a trace_common trace_detail
+          local -a trace_common trace_detail trace_flow trace_mac_tls trace_mac_keylog
           trace_common=('--duration[trace 시간]:duration' '--process[process filter]:process' '--container[컨테이너]:container' '--json[JSON 저장 경로]:path:_files')
           trace_detail=('--raw[raw event JSONL 출력]' '(-d --detail)'{-d,--detail}'[자세히 보기]')
+          trace_flow=('--container[컨테이너]:container' '(-d --detail)'{-d,--detail}'[자세히 보기]')
+          if [[ $OSTYPE == darwin* ]]; then
+            trace_mac_tls=('--tls=-[OpenSSL 평문, =경로는 그 파일만]::path:_files')
+            trace_mac_keylog=('--tls-keylog[TLS key log 파일]:path:_files')
+          fi
           case $trace_command in
+            *,*) _arguments $trace_common '(-d --detail)'{-d,--detail}'[자세히 보기]' '--destination[destination filter]:host:port' '--yes[확인 생략]' ;;
             io) _arguments $trace_common $trace_detail '--slow[최소 지연]:duration' '--device[블록 장치]:device' '--group-by[그룹 기준]:group:(device process cgroup event)' ;;
             sched) _arguments $trace_common $trace_detail '--slow[최소 지연]:duration' '--group-by[그룹 기준]:group:(process cgroup event)' ;;
             exec) _arguments $trace_common $trace_detail '--signal[시그널 필터]:signal' '--group-by[그룹 기준]:group:(process parent cgroup event)' ;;
@@ -335,16 +375,16 @@ _edc() {
             lock) _arguments $trace_common '--kind[잠금 종류]:kind:(kernel futex)' ;;
             drop) _arguments $trace_common $trace_detail '--reason[드롭 사유]:reason' '--group-by[그룹 기준]:group' '--destination[destination filter]:host:port' '--live[실시간 event 출력]' '--yes[확인 생략]' ;;
             socket) _arguments $trace_common $trace_detail '--payload=-[message 출력]::mode:(all)' '--group-by[그룹 기준]:group' '--destination[destination filter]:host:port' '--live[실시간 event 출력]' '--yes[확인 생략]' '1:socket path:_files' ;;
-            tcp|udp) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '(-d --detail)'{-d,--detail}'[연결별 상세 요약]' '--yes[확인 생략]' ;;
-            dns) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target process event)' '--process[process filter]:process' '--destination[DNS server filter]:host:port' '--side[DNS 관측 쪽]:side:(client server)' '--yes[확인 생략]' ;;
-            http) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event path)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--payload=-[message 출력, =all은 전체]::mode:(all)' '--show-secrets[가린 header 값 출력]' '--stats-only[그룹 통계만, event 보관 안 함]' '--tls=-[OpenSSL HTTPS 평문, =경로는 그 파일만]::path:_files' '--port[HTTP 서버 port]:port' '--yes[확인 생략]' ;;
-            mysql) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--show-secrets[SQL 문자열 출력]' '--port[MySQL 서버 port]:port' '--yes[확인 생략]' ;;
-            clickhouse) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--slow[느린 질의만, 예: 250ms]:duration' '--show-secrets[SQL 문자열 출력]' '--port[ClickHouse native port]:port' '--http-port[ClickHouse HTTP port]:port' '--yes[확인 생략]' ;;
-            postgres) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--slow[느린 요청만, 예: 250ms]:duration' '--show-secrets[SQL 문자열 출력]' '--port[PostgreSQL 서버 port]:port' '--yes[확인 생략]' ;;
-            redis) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--slow[느린 명령만, 예: 250ms]:duration' '--show-secrets[인자와 값 preview 출력]' '--port[Redis 서버 port]:port' '--yes[확인 생략]' ;;
+            tcp|udp) _arguments '--duration[trace 시간]:duration' '--container[컨테이너]:container' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '(-d --detail)'{-d,--detail}'[연결별 상세 요약]' '--yes[확인 생략]' ;;
+            dns) _arguments '--duration[trace 시간]:duration' $trace_flow '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target process event)' '--process[process filter]:process' '--destination[DNS server filter]:host:port' '--side[DNS 관측 쪽]:side:(client server)' '--yes[확인 생략]' ;;
+            http) _arguments '--duration[trace 시간]:duration' $trace_flow $trace_mac_keylog '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event path)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--payload=-[message 출력, =all은 전체]::mode:(all)' '--show-secrets[가린 header 값 출력]' '--stats-only[그룹 통계만, event 보관 안 함]' '--tls=-[OpenSSL HTTPS 평문, =경로는 그 파일만]::path:_files' '--port[HTTP 서버 port]:port' '--yes[확인 생략]' ;;
+            mysql) _arguments '--duration[trace 시간]:duration' $trace_flow $trace_mac_tls '--slow[느린 질의만, 예: 250ms]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--show-secrets[SQL 문자열 출력]' '--port[MySQL 서버 port]:port' '--yes[확인 생략]' ;;
+            clickhouse) _arguments '--duration[trace 시간]:duration' $trace_flow '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--slow[느린 질의만, 예: 250ms]:duration' '--show-secrets[SQL 문자열 출력]' '--port[ClickHouse native port]:port' '--http-port[ClickHouse HTTP port]:port' '--yes[확인 생략]' ;;
+            postgres) _arguments '--duration[trace 시간]:duration' $trace_flow '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--slow[느린 요청만, 예: 250ms]:duration' '--show-secrets[SQL 문자열 출력]' '--port[PostgreSQL 서버 port]:port' '--yes[확인 생략]' ;;
+            redis) _arguments '--duration[trace 시간]:duration' $trace_flow $trace_mac_tls '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target port process event)' '--process[process filter]:process' '--destination[destination filter]:host:port' '--side[관측 쪽]:side:(client server)' '--slow[느린 명령만, 예: 250ms]:duration' '--show-secrets[인자와 값 preview 출력]' '--port[Redis 서버 port]:port' '--yes[확인 생략]' ;;
             why) _arguments '--duration[trace 시간]:duration' '--process[process filter]:process' '--port[요청을 받은 서버 port]:port' '--with[함께 기록할 DB trace]:database:(mysql postgres redis)' '--out[기록 디렉터리]:directory:_directories' ;;
             show) _arguments '--group-by[그룹 기준]:group' '--process[process filter]:process' '--destination[destination filter]:host:port' '--json[JSON 저장 경로]:path:_files' '(-d --detail)'{-d,--detail}'[자세히 보기]' '*:trace recording:_files' ;;
-            arp|ndp) _arguments '--duration[trace 시간]:duration' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target event)' '--destination[IP filter]:ip' ;;
+            arp|ndp) _arguments '--duration[trace 시간]:duration' '--process[process filter]:process' '(-d --detail)'{-d,--detail}'[자세히 보기]' '--json[JSON 저장 경로]:path:_files' '--raw[raw event JSONL 출력]' '--live[실시간 event 출력]' '--group-by[그룹 기준]:group:(source target event)' '--destination[IP filter]:ip' ;;
           esac
           ;;
         log)
@@ -375,7 +415,7 @@ _edc() {
             '1:group:_edc_remote_groups'
           ;;
         view)
-          _arguments '-n[마지막 N줄]:count' '(-f -F)'{-f,-F}'[pipe에서 tail -F처럼 따라가기]' '1:file:_files'
+          _arguments '--stats[입력 전체의 통계만 출력]' '-n[마지막 N줄]:count' '(-f -F)'{-f,-F}'[pipe에서 tail -F처럼 따라가기]' '1:file:_files'
           ;;
         cat)
           _arguments '-n[줄 번호]' '-r[하위 디렉터리 포함]' '--hidden[숨김 파일 포함]' '--no-ignore[.gitignore 무시]' '--mask[값 가리기]' '--as[형식 지정]:format:(dotenv json yaml toml ini text go python bash javascript typescript sql markdown diff)' '(-p --pager)'{-p,--pager}'[pager로 보기]' '*:path:_files'
@@ -429,13 +469,13 @@ _edc() {
         ai)
           case $words[2] in
             sessions)
-              _arguments '--needs[입력이 필요하거나 실패한 세션만]' '--all[종료된 세션도 포함]' '--bell[입력 요청 때 터미널 벨]' '--count[2초마다 출력할 표본 수]:count' '--json[JSON 출력 경로, stdout은 -]:path:_files'
+              _arguments '1:subcommand:(sessions agents hooks statusline history)' '--needs[입력이 필요하거나 실패한 세션만]' '--all[종료된 세션도 포함]' '--bell[입력 요청 때 터미널 벨]' '--count[2초마다 출력할 표본 수]:count' '--json[JSON 출력 경로, stdout은 -]:path:_files'
               ;;
             agents)
               _arguments '(-f --follow)'{-f,--follow}'[새 활동을 계속 출력]' '--count[2초마다 출력할 표본 수]:count' '--json[JSON 출력 경로, stdout은 -]:path:_files' '2::agent, shell, or monitor:_edc_ai_tasks'
               ;;
             history)
-              _arguments '--since[세션 기간]:duration' '--project[프로젝트 이름]:name' '--tool[도구]:tool:(claude codex)' '--check[점검 근거]:check:(parallel waits failures events all)' '--turn[턴 번호]:turn' '--all[자동 실행과 시험 세션도 포함]' '--partial[끊긴 마지막 줄을 버림]' '--group[edc remote 그룹의 호스트에서 읽음]:group' '--inventory[인벤토리 파일]:path:_files' '--json[JSON 출력 경로, stdout은 -]:path:_files'
+              _arguments '1:subcommand:(sessions agents hooks statusline history)' '--since[세션 기간]:duration' '--project[프로젝트 이름]:name' '--tool[도구]:tool:(claude codex)' '--check[점검 근거]:check:(parallel waits failures events all)' '--turn[턴 번호]:turn' '--all[자동 실행과 시험 세션도 포함]' '--partial[끊긴 마지막 줄을 버림]' '--group[edc remote 그룹의 호스트에서 읽음]:group' '--inventory[인벤토리 파일]:path:_files' '--json[JSON 출력 경로, stdout은 -]:path:_files'
               ;;
             hooks|statusline)
               _arguments '2:action:(install uninstall)'
@@ -551,13 +591,13 @@ _edc() {
         --view) COMPREPLY=($(compgen -W "all cpu memory disk network pressure split" -- "$cur")); return ;;
         --panels) COMPREPLY=($(compgen -W "none cpu mem disk net psi ai events" -- "$cur")); return ;;
         --sort) COMPREPLY=($(compgen -W "cpu mem" -- "$cur")); return ;;
-        --count|--interval|--process|--retain|--top|--port|--listen|--name|--since|--from|--to|--limit|--step) COMPREPLY=(); return ;;
+        --count|--interval|--process|--retain|--top|--port|--listen|--name|--host|--since|--from|--to|--limit|--step) COMPREPLY=(); return ;;
         --columns) COMPREPLY=($(compgen -W "all net net+ cpu cpu+ mem mem+ disk disk+ psi psi+ ai ai+" -- "$cur")); return ;;
       esac
       if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then COMPREPLY=($(compgen -W "setup serve" -- "$cur")); return; fi
       if [[ ${COMP_WORDS[2]} == serve && $COMP_CWORD -eq 3 && $cur != -* ]]; then COMPREPLY=($(compgen -W "install uninstall" -- "$cur")); return; fi
       if [[ ${COMP_WORDS[2]} == serve && ${COMP_WORDS[3]} == uninstall ]]; then COMPREPLY=($(compgen -W "-n --dry-run --yes" -- "$cur")); return; fi
-      if [[ ${COMP_WORDS[2]} == serve && ${COMP_WORDS[3]} == install ]]; then COMPREPLY=($(compgen -W "-n --dry-run --yes --listen --token-file --name --interval --tls-cert --tls-key -w --write --record-interval --record-top --retain" -- "$cur")); return; fi
+      if [[ ${COMP_WORDS[2]} == serve && ${COMP_WORDS[3]} == install ]]; then COMPREPLY=($(compgen -W "-n --dry-run --yes --group --host --inventory --listen --token-file --name --interval --tls-cert --tls-key -w --write --record-interval --record-top --retain" -- "$cur")); return; fi
       if [[ ${COMP_WORDS[2]} == serve ]]; then COMPREPLY=($(compgen -W "--listen --token-file --name --interval --tls-cert --tls-key -w --write --record-interval --record-top --retain" -- "$cur")); return; fi
       COMPREPLY=($(compgen -W "--group --inventory --token-file --port --ca --since --from --to --limit --step --local --interactive --interval --count --auto-record --retain --top --sort --full --no-header --process --split --view --panels --columns --interface -d --detail --ebpf -w --write --json" -- "$cur")) ;;
     history)
@@ -593,10 +633,11 @@ _edc() {
       if [[ ${COMP_WORDS[2]} == fs ]]; then
         case "$prev" in
           --json|--rules) _edc_paths -f "$cur"; return ;;
+          --driver) COMPREPLY=($(compgen -W "auto fanotify inotify" -- "$cur")); return ;;
           --event) COMPREPLY=($(compgen -W "create modify remove rename" -- "$cur")); return ;;
           --exec|--match|--exclude|--debounce|--timeout|--duration) COMPREPLY=(); return ;;
         esac
-        if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-r --recursive --event --match --exec --rules --exclude --debounce --timeout --duration --json --dry-run --smart --no-smart" -- "$cur"))
+        if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-r --recursive --event --match --exec --rules --exclude --debounce --timeout --duration --json --dry-run --smart --no-smart --driver --no-default-exclude" -- "$cur"))
         else _edc_paths -d "$cur"; fi
       else COMPREPLY=($(compgen -W "$common -i --interval --duration --expect-status" -- "$cur")); fi ;;
 
@@ -605,11 +646,15 @@ _edc() {
     dns)
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "lookup compare config" -- "$cur")); else COMPREPLY=($(compgen -W "$common --resolver" -- "$cur")); fi ;;
     tcp)
-      if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "check expect scan" -- "$cur")); else COMPREPLY=($(compgen -W "$common --identify --debug --diagnose -c --count -i --interval -t --peer --from --duration --until --stop-after --listen --ports --parallel" -- "$cur")); fi ;;
+      if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "check expect scan" -- "$cur")); else COMPREPLY=($(compgen -W "$common -w --wait --identify --debug -vv -vvv --diagnose -c --count -i --interval -t --peer --from --duration --until --stop-after --listen --ports --parallel" -- "$cur")); fi ;;
     tls)
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "check" -- "$cur")); else COMPREPLY=($(compgen -W "$common --min-days" -- "$cur")); fi ;;
     http)
-      if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "check" -- "$cur")); else COMPREPLY=($(compgen -W "$common --expect-status" -- "$cur")); fi ;;
+      case "$prev" in
+        --body|--json) _edc_paths -f "$cur"; return ;;
+        -H|--header) COMPREPLY=(); return ;;
+      esac
+      if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "check" -- "$cur")); else COMPREPLY=($(compgen -W "$common --expect-status -H --header --body" -- "$cur")); fi ;;
     net)
       if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "interfaces route ping trace mtu" -- "$cur")); else COMPREPLY=($(compgen -W "$common --max" -- "$cur")); fi ;;
     route)
@@ -622,12 +667,12 @@ _edc() {
               --to) COMPREPLY=($(compgen -W "$(_edc_route_exit_names)" -- "$cur")); return ;;
               --exits) _edc_paths -f "$cur"; return ;;
             esac
-            if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--to --seconds --exits --force --yes --dry-run" -- "$cur")); fi ;;
+            if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--to --seconds --exits --force --yes -n --dry-run $common" -- "$cur")); fi ;;
           rollback)
             case "$prev" in
               --state) _edc_paths -f "$cur"; return ;;
             esac
-            if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--state" -- "$cur")); fi ;;
+            if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "--state $common" -- "$cur")); fi ;;
           check|status)
             COMPREPLY=($(compgen -W "$common" -- "$cur")) ;;
         esac
@@ -636,8 +681,14 @@ _edc() {
       if [[ $COMP_CWORD -eq 2 ]]; then
         COMPREPLY=($(compgen -W "apply status confirm rollback" -- "$cur"))
       else
-        case "\${COMP_WORDS[2]}" in
-          apply) COMPREPLY=($(compgen -W "--kind --path --content-file --rules-file --seconds --yes $common" -- "$cur")) ;;
+        case "${COMP_WORDS[2]}" in
+          apply)
+            case "$prev" in
+              --path|--content-file|--rules-file|--json) _edc_paths -f "$cur"; return ;;
+              --kind) COMPREPLY=($(compgen -W "authorized-keys iptables" -- "$cur")); return ;;
+              --seconds|--timeout) COMPREPLY=(); return ;;
+            esac
+            COMPREPLY=($(compgen -W "--kind --path --content-file --rules-file --seconds --yes $common" -- "$cur")) ;;
           confirm|rollback)
             if [[ $prev == --state ]]; then _edc_paths -f "$cur"; else COMPREPLY=($(compgen -W "--state $common" -- "$cur")); fi ;;
           status) COMPREPLY=($(compgen -W "$common" -- "$cur")) ;;
@@ -648,13 +699,33 @@ _edc() {
         COMPREPLY=($(compgen -W "check grow detach" -- "$cur"))
       elif [[ $cur == -* ]]; then
         case "${COMP_WORDS[2]}" in
-          grow|detach) COMPREPLY=($(compgen -W "--dry-run --yes $common" -- "$cur")) ;;
+          grow|detach) COMPREPLY=($(compgen -W "-n --dry-run --yes $common" -- "$cur")) ;;
           *) COMPREPLY=($(compgen -W "$common" -- "$cur")) ;;
         esac
       else
         _edc_paths -d "$cur"
       fi ;;
-    listen) COMPREPLY=($(compgen -W "$common -b --browse -B --no-browse --tcp --udp --unix --all --watch -i --interval --duration" -- "$cur")) ;;
+    listen) COMPREPLY=($(compgen -W "$common -b --browse -B --no-browse --tcp -u --udp --unix --all --full --watch -i --interval --duration" -- "$cur")) ;;
+    audit|check|clean|ctr|events|jobs|proc|svc|where)
+      case "$prev" in
+        --json|--inventory) _edc_paths -f "$cur"; return ;;
+        --project) _edc_paths -d "$cur"; return ;;
+        --group) COMPREPLY=($(compgen -W "$(edc completion groups 2>/dev/null)" -- "$cur")); return ;;
+        --provider) COMPREPLY=($(compgen -W "all aws gcp" -- "$cur")); return ;;
+        --timeout|--routine|--workers|-w|--since|--count|--collector-image) COMPREPLY=(); return ;;
+      esac
+      local host_flags="$common"
+      case "$command" in
+        check) host_flags+=" --routine --group --inventory --notify" ;;
+        clean) host_flags+=" --progress -w --workers --project --group --inventory" ;;
+        ctr) host_flags+=" --all --collector-image" ;;
+        events) host_flags+=" --since" ;;
+        jobs) host_flags+=" --notify" ;;
+        svc) host_flags+=" --all" ;;
+        where) host_flags+=" --provider --count" ;;
+      esac
+      COMPREPLY=($(compgen -W "$host_flags" -- "$cur")) ;;
+    alias) COMPREPLY=($(compgen -W "zsh bash --plain" -- "$cur")) ;;
     changes) COMPREPLY=($(compgen -W "$common --since" -- "$cur")) ;;
     quality) COMPREPLY=($(compgen -W "$common --server" -- "$cur")) ;;
     capture) COMPREPLY=($(compgen -W "--mode --interface --duration --count --filter --output --yes" -- "$cur")) ;;
@@ -668,7 +739,7 @@ _edc() {
       case "$trace_command" in
         tcp|udp) trace_flags="$trace_network" ;;
         dns) trace_flags="$trace_network --side"; [[ $OSTYPE == darwin* ]] && trace_flags+=" --interface" ;;
-        arp|ndp) trace_flags="--duration --json --raw --live --group-by --destination" ;;
+        arp|ndp) trace_flags="--duration --process --json --raw --live --group-by --destination -d --detail" ;;
         http) trace_flags="$trace_network --side --payload --payload=all --show-secrets --stats-only --tls --port"; [[ $OSTYPE == darwin* ]] && trace_flags+=" --tls-keylog" ;;
         mysql|redis) trace_flags="$trace_database"; [[ $OSTYPE == darwin* ]] && trace_flags+=" --tls" ;;
         postgres) trace_flags="$trace_database" ;;
@@ -744,7 +815,7 @@ _edc() {
         COMPREPLY=($(compgen -W "$(edc completion groups 2>/dev/null)" -- "$cur"))
       fi ;;
     view)
-      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-n -f -F" -- "$cur"))
+      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W "-n -f -F --stats" -- "$cur"))
       elif [[ $prev != -n ]]; then _edc_paths -f "$cur"; fi ;;
     cat)
       if [[ $prev == --as ]]; then COMPREPLY=($(compgen -W "dotenv json yaml toml ini text go python bash javascript typescript sql markdown diff" -- "$cur"))
@@ -815,7 +886,7 @@ _edc() {
         -m|--limit) COMPREPLY=(); return ;;
         --provider) COMPREPLY=($(compgen -W "tavily exa both" -- "$cur")); return ;;
       esac
-      if [[ $COMP_CWORD -eq 2 ]]; then COMPREPLY=($(compgen -W "index model" -- "$cur"))
+      if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then COMPREPLY=($(compgen -W "index model" -- "$cur"))
       elif [[ $COMP_CWORD -eq 3 && ${COMP_WORDS[2]} == index ]]; then COMPREPLY=($(compgen -W "init status files clear" -- "$cur"))
       elif [[ $COMP_CWORD -eq 3 && ${COMP_WORDS[2]} == model ]]; then COMPREPLY=($(compgen -W "clear" -- "$cur"))
       elif [[ ${COMP_WORDS[2]} == model ]]; then COMPREPLY=()

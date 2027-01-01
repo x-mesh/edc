@@ -57,6 +57,11 @@ func parityOtherPlatform(words []string, name string) bool {
 		(name == "tls-keylog" || name == "tls" && (words[1] == "mysql" || words[1] == "redis"))
 }
 
+// parityHiddenAlias는 도움말에 없는 다른 이름이다. 짧은 이름만 알리므로 자동 완성도 제안하지 않는다.
+func parityHiddenAlias(words []string, name string) bool {
+	return words[0] == "grep" && name == "regex" || words[0] == "pack" && name == "verbose"
+}
+
 // parityAccepted는 명령을 모르는 option과 함께 불러, parser가 등록한 option을 읽는다. parser가 그 option에서 멈추므로 명령은
 // 실행되지 않는다. sites에는 flag 집합을 만든 소스 위치를 남긴다.
 func parityAccepted(t *testing.T, command parityCommand, sites map[string]bool) []string {
@@ -91,7 +96,7 @@ func parityAccepted(t *testing.T, command parityCommand, sites map[string]bool) 
 			}
 		}
 		set.VisitAll(func(option *flag.Flag) {
-			if documented(option) && !parityOtherPlatform(command.words, option.Name) {
+			if documented(option) && !parityOtherPlatform(command.words, option.Name) && !parityHiddenAlias(command.words, option.Name) {
 				names[parityOptionName(option.Name)] = true
 			}
 		})

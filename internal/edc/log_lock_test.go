@@ -2,6 +2,7 @@ package edc
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -230,6 +231,25 @@ func TestLogLockKeepsOneWaiterBesideAStoppedRun(t *testing.T) {
 	if result := next("the waiting run"); result.code != 0 || !result.ran || result.stderr != "" {
 		t.Fatalf("the waiting run: %+v", result)
 	}
+}
+
+// stderr가 막힌 실행이 대기 lock을 쥐고 있으면 그동안 기다리는 실행이 대기 lock을 독점하지 못한다.
+func TestLogLockSkipMessageDoesNotHoldTheWaitLock(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "job.lock")
+	defer logLockTestHold(t, lock).Close()
+	reader, writer := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		acquireLogRunLock(logOptions{lock: lock, noOverlap: true, command: []string{"true"}}, writer, nil, false)
+	}()
+	// 첫 바이트만 읽으면 실행은 나머지를 쓰느라 멈춰 있다.
+	if _, err := reader.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	logLockTestHold(t, lock+logLockWaitSuffix).Close()
+	reader.Close()
+	<-done
 }
 
 func TestLogLockIsFreeBesideAPassingRun(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 // Two more lock files stand beside a run lock. Only a run that is going to wait locks the seat, so a cron line
 // whose job outlasts the interval keeps at most one run and one waiter, never a queue. The waiter also holds the
 // wait lock exclusively, and every other run shares that lock while it tries the run lock, so a new run does not
-// take the run lock ahead of the waiter.
+// take the run lock ahead of the waiter. Only while a stopped run keeps its share can a new run go first.
 const (
 	logLockSeatSuffix = ".next"
 	logLockWaitSuffix = ".wait"

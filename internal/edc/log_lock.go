@@ -9,11 +9,14 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 )
 
-// logLockWaitSuffix names the second lock file beside a run lock. Only the run that holds it may wait,
-// so a cron line whose job outlasts the interval keeps at most one run and one waiter, never a queue.
+// logLockWaitSuffix names the second lock file beside a run lock. Only the run that holds it exclusively may
+// wait, so a cron line whose job outlasts the interval keeps at most one run and one waiter, never a queue.
 const logLockWaitSuffix = ".wait"
+
+const logLockWaitRetry = 5 * time.Millisecond
 
 var logLockNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
@@ -72,19 +75,23 @@ func acquireLogRunLock(options logOptions, stderr io.Writer, signals <-chan os.S
 	if err != nil {
 		return fail(options.lock, err)
 	}
-	// Every run takes the wait lock before the run lock. A run that finds a waiter skips, so it cannot take the
-	// run lock in the moment between a release and the waiter's next try.
+	// Every run shares the wait lock before it tries the run lock. A run that finds a waiter skips, so it cannot
+	// take the run lock in the moment between a release and the waiter's next try. Sharing keeps a run that only
+	// tries the run lock from looking like a waiter.
 	wait, err := openLogLockFile(path + logLockWaitSuffix)
 	if err != nil {
 		return fail(path+logLockWaitSuffix, err)
 	}
 	defer wait.Close()
-	if queued, err := tryLockLogFile(wait); err != nil || !queued {
+	queueFull := func() (*os.File, int, bool) {
+		fmt.Fprintln(stderr, T("cli.log.lock_queue_full", path))
+		return nil, 0, true
+	}
+	if shared, err := tryShareLogFile(wait); err != nil || !shared {
 		if err != nil {
 			return fail(path+logLockWaitSuffix, err)
 		}
-		fmt.Fprintln(stderr, T("cli.log.lock_queue_full", path))
-		return nil, 0, true
+		return queueFull()
 	}
 	run, err := openLogLockFile(path)
 	if err != nil {
@@ -102,10 +109,23 @@ func acquireLogRunLock(options logOptions, stderr io.Writer, signals <-chan os.S
 		fmt.Fprintln(stderr, T("cli.log.lock_skipped", path))
 		return nil, 0, true
 	}
+	queued, interrupted, err := becomeLogLockWaiter(wait, signals)
+	if err != nil {
+		run.Close()
+		return fail(path+logLockWaitSuffix, err)
+	}
+	if interrupted != nil {
+		run.Close()
+		return nil, signalExitCode(interrupted), true
+	}
+	if !queued {
+		run.Close()
+		return queueFull()
+	}
 	if terminal {
 		fmt.Fprintln(stderr, T("cli.log.lock_waiting", path))
 	}
-	interrupted, err := lockLogFile(run, signals)
+	interrupted, err = lockLogFile(run, signals)
 	if err != nil {
 		run.Close()
 		return fail(path, err)
@@ -115,4 +135,24 @@ func acquireLogRunLock(options logOptions, stderr io.Writer, signals <-chan os.S
 		return nil, signalExitCode(interrupted), true
 	}
 	return run, 0, false
+}
+
+// becomeLogLockWaiter takes the wait lock exclusively, or returns false when another run already waits. A failed
+// exclusive try can also come from runs that share the lock for a moment, and only a waiter refuses a shared try.
+func becomeLogLockWaiter(wait *os.File, signals <-chan os.Signal) (bool, os.Signal, error) {
+	for {
+		if held, err := tryLockLogFile(wait); err != nil || held {
+			return held, nil, err
+		}
+		if shared, err := tryShareLogFile(wait); err != nil || !shared {
+			return false, nil, err
+		}
+		// Two runs that both kept their share here would block each other forever.
+		unlockLogFile(wait)
+		select {
+		case received := <-signals:
+			return false, received, nil
+		case <-time.After(logLockWaitRetry):
+		}
+	}
 }

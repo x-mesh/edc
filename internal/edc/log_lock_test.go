@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -114,6 +115,100 @@ func TestLogLockWaitsAndAThirdRunSkips(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "third")); err == nil {
 		t.Fatal("the third run started its command")
+	}
+}
+
+// logLockTestPass는 lock을 시도하고 지나가는 다른 실행처럼 대기 lock을 공유로 잡는다.
+func logLockTestPass(t *testing.T, lock string) *os.File {
+	t.Helper()
+	file, err := openLogLockFile(lock + logLockWaitSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// 기다리지 않고 지나가는 실행을 기다리는 실행으로 보면, 기다려야 할 실행이 명령을 돌리지 않고 종료 코드 0으로 끝난다.
+func TestLogLockWaitsBesideAPassingRun(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "job.lock")
+	marker := filepath.Join(dir, "ran")
+	holder := logLockTestHold(t, lock)
+	defer holder.Close()
+	passing := logLockTestPass(t, lock)
+	defer passing.Close()
+	type outcome struct {
+		code   int
+		stderr string
+	}
+	waiter := make(chan outcome, 1)
+	go func() {
+		code, stderr := logLockTestRun(t, dir, "--lock", lock, "--", "touch", marker)
+		waiter <- outcome{code, stderr}
+	}()
+	select {
+	case result := <-waiter:
+		t.Fatalf("the run did not wait: %+v", result)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// 지나가던 실행이 끝나면 이 실행이 대기 자리를 잡아, 다음 실행은 건너뛴다.
+	passing.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		code, stderr := logLockTestRun(t, dir, "--lock", lock, "--no-overlap", "--", "touch", filepath.Join(dir, "third"))
+		if code != 0 {
+			t.Fatalf("third run: code %d stderr %q", code, stderr)
+		}
+		if strings.Contains(stderr, "one more is waiting") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the run never took the waiting place: %q", stderr)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	holder.Close()
+	select {
+	case result := <-waiter:
+		if result.code != 0 || result.stderr != "" {
+			t.Fatalf("waiter: %+v", result)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiting run did not start after the release")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the waiting run did not run its command")
+	}
+}
+
+func TestLogLockIsFreeBesideAPassingRun(t *testing.T) {
+	for _, flags := range [][]string{nil, {"--no-overlap"}} {
+		dir := t.TempDir()
+		lock := filepath.Join(dir, "job.lock")
+		marker := filepath.Join(dir, "ran")
+		passing := logLockTestPass(t, lock)
+		code, stderr := logLockTestRun(t, dir, append(append([]string{"--lock", lock}, flags...), "--", "touch", marker)...)
+		passing.Close()
+		if _, err := os.Stat(marker); err != nil || code != 0 || stderr != "" {
+			t.Errorf("%v: code %d stderr %q, command ran: %v", flags, code, stderr, err == nil)
+		}
+	}
+}
+
+func TestLogLockSignalBesideAPassingRunExits(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "job.lock")
+	defer logLockTestHold(t, lock).Close()
+	defer logLockTestPass(t, lock).Close()
+	signals := make(chan os.Signal, 1)
+	signals <- syscall.SIGTERM
+	var stderr bytes.Buffer
+	run, code, done := acquireLogRunLock(logOptions{lock: lock, command: []string{"true"}}, &stderr, signals, false)
+	if run != nil || code != signalExitCode(syscall.SIGTERM) || !done {
+		t.Fatalf("run %v code %d done %v stderr %q", run, code, done, stderr.String())
 	}
 }
 

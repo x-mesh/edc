@@ -42,6 +42,10 @@ func parityCommands() []parityCommand {
 		commands = append(commands, parityCommand{words: strings.Fields(line)})
 	}
 	for _, name := range traceSubNames() {
+		// 다른 OS의 trace sched와 trace exec는 option을 읽기 전에 끝난다.
+		if runtime.GOOS != "linux" && (name == "sched" || name == "exec") {
+			continue
+		}
 		commands = append(commands, parityCommand{words: []string{"trace", name}})
 	}
 	return append(commands,
@@ -201,10 +205,10 @@ func parityBash(t *testing.T, queries []string) []map[string]bool {
 // parityZshDriver는 가상 터미널의 대화형 zsh에서 모든 질의를 완성한다. compadd를 감싸 화면 대신 후보 목록을 직접 받는다.
 const parityZshDriver = `
 zmodload zsh/zpty || exit 9
-zpty child "$1 -f -i"
-zpty -w child "source $2"
+zpty child "${(q)1} -f -i"
+zpty -w child "source ${(q)2}"
 integer tries=0
-while [[ ! -s $3 || "$(tail -n 1 $3)" != @end ]]; do
+while [[ ! -s $3 || "$(tail -n 1 "$3")" != @end ]]; do
   (( ++tries > 600 )) && exit 8
   while zpty -r -t child discard; do :; done
   sleep 0.05
@@ -217,6 +221,7 @@ func parityZsh(t *testing.T, zsh, root string, queries []string) []map[string]bo
 	t.Helper()
 	dir := parityStubDir(t)
 	completion, setup, driver, output := filepath.Join(dir, "completion.zsh"), filepath.Join(dir, "setup.zsh"), filepath.Join(dir, "driver.zsh"), filepath.Join(dir, "output")
+	quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" }
 	// root는 설치하지 않고 풀어 둔 zsh package다. 그때는 module과 함수의 경로를 알려 주어야 한다.
 	paths := ""
 	if root != "" {
@@ -224,7 +229,7 @@ func parityZsh(t *testing.T, zsh, root string, queries []string) []map[string]bo
 		if len(modules) != 1 {
 			t.Fatalf("harness: %d zsh module directories under %s", len(modules), root)
 		}
-		paths = fmt.Sprintf("module_path=(%s)\nfpath=(%s/usr/share/zsh/functions/**/*(N/))\n", modules[0], root)
+		paths = fmt.Sprintf("module_path=(%s)\nfpath=(%s/usr/share/zsh/functions/**/*(N/))\n", quote(modules[0]), quote(root))
 	}
 	var quoted []string
 	for _, query := range queries {
@@ -232,16 +237,16 @@ func parityZsh(t *testing.T, zsh, root string, queries []string) []map[string]bo
 	}
 	script := paths + `setopt no_beep
 autoload -Uz compinit && compinit -u -D
-source ` + completion + `
+source ` + quote(completion) + `
 compadd() {
   local -a offered
   builtin compadd -O offered "$@"
-  (( ${#offered} )) && print -rl -- $offered >> ` + output + `
+  (( ${#offered} )) && print -rl -- $offered >> ` + quote(output) + `
   builtin compadd "$@"
 }
 parity_complete() {
   _main_complete
-  [[ -n $compstate[insert] ]] || print -r -- '!blocked' >> ` + output + `
+  [[ -n $compstate[insert] ]] || print -r -- '!blocked' >> ` + quote(output) + `
   compstate[insert]=
   compstate[list]=
 }
@@ -250,16 +255,16 @@ parity_all() {
   local -a queries=(` + strings.Join(quoted, " ") + `)
   integer index
   for (( index = 1; index <= $#queries; index++ )); do
-    print -r -- "@$((index - 1))" >> ` + output + `
+    print -r -- "@$((index - 1))" >> ` + quote(output) + `
     BUFFER=$queries[index] CURSOR=$#BUFFER
     zle parity-complete
   done
-  print -r -- @end >> ` + output + `
+  print -r -- @end >> ` + quote(output) + `
   BUFFER=
 }
 zle -N parity-all parity_all
 bindkey '^T' parity-all
-parity_ready() { : > ` + setup + `.ready }
+parity_ready() { : > ` + quote(setup+".ready") + ` }
 zle -N zle-line-init parity_ready
 `
 	for path, text := range map[string]string{completion: renderCompletion(zshCompletion, zshCommandList()), setup: script, driver: paths + parityZshDriver} {

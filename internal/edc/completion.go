@@ -165,6 +165,7 @@ _edc() {
     '(-v --verbose)'{-v,--verbose}'[상세 evidence 출력]'
     '--redact[민감정보 redaction]'
   )
+  # 완성할 값이 없는 인자에도 {:}를 적는다. 동작을 비우면 zsh가 안내문만 띄우고 option을 입력하지 않는다.
   _arguments -C '1:command:->command' '*::arg:->args' && return
   case $state in
     command)
@@ -237,13 +238,13 @@ _edc() {
           _arguments $common '--resolver[비교할 DNS 서버]:IP' '1:subcommand:(lookup compare config)' '2:host:_hosts'
           ;;
         tcp)
-          _arguments $common '--identify[연결 뒤 프로토콜 판별]' '--debug[과정과 탐침 송수신 해석]' '-vv[--debug와 같음]' '-vvv[--debug=raw와 같음]' '(-w --wait)'{-w,--wait}'[연결될 때까지 대기, 제한은 =5m처럼]' '--diagnose[이벤트 추적과 함께 반복 시도]' {-c,--count}'[시도 횟수]:count' {-i,--interval}'[시도 간격, -c 없으면 Ctrl-C까지 반복]:duration' '-t[--timeout과 같음]:duration' '--peer[함께 tcp expect를 실행할 ssh host]:host:_hosts' '--from[expect: 출발 주소나 대역]:address' '--duration[expect: 기다릴 시간]:duration' '--until[expect: 멈출 때]:until:(syn handshake)' '--stop-after[expect: 연결 시도 N개 뒤 멈춤]:count' '--listen[expect: 임시 listener 열기]' '--ports[scan: 확인할 port와 범위]:ports' '--parallel[scan: 동시 연결 수]:count' '1:subcommand:(check expect scan)' '2:host\:port, port, or host'
+          _arguments $common '--identify[연결 뒤 프로토콜 판별]' '--debug[과정과 탐침 송수신 해석]' '-vv[--debug와 같음]' '-vvv[--debug=raw와 같음]' '(-w --wait)'{-w,--wait}'[연결될 때까지 대기, 제한은 =5m처럼]' '--diagnose[이벤트 추적과 함께 반복 시도]' {-c,--count}'[시도 횟수]:count' {-i,--interval}'[시도 간격, -c 없으면 Ctrl-C까지 반복]:duration' '-t[--timeout과 같음]:duration' '--peer[함께 tcp expect를 실행할 ssh host]:host:_hosts' '--from[expect: 출발 주소나 대역]:address' '--duration[expect: 기다릴 시간]:duration' '--until[expect: 멈출 때]:until:(syn handshake)' '--stop-after[expect: 연결 시도 N개 뒤 멈춤]:count' '--listen[expect: 임시 listener 열기]' '--ports[scan: 확인할 port와 범위]:ports' '--parallel[scan: 동시 연결 수]:count' '1:subcommand:(check expect scan)' '2:host\:port, port, or host:{:}'
           ;;
         tls)
-          _arguments $common '--min-days[인증서 남은 일수 하한, 미만이면 fail]:days' '1:subcommand:(check)' '2:host\:port'
+          _arguments $common '--min-days[인증서 남은 일수 하한, 미만이면 fail]:days' '1:subcommand:(check)' '2:host\:port:{:}'
           ;;
         http)
-          _arguments $common '--expect-status[기대 HTTP status code]:code' '*'{-H,--header}'[요청 header 추가]:header' '--body[마지막 응답 본문 저장, stdout은 -]:path:_files' '1:subcommand:(check)' '2:URL'
+          _arguments $common '--expect-status[기대 HTTP status code]:code' '*'{-H,--header}'[요청 header 추가]:header' '--body[마지막 응답 본문 저장, stdout은 -]:path:_files' '1:subcommand:(check)' '2:URL:{:}'
           ;;
         net)
           _arguments $common '--max[mtu: 시도할 가장 큰 packet 크기]:bytes' '1:subcommand:(interfaces route ping trace mtu)' '2:host:_hosts'
@@ -310,7 +311,7 @@ _edc() {
           _arguments $common
           ;;
         check)
-          _arguments $common '--routine[실행할 점검 루틴]:routine' '--group[호스트마다 실행할 inventory group]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '--notify[결과를 webhook으로 전송]' '1::routine'
+          _arguments $common '--routine[실행할 점검 루틴]:routine' '--group[호스트마다 실행할 inventory group]:group:_edc_remote_groups' '--inventory[inventory 파일]:path:_files' '--notify[결과를 webhook으로 전송]' '1::routine:{:}'
           ;;
         events)
           _arguments $common '--since[읽을 기간]:duration'
@@ -323,16 +324,16 @@ _edc() {
           _arguments $common '--provider[측정할 사업자]:provider:(all aws gcp)' '--count[지역마다 측정할 횟수]:count'
           ;;
         svc)
-          _arguments $common '--all[실행 중이 아닌 service도 포함]' '1::unit'
+          _arguments $common '--all[실행 중이 아닌 service도 포함]' '1::unit:{:}'
           ;;
         proc)
-          _arguments $common '1:pid or name'
+          _arguments $common '1:pid or name:{:}'
           ;;
         jobs)
           _arguments $common '--notify[결과를 webhook으로 전송]'
           ;;
         ctr)
-          _arguments $common '--all[정상 종료된 container도 포함]' '--collector-image[상세 조회에 쓸 로컬 collector image]:image' '1::container'
+          _arguments $common '--all[정상 종료된 container도 포함]' '--collector-image[상세 조회에 쓸 로컬 collector image]:image' '1::container:{:}'
           ;;
         alias)
           _arguments '1::shell:(zsh bash)' '--plain[guard 없이 alias 줄만 출력]'
@@ -442,7 +443,7 @@ _edc() {
           _arguments -S '(-o --rm)-c[stdout으로 출력]' '(-c)-o[출력 파일]:path:_files' '(-c)--rm[변환 후 입력 삭제]' '*:path:_files'
           ;;
         grep)
-          _arguments '-i[대소문자 무시]' '-E[정규식]' '-n[줄 번호]' '-l[맞는 파일 이름만]' '-C[앞뒤 N줄]:count' '--code[search code]' '(-f --files)'{-f,--files}'[search file paths]' '--hidden[include hidden files]' '--no-ignore[ignore .gitignore]' '--level[이 level 이상]:level:(trace debug info warn error fatal)' '--status[HTTP status]:codes' '--since[이 시각 이후]:time' '--until[이 시각 이전]:time' '--last[최근 N건]:count' '--ordered[로그가 시간 순서]' '--index[index를 지금 만들기]' '--no-index[index를 쓰지 않기]' '--jobs[index worker 수]:count' '--verify-index[index 결과를 전체 읽기와 비교]' '1:pattern' '*:path:_files'
+          _arguments '-i[대소문자 무시]' '-E[정규식]' '-n[줄 번호]' '-l[맞는 파일 이름만]' '-C[앞뒤 N줄]:count' '--code[search code]' '(-f --files)'{-f,--files}'[search file paths]' '--hidden[include hidden files]' '--no-ignore[ignore .gitignore]' '--level[이 level 이상]:level:(trace debug info warn error fatal)' '--status[HTTP status]:codes' '--since[이 시각 이후]:time' '--until[이 시각 이전]:time' '--last[최근 N건]:count' '--ordered[로그가 시간 순서]' '--index[index를 지금 만들기]' '--no-index[index를 쓰지 않기]' '--jobs[index worker 수]:count' '--verify-index[index 결과를 전체 읽기와 비교]' '1:pattern:{:}' '*:path:_files'
           ;;
         search)
           if [[ $words[3] == model ]]; then

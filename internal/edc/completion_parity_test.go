@@ -154,6 +154,9 @@ func parityOffers(t *testing.T, shell, output string, queries int) []map[string]
 			ended = true
 		case line == fmt.Sprintf("@%d", len(offers)):
 			offers = append(offers, map[string]bool{})
+		// zsh는 완성 방법이 없는 인자 자리의 안내문을 띄우면 option을 목록에 보이기만 하고 입력하지 않는다.
+		case line == "!blocked" && len(offers) > 0:
+			offers[len(offers)-1] = map[string]bool{}
 		case strings.HasPrefix(line, "-") && len(offers) > 0:
 			name, _, _ := strings.Cut(line, "=")
 			offers[len(offers)-1][name] = true
@@ -236,7 +239,12 @@ compadd() {
   (( ${#offered} )) && print -rl -- $offered >> ` + output + `
   builtin compadd "$@"
 }
-parity_complete() { _main_complete; compstate[insert]=; compstate[list]= }
+parity_complete() {
+  _main_complete
+  [[ -n $compstate[insert] ]] || print -r -- '!blocked' >> ` + output + `
+  compstate[insert]=
+  compstate[list]=
+}
 zle -C parity-complete complete-word parity_complete
 parity_all() {
   local -a queries=(` + strings.Join(quoted, " ") + `)

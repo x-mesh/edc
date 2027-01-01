@@ -2,8 +2,10 @@ package edc
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -65,28 +67,23 @@ func TestLogLockWaitsAndAThirdRunSkips(t *testing.T) {
 		stderr string
 	}
 	waiter := make(chan outcome, 1)
-	wait := func() {
+	go func() {
 		code, stderr := logLockTestRun(t, dir, "--lock", lock, "--", "touch", marker)
 		waiter <- outcome{code, stderr}
-	}
-	go wait()
+	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		probe, err := openLogLockFile(lock + logLockWaitSuffix)
 		if err == nil {
-			free, _ := tryLockLogFile(probe)
+			free, _ := tryShareLogFile(probe)
 			probe.Close()
 			if !free {
 				break
 			}
 		}
-		// 확인하느라 잠근 순간에 두 번째 실행이 오면 기다리는 실행이 있다고 보고 건너뛴다. 그때는 다시 시작한다.
 		select {
 		case result := <-waiter:
-			if !strings.Contains(result.stderr, "one more is waiting") {
-				t.Fatalf("waiter ended early: %+v", result)
-			}
-			go wait()
+			t.Fatalf("waiter ended early: %+v", result)
 		default:
 		}
 		if time.Now().After(deadline) {
@@ -149,14 +146,23 @@ func TestLogLockWaitsBesideAPassingRun(t *testing.T) {
 		code, stderr := logLockTestRun(t, dir, "--lock", lock, "--", "touch", marker)
 		waiter <- outcome{code, stderr}
 	}()
-	select {
-	case result := <-waiter:
-		t.Fatalf("the run did not wait: %+v", result)
-	case <-time.After(100 * time.Millisecond):
-	}
-	// 지나가던 실행이 끝나면 이 실행이 대기 자리를 잡아, 다음 실행은 건너뛴다.
-	passing.Close()
+	// 대기 자리 파일은 실행 lock을 못 잡은 실행만 만든다. 이 파일이 생긴 뒤에 풀어야 두 실행이 실제로 겹친다.
 	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(lock + logLockSeatSuffix); err == nil {
+			break
+		}
+		select {
+		case result := <-waiter:
+			t.Fatalf("the run did not wait: %+v", result)
+		case <-time.After(5 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run never went to the waiting place")
+		}
+	}
+	// 지나가던 실행이 끝나면 기다리는 실행이 대기 lock을 독점해, 다음 실행은 건너뛴다.
+	passing.Close()
 	for {
 		code, stderr := logLockTestRun(t, dir, "--lock", lock, "--no-overlap", "--", "touch", filepath.Join(dir, "third"))
 		if code != 0 {
@@ -182,6 +188,68 @@ func TestLogLockWaitsBesideAPassingRun(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("the waiting run did not run its command")
 	}
+}
+
+// 대기 lock을 공유한 채 멈춘 실행이 있어도 하나만 기다리고, lock이 풀리면 그 하나가 명령을 돌린다.
+func TestLogLockKeepsOneWaiterBesideAStoppedRun(t *testing.T) {
+	const runs = 5
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "job.lock")
+	holder := logLockTestHold(t, lock)
+	defer holder.Close()
+	defer logLockTestPass(t, lock).Close()
+	type outcome struct {
+		code   int
+		stderr string
+		ran    bool
+	}
+	results := make(chan outcome, runs)
+	for i := range runs {
+		go func() {
+			marker := filepath.Join(dir, "ran"+strconv.Itoa(i))
+			code, stderr := logLockTestRun(t, dir, "--lock", lock, "--", "touch", marker)
+			_, err := os.Stat(marker)
+			results <- outcome{code, stderr, err == nil}
+		}()
+	}
+	next := func(what string) outcome {
+		t.Helper()
+		select {
+		case result := <-results:
+			return result
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not end", what)
+			return outcome{}
+		}
+	}
+	for range runs - 1 {
+		if result := next("a run that finds a waiter"); result.code != 0 || result.ran || !strings.Contains(result.stderr, "one more is waiting") {
+			t.Fatalf("a run that finds a waiter: %+v", result)
+		}
+	}
+	holder.Close()
+	if result := next("the waiting run"); result.code != 0 || !result.ran || result.stderr != "" {
+		t.Fatalf("the waiting run: %+v", result)
+	}
+}
+
+// stderr가 막힌 실행이 대기 lock을 쥐고 있으면 그동안 기다리는 실행이 대기 lock을 독점하지 못한다.
+func TestLogLockSkipMessageDoesNotHoldTheWaitLock(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "job.lock")
+	defer logLockTestHold(t, lock).Close()
+	reader, writer := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		acquireLogRunLock(logOptions{lock: lock, noOverlap: true, command: []string{"true"}}, writer, nil, false)
+	}()
+	// 첫 바이트만 읽으면 실행은 나머지를 쓰느라 멈춰 있다.
+	if _, err := reader.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	logLockTestHold(t, lock+logLockWaitSuffix).Close()
+	reader.Close()
+	<-done
 }
 
 func TestLogLockIsFreeBesideAPassingRun(t *testing.T) {

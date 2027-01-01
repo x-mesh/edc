@@ -33,7 +33,15 @@ func lockLogFile(file *os.File, signals <-chan os.Signal) (os.Signal, error) {
 }
 
 func tryLockLogFile(file *os.File) (bool, error) {
-	err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	return tryFlockLogFile(file, syscall.LOCK_EX)
+}
+
+func tryShareLogFile(file *os.File) (bool, error) {
+	return tryFlockLogFile(file, syscall.LOCK_SH)
+}
+
+func tryFlockLogFile(file *os.File, mode int) (bool, error) {
+	err := syscall.Flock(int(file.Fd()), mode|syscall.LOCK_NB)
 	if err == nil {
 		return true, nil
 	}

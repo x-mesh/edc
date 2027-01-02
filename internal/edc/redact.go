@@ -13,7 +13,6 @@ import (
 	"os"
 	"reflect"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -83,7 +82,11 @@ func redactReport(report *Report) {
 	}
 	redactStrings(reflect.ValueOf(&fresh.Target).Elem(), names)
 	redactStrings(reflect.ValueOf(&fresh.Host).Elem(), names)
-	redactStrings(reflect.ValueOf(&fresh.Results).Elem(), names)
+	for index := range fresh.Results {
+		probe := redactProbe(fresh.Results[index].Probe, names)
+		redactStrings(reflect.ValueOf(&fresh.Results[index]).Elem(), names)
+		fresh.Results[index].Probe = probe
+	}
 	// 호출한 쪽이 넘긴 map과 slice를 그대로 출력하는 경로가 있으므로 새 값으로 바꿔 끼우지 않고 제자리에 쓴다.
 	for _, pair := range [][2]map[string]interface{}{{report.Target, fresh.Target}, {report.Host, fresh.Host}} {
 		clear(pair[0])
@@ -92,10 +95,22 @@ func redactReport(report *Report) {
 	copy(report.Results, fresh.Results)
 }
 
+// redactProbe는 probe id에서 실행할 때 정해지는 부분만 가린다. remote.<host>.<step>과 du.scan:<path>가 그렇다. tcp.diagnose 같은
+// 고정 id를 host 이름이 tcp라고 바꾸면 report join과 report diff가 결과를 찾지 못한다.
+func redactProbe(probe string, names []redactName) string {
+	if rest, ok := strings.CutPrefix(probe, "remote."); ok {
+		return "remote." + redactText(rest, names)
+	}
+	if fixed, rest, ok := strings.Cut(probe, ":"); ok {
+		return fixed + ":" + redactText(rest, names)
+	}
+	return redactIPAddresses(probe)
+}
+
 var redactFieldName = regexp.MustCompile(`^[a-z0-9_]+$`)
 
 // redactStrings는 value 안의 string을 모두 가린다. Status처럼 이름이 있는 string type은 정해진 값만 담으므로 두고, 시각도 둔다.
-// map의 key가 field 이름처럼 생겼으면 key 전체가 가릴 이름일 때만 가린다. 이름이 e인 host에서 모든 field 이름이 바뀌지 않게 한다.
+// map의 key는 경로나 주소처럼 field 이름이 아닐 때만 가린다. host 이름이 input이어도 field 이름 input은 그대로 둔다.
 func redactStrings(value reflect.Value, names []redactName) {
 	switch value.Kind() {
 	case reflect.String:
@@ -134,7 +149,7 @@ func redactStrings(value reflect.Value, names []redactName) {
 		for entries := value.MapRange(); entries.Next(); {
 			key := reflect.New(value.Type().Key()).Elem()
 			key.Set(entries.Key())
-			if key.Kind() != reflect.String || !redactFieldName.MatchString(key.String()) || slices.ContainsFunc(names, func(name redactName) bool { return name.value == key.String() }) {
+			if key.Kind() != reflect.String || !redactFieldName.MatchString(key.String()) {
 				redactStrings(key, names)
 			}
 			element := reflect.New(value.Type().Elem()).Elem()
@@ -159,6 +174,14 @@ func redactIPAddresses(value string) string { return redactText(value, nil) }
 type redactSpan struct {
 	start, end  int
 	label, text string
+}
+
+// redactShortName보다 짧은 이름은 낱말 하나일 때만 가린다. 이름이 e인 host에서 refused 같은 판정 값의 글자를 바꾸면 report를
+// 다시 읽을 수 없다. 긴 이름은 web01db처럼 다른 글자가 붙어 있어도 가린다.
+const redactShortName = 4
+
+func isWordByte(char byte) bool {
+	return char >= '0' && char <= '9' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z'
 }
 
 // redactText는 주소와 names를 한 번에 찾아 바꾼다. 차례로 바꾸면 host 이름이 1이나 e일 때 주소의 일부나 먼저 만든 token을
@@ -186,6 +209,9 @@ func redactText(value string, names []redactName) string {
 			}
 			start := from + index
 			from = start + len(name.value)
+			if len(name.value) < redactShortName && (start > 0 && isWordByte(value[start-1]) || from < len(value) && isWordByte(value[from])) {
+				continue
+			}
 			spans = append(spans, redactSpan{start, from, name.label, name.value})
 		}
 	}
@@ -229,33 +255,29 @@ func redactText(value string, names []redactName) string {
 func findIPv6(run string) (start, end int, text string, ok bool) {
 	lead := len(run) - len(strings.TrimLeft(run, ":."))
 	trail := len(run) - len(strings.TrimRight(run, ":."))
-	find := func(parse func(string) (string, bool)) bool {
-		for right := 0; right <= trail; right++ {
-			for left := 0; left <= lead && left < len(run)-right; left++ {
-				if text, ok = parse(run[left : len(run)-right]); ok {
-					start, end = left, len(run)-right
-					return true
+	for right := 0; right <= trail; right++ {
+		for left := 0; left <= lead && left < len(run)-right; left++ {
+			if text, ok := parseIPv6(run[left : len(run)-right]); ok {
+				return left, len(run) - right, text, true
+			}
+		}
+	}
+	// 여기서는 문장부호를 많이 뗀 쪽부터 본다. 적게 뗀 쪽부터 보면 끝의 문장부호를 묶음 하나로 세어 주소의 끝 묶음을 잘못 뺀다.
+	for right := trail; right >= 0; right-- {
+		for left := min(lead, len(run)-right); left >= 0; left-- {
+			part := run[left : len(run)-right]
+			first, last, colons := strings.Index(part, ":"), strings.LastIndex(part, ":"), strings.Count(part, ":")
+			if colons < 2 || !strings.Contains(part, "::") && colons != 8 && colons != 9 {
+				continue
+			}
+			for _, inner := range []string{part[first+1:], part[:last], part[first+1 : last]} {
+				if text, ok := parseIPv6(inner); ok {
+					return left, len(run) - right, text, true
 				}
 			}
 		}
-		return false
 	}
-	if find(parseIPv6) {
-		return start, end, text, true
-	}
-	find(func(part string) (string, bool) {
-		first, last, colons := strings.Index(part, ":"), strings.LastIndex(part, ":"), strings.Count(part, ":")
-		if colons < 2 || !strings.Contains(part, "::") && colons != 8 && colons != 9 {
-			return "", false
-		}
-		for _, inner := range []string{part[first+1:], part[:last], part[first+1 : last]} {
-			if text, ok := parseIPv6(inner); ok {
-				return text, true
-			}
-		}
-		return "", false
-	})
-	return start, end, text, ok
+	return 0, 0, "", false
 }
 
 func parseIPv6(text string) (string, bool) {

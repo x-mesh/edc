@@ -437,14 +437,16 @@ var codecRemoveHook func(stage string)
 // 고쳐 쓰고 수정 시각을 되돌린 입력도 이것으로 잡는다. 크기와 수정 시각은 아직 쓰이는 로그를 옮기기 전에 거르는 데 쓴다.
 // 다시 읽기 전에 그 파일을 쓰기 모드로 연 프로세스가 없는지 본다. 열린 fd로 쓰는 것은 이름을 옮겨도 막을 수 없으므로,
 // 그런 프로세스가 있으면 다시 읽은 뒤에도 쓸 수 있다.
-func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int64, digest *maphash.Hash) error {
+func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int64, digest *maphash.Hash) (err error) {
 	if err := codecInputUnchanged(input, opened, read); err != nil {
 		return err
 	}
 	// 옮긴 뒤 신호에 바로 죽으면 입력이 숨은 디렉터리에 남고, 그 파일에 쓰던 프로세스의 로그도 그리로 간다. 지우거나 되돌릴
 	// 때까지 신호를 미룬다.
 	interrupt := codecHoldSignals()
-	defer interrupt.release()
+	// inPlace는 입력이 제자리에 있다는 뜻이다. 지웠거나 되돌리지 못했으면 입력을 그대로 두었다고 알릴 수 없다.
+	inPlace := true
+	defer func() { err = interrupt.release(err, inPlace) }()
 	if codecRemoveHook != nil {
 		codecRemoveHook("move")
 	}
@@ -458,6 +460,7 @@ func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int6
 		os.Remove(hold)
 		return err
 	}
+	inPlace = false
 	moved, err := os.Lstat(held)
 	if err == nil && !os.SameFile(opened, moved) {
 		err = errCodecChanged
@@ -493,6 +496,7 @@ func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int6
 	if linkErr := os.Link(held, path); linkErr != nil {
 		return linkErr
 	}
+	inPlace = true
 	os.Remove(held)
 	os.Remove(hold)
 	return err
@@ -544,16 +548,19 @@ func (interrupt *codecInterrupt) check() error {
 	return interrupt.err
 }
 
-// release는 신호를 원래대로 돌린다. 마지막 확인 뒤에 온 신호는 입력을 지운 다음이라 오류로 알리지 못했으므로 다시 보낸다.
-func (interrupt *codecInterrupt) release() {
+// release는 신호를 원래대로 돌리고 호출자에게 돌려줄 오류를 정한다. 다른 오류로 입력을 남기는 동안 받은 신호도 중단으로 알려야
+// 호출자가 다음 입력으로 넘어가지 않는다. 입력이 제자리에 없으면 err를 그대로 두고 신호를 다시 보낸다.
+func (interrupt *codecInterrupt) release(err error, inPlace bool) error {
 	signal.Stop(interrupt.signals)
-	if interrupt.err != nil {
-		return
+	var received codecInterruptError
+	if !errors.As(interrupt.check(), &received) {
+		return err
 	}
-	var late codecInterruptError
-	if errors.As(interrupt.check(), &late) {
-		syscall.Kill(os.Getpid(), late.signal)
+	if err != nil && inPlace {
+		return received
 	}
+	syscall.Kill(os.Getpid(), received.signal)
+	return err
 }
 
 type codecCheckedReader struct {

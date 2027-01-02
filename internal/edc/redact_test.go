@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,11 +17,11 @@ import (
 
 // 주소 형식, 앞 글자, 뒤 글자의 모든 조합에서 원래 주소가 남지 않는지 본다. 앞뒤 문장부호를 주소에 묶으면 IPv6가 그대로 나온다.
 func TestRedactHidesAddressesBesidePunctuation(t *testing.T) {
-	// secret은 출력에 남으면 안 되는 부분이다. zone은 interface 이름이라 가리지 않는다.
-	addresses := []struct{ text, secret string }{
-		{"192.0.2.10", "192.0.2.10"}, {"10.0.0.1", "10.0.0.1"}, {"255.255.255.255", "255.255.255.255"},
-		{"2001:db8::1", "2001:db8"}, {"2001:DB8::A", "2001:DB8"}, {"2001:db8:0:1:2:3:4:5", "2001:db8"}, {"fd00::", "fd00"},
-		{"fe80::1%eth0", "fe80"}, {"fe80::1%3", "fe80"}, {"::ffff:192.0.2.1", "192.0.2.1"},
+	// zone은 interface 이름이라 가리지 않고 token 뒤에 남는다.
+	addresses := []struct{ text, zone string }{
+		{"192.0.2.10", ""}, {"10.0.0.1", ""}, {"255.255.255.255", ""},
+		{"2001:db8::1", ""}, {"2001:DB8::A", ""}, {"2001:db8:0:1:2:3:4:5", ""}, {"fd00::", ""},
+		{"fe80::1%eth0", "%eth0"}, {"fe80::1%3", "%3"}, {"::ffff:192.0.2.1", ""},
 	}
 	before := []string{"", " ", "(", "[", "\"", "'", "=", "<", "/", "@", ",", "-", "addr:", "addr: ", "add:", "..."}
 	after := []string{"", " ", ".", ". ", "...", ",", ":", ": ", ";", ")", "]", "\"", "'", "/", "/64", "?", "!", ">", "]:443", ":443", "\n"}
@@ -29,7 +30,20 @@ func TestRedactHidesAddressesBesidePunctuation(t *testing.T) {
 			for _, right := range after {
 				input := left + address.text + right
 				output := redactIPAddresses(input)
-				if strings.Contains(output, address.secret) || !strings.Contains(output, "<ip:") {
+				// token을 뺀 나머지는 앞뒤 글자와 zone이어야 한다. 그래야 주소의 어느 조각도 남지 않는다. "add:"와 ":443"은 주소의
+				// 한 묶음으로도 읽히므로 token에 들어가도 된다.
+				around := tokenPattern.ReplaceAllString(output, "|")
+				want := []string{left + "|" + address.zone + right}
+				if left == "add:" {
+					want = append(want, "|"+address.zone+right)
+				}
+				if right == ":443" {
+					want = append(want, left+"|")
+				}
+				if left == "add:" && right == ":443" {
+					want = append(want, "|")
+				}
+				if !slices.Contains(want, around) {
 					t.Errorf("%q became %q", input, output)
 				}
 				if again := redactIPAddresses(output); again != output {
@@ -84,7 +98,7 @@ func TestRedactTokensCannotBeComputedFromAnAddress(t *testing.T) {
 // host 이름이 field 이름이나 JSON 문법과 겹쳐도 주소가 남거나 구조가 바뀌지 않는다.
 func TestRedactReportWithAHostNameLikeAField(t *testing.T) {
 	started := time.Date(2026, 11, 12, 1, 11, 21, 0, time.UTC)
-	for _, host := range []string{"web-01", "summary", "results", "message", "input", "error", "target", "host", "status", "metrics", "ip", "a", "e", "s", "1", "0", "true", "null", ":", "192.0.2.10"} {
+	for _, host := range []string{"web-01", "summary", "results", "message", "input", "error", "target", "host", "status", "metrics", "ip", "peer", "count", "hostname", "a", "e", "s", "1", "0", "true", "null", ":", "192.0.2.10"} {
 		results := []Result{{
 			Probe: "x.y", Status: StatusFail, StartedAt: started, DurationMS: 101, Summary: "dial 192.0.2.10:9",
 			Metrics: map[string]interface{}{"peer": "192.0.2.10", "count": 11, "nested": map[string]interface{}{"peers": []string{"2001:db8::1"}, "192.0.2.10": true}},
@@ -104,7 +118,7 @@ func TestRedactReportWithAHostNameLikeAField(t *testing.T) {
 			}
 		}
 		got := report.Results[0]
-		if report.SchemaVersion != "1.0" || got.Status != StatusFail || !got.StartedAt.Equal(started) || got.DurationMS != 101 || got.Metrics["count"] != float64(11) || got.Metrics["peer"] == nil || got.Error == nil {
+		if report.SchemaVersion != "1.0" || got.Status != StatusFail || !got.StartedAt.Equal(started) || got.DurationMS != 101 || got.Metrics["count"] != float64(11) || got.Metrics["peer"] == nil || got.Probe != "x.y" || report.Target["input"] == nil || report.Host["hostname"] == nil || got.Error == nil {
 			t.Errorf("host %q changed the structure: %s", host, data)
 		}
 		if name, _ := report.Host["hostname"].(string); name == host || !strings.HasPrefix(name, "<") {
@@ -118,16 +132,39 @@ func TestRedactReportWithAHostNameLikeAField(t *testing.T) {
 }
 
 func TestRedactReportHidesNamesInMapKeys(t *testing.T) {
-	for _, host := range []string{"web-01", "web01", "db"} {
-		report := Report{Host: map[string]interface{}{"hostname": host}, Results: []Result{{Metrics: map[string]interface{}{host: 1, host + ".example": 2, "192.0.2.10": 3}}}}
+	for _, host := range []string{"web-01", "web01"} {
+		report := Report{Host: map[string]interface{}{"hostname": host}, Results: []Result{{Metrics: map[string]interface{}{"/srv/" + host: 1, host + ".example": 2, "192.0.2.10": 3}}}}
 		redactReport(&report)
 		for key := range report.Results[0].Metrics {
-			if !strings.HasPrefix(key, "<") {
+			if strings.Contains(key, host) || !strings.Contains(key, "<") {
 				t.Errorf("key %q", key)
 			}
 		}
 		if len(report.Results[0].Metrics) != 3 {
 			t.Errorf("metrics = %v", report.Results[0].Metrics)
+		}
+	}
+}
+
+func TestRedactNamesInProbesAndWords(t *testing.T) {
+	for _, test := range []struct{ host, probe, want string }{
+		{"tcp", "tcp.diagnose", "tcp.diagnose"},
+		{"e", "remote.e.update", "remote.|.update"},
+		{"web-01", "remote.web-01.update", "remote.|.update"},
+		{"web-01", "du.scan:/srv/web-01", "du.scan:/srv/|"},
+		{"x", "remote.192.0.2.10.update", "remote.|.update"},
+	} {
+		if got := tokenPattern.ReplaceAllString(redactProbe(test.probe, []redactName{{test.host, "host"}}), "|"); got != test.want {
+			t.Errorf("host %q: probe %q became %q", test.host, test.probe, got)
+		}
+	}
+	for _, test := range []struct{ host, text, want string }{
+		{"e", "refused by e, e.example", "refused by |, |.example"},
+		{"db", "db_size db-2 mydb dbx", "|_size |-2 mydb dbx"},
+		{"web01", "web01 myweb01db", "| my|db"},
+	} {
+		if got := tokenPattern.ReplaceAllString(redactText(test.text, []redactName{{test.host, "host"}}), "|"); got != test.want {
+			t.Errorf("host %q: %q became %q, want %q", test.host, test.text, got, test.want)
 		}
 	}
 }
@@ -173,6 +210,46 @@ func TestReportJoinRefusesTokensFromDifferentRuns(t *testing.T) {
 		output := filepath.Join(dir, "join.json")
 		if code := runReportJoin([]string{"--json", output, save("client.json", client, test.client), save("target.json", target, test.target)}); code != test.want {
 			t.Errorf("%s: exit code %d, want %d", test.name, code, test.want)
+		}
+	}
+}
+
+// 한 실행에서 가린 두 report는 가리지 않은 report와 같은 판정이 나온다. host 이름이 진단 이름과 겹쳐도 같다.
+func TestReportJoinReadsReportsRedactedInOneRun(t *testing.T) {
+	started := time.Now().UTC()
+	for _, host := range []string{"web-01", "tcp", "e", "diagnose", "sources", "1"} {
+		dir := t.TempDir()
+		join := func(redact bool) reportJoin {
+			var paths []string
+			for index, result := range []Result{joinTestClient(diagnoseVerdictRefused, diagnoseBasisPhases, started), joinTestTarget(expectVerdictRST, started, []expectSource{joinTestSource("10.8.0.2", expectVerdictRST)})} {
+				report := buildReport("test", started, nil, []Result{result}, false)
+				report.Run.DurationMS, report.Host["hostname"] = 30000, host
+				if redact {
+					report = redactedReport(report)
+				}
+				path := filepath.Join(dir, fmt.Sprintf("%d.json", index))
+				if err := writeJSONOutput(path, report); err != nil {
+					t.Fatal(err)
+				}
+				if data, _ := os.ReadFile(path); redact && strings.Contains(string(data), "10.8.0.2") {
+					t.Errorf("host %q: the saved report keeps the address", host)
+				}
+				paths = append(paths, path)
+			}
+			output := filepath.Join(dir, "join.json")
+			if code := runReportJoin(append([]string{"--json", output}, paths...)); code != 1 {
+				t.Errorf("host %q, redact %v: exit code %d", host, redact, code)
+			}
+			var joined reportJoin
+			data, _ := os.ReadFile(output)
+			if err := json.Unmarshal(data, &joined); err != nil {
+				t.Fatal(err)
+			}
+			return joined
+		}
+		plain, redacted := join(false), join(true)
+		if plain.Segment != joinSegmentTargetHost || redacted.Segment != plain.Segment || !redacted.Target.SourceMatched {
+			t.Errorf("host %q: segment %q matched %v, want %q", host, redacted.Segment, redacted.Target.SourceMatched, plain.Segment)
 		}
 	}
 }

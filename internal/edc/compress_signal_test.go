@@ -1,6 +1,7 @@
 package edc
 
 import (
+	"errors"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -84,6 +85,70 @@ func TestPackRestoresTheInputOnASignal(t *testing.T) {
 	}
 }
 
+// 입력이 바뀌어 남기는 동안 온 신호도 중단으로 알린다. 그러지 않으면 SIGHUP이 pack을 종료 코드 4 대신 신호로 끝낸다.
+func TestPackReportsASignalThatCameWithAnotherError(t *testing.T) {
+	again := make(chan os.Signal, 8)
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "a.log"), filepath.Join(dir, "b.log")
+	codecWrite(t, first, []byte("old!\n"), 0o644, time.Now().Add(-time.Hour))
+	codecWrite(t, second, []byte("line\n"), 0o644, time.Now().Add(-time.Hour))
+	codecRemoveHook = func(stage string) {
+		switch stage {
+		case "move":
+			if err := os.WriteFile(first, []byte("line\n"), 0o644); err != nil {
+				t.Error(err)
+			}
+		case "restore":
+			codecSendSignal(t, syscall.SIGHUP)
+			// 다시 보낸 SIGHUP이 이 시험 process를 끝내지 않게 받아 둔다.
+			signal.Notify(again, syscall.SIGHUP)
+		}
+	}
+	t.Cleanup(func() { codecRemoveHook = nil; signal.Stop(again) })
+	var output strings.Builder
+	if code := packRun(t.Context(), []string{"--rm", first, second}, &output, &output); code != 4 {
+		t.Errorf("exit code %d\n%s", code, output.String())
+	}
+	codecExpectRestored(t, dir, first)
+	if _, err := os.Stat(second + ".gz"); err == nil {
+		t.Error("pack went on to the next input")
+	}
+	select {
+	case <-again:
+		t.Error("the signal was sent again")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// 되돌리지 못한 입력을 그대로 두었다고 알리지 않는다. 원래 오류를 돌려주고 신호는 다시 보낸다.
+func TestCodecSignalDoesNotHideAFailedRestore(t *testing.T) {
+	again := make(chan os.Signal, 8)
+	path := filepath.Join(t.TempDir(), "a.log")
+	codecWrite(t, path, []byte("line\n"), 0o644, time.Now().Add(-time.Hour))
+	codecRemoveHook = func(stage string) {
+		switch stage {
+		case "delete":
+			codecSendSignal(t, syscall.SIGTERM)
+		case "restore":
+			signal.Notify(again, syscall.SIGTERM)
+			if err := os.WriteFile(path, []byte("taken\n"), 0o644); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(func() { codecRemoveHook = nil; signal.Stop(again) })
+	_, err := codecPath(path, codecRemoveOptions(), false)
+	var link *os.LinkError
+	if !errors.As(err, &link) {
+		t.Errorf("err = %v, want the two paths", err)
+	}
+	select {
+	case <-again:
+	case <-time.After(10 * time.Second):
+		t.Error("the signal was lost")
+	}
+}
+
 func codecExpectRestored(t *testing.T, dir, path string) {
 	t.Helper()
 	if data, err := os.ReadFile(path); err != nil || string(data) != "line\n" {
@@ -120,7 +185,9 @@ func TestCodecInterruptSendsALateSignalAgain(t *testing.T) {
 	again := make(chan os.Signal, 1)
 	signal.Notify(again, syscall.SIGTERM)
 	defer signal.Stop(again)
-	interrupt.release()
+	if err := interrupt.release(nil, false); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-again:
 	case <-time.After(10 * time.Second):

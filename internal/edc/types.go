@@ -59,6 +59,8 @@ type RunInfo struct {
 
 type RedactionInfo struct {
 	Enabled bool `json:"enabled"`
+	// KeyID가 같은 report끼리만 token을 비교할 수 있다. 키를 쓰기 전의 edc가 만든 report에는 없다.
+	KeyID string `json:"key_id,omitempty"`
 }
 
 type Summary struct {

@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +17,7 @@ func buildReport(version string, started time.Time, target map[string]interface{
 	report := Report{
 		SchemaVersion: "1.0", Tool: ToolInfo{Name: "edc", Version: version},
 		Run:    RunInfo{ID: runID(started), StartedAt: started.UTC(), DurationMS: time.Since(started).Milliseconds()},
-		Target: target, Host: map[string]interface{}{"hostname": hostname}, Results: results, Summary: summarize(results), Redaction: RedactionInfo{Enabled: redact},
+		Target: target, Host: map[string]interface{}{"hostname": hostname}, Results: results, Summary: summarize(results), Redaction: newRedactionInfo(redact),
 	}
 	if redact {
 		redactReport(&report)
@@ -398,55 +396,6 @@ func terminalStatus(status Status, color bool) string {
 
 func isRemoteResult(result Result) bool {
 	return strings.HasPrefix(result.Probe, "remote.")
-}
-
-func redactReport(report *Report) {
-	hostname, _ := report.Host["hostname"].(string)
-	patterns := []struct{ value, label string }{{hostname, "host"}}
-	// listen --unix가 홈 아래의 소켓 경로를 내보내면 그 경로에 계정 이름이 들어간다. 주소만 가리고
-	// 경로를 그대로 두면 같은 정보가 다른 열로 새어 나간다. 이름만 지우면 root처럼 짧고 흔한 계정에서
-	// 관계없는 낱말까지 바뀌므로 홈 경로 전체를 가린다.
-	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
-		patterns = append(patterns, struct{ value, label string }{home, "home"})
-	}
-	data, _ := json.Marshal(report)
-	text := string(data)
-	for _, pattern := range patterns {
-		if pattern.value != "" {
-			text = strings.ReplaceAll(text, pattern.value, token(pattern.label, pattern.value))
-		}
-	}
-	text = redactIPAddresses(text)
-	_ = json.Unmarshal([]byte(text), report)
-}
-
-var (
-	ipv4Pattern = regexp.MustCompile(`(?:[0-9]{1,3}\.){3}[0-9]{1,3}`)
-	ipv6Pattern = regexp.MustCompile(`[0-9A-Fa-f]*:[0-9A-Fa-f:.%]+`)
-)
-
-func redactIPAddresses(value string) string {
-	value = ipv4Pattern.ReplaceAllStringFunc(value, func(candidate string) string {
-		if net.ParseIP(candidate) == nil {
-			return candidate
-		}
-		return token("ip", candidate)
-	})
-	return ipv6Pattern.ReplaceAllStringFunc(value, func(candidate string) string {
-		clean := strings.Trim(candidate, "[]")
-		if zoneIndex := strings.LastIndex(clean, "%"); zoneIndex >= 0 {
-			clean = clean[:zoneIndex]
-		}
-		if net.ParseIP(clean) == nil {
-			return candidate
-		}
-		return token("ip", candidate)
-	})
-}
-
-func token(kind, value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return fmt.Sprintf("<%s:%s>", kind, hex.EncodeToString(sum[:4]))
 }
 
 func runID(started time.Time) string {

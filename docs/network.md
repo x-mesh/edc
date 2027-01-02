@@ -35,6 +35,8 @@ The common options are `--timeout`, `--json <path|->`, `--verbose`, and `--redac
 
 Terminal and JSON output show actual IP addresses by default. Add `--redact` to hide them as `<ip:...>`.
 
+Within one run, the same address always gets the same token. edc makes the tokens with a random key for each run, so nobody can compute the address from a token, and tokens from two runs do not match. Reports with the same `redaction.key_id` share their tokens. `edc report diff` tells you when the two reports do not share them.
+
 `edc dns lookup` reads the system answer. If that answer has no IPv4 or no IPv6 address, it also asks the DNS servers configured on this host (`scutil --dns` on macOS, `/etc/resolv.conf` on Linux) and adds the missing addresses. A missing IPv4 address is WARN, because programs on this host use the system answer and can fail to connect. JSON has all addresses in `addresses` and the system answer in `system_addresses`. The output names the DNS server that gave the added addresses. For a name in `/etc/hosts` or in a private DNS zone, that server can answer for a different host. Names without a dot, `.local` names, and IP addresses use only the system answer. If the terminal is too narrow for the result line, a table below it shows every address.
 
 To ask one DNS server and skip the system answer, use `edc dns lookup --resolver 8.8.8.8 example.com`. This does not change the DNS settings of the host.
@@ -233,6 +235,8 @@ Save both results with `--json` and give them to the network engineer. The repor
 ```bash
 edc report join [--json <path|->] [--redact] client.json target.json
 ```
+
+Save both reports without `--redact`, and give `--redact` to `report join` to hide the addresses in its output. If only one report is redacted, or the two come from different redacted runs, `report join` refuses them and exits with code 2.
 
 The command matches the client source address with the `sources` of the target report. It applies the table above to the two verdicts. Then it prints a checklist with the real addresses for the device engineer.
 

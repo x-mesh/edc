@@ -497,7 +497,7 @@ func normalizeReport(report Report) Report {
 
 func redactedReport(report Report) Report {
 	copied := normalizeReport(report)
-	copied.Redaction.Enabled = true
+	copied.Redaction = newRedactionInfo(true)
 	redactReport(&copied)
 	return copied
 }

@@ -47,7 +47,7 @@ macOS에서는 `audit`, `events`, `changes`, `info.pressure`가 `skip`으로 나
 
 파일에 계정 이름, sudo 규칙, process 이름이 들어가므로 권한은 0600입니다. 출력 경로에 이미 파일이 있으면 바꾸지 않고, 그 자리의 symlink도 따라가지 않습니다. 이때 exit code는 `2`입니다. 바꾸려면 `--force`를 붙이세요. 그러면 새 0600 파일을 쓴 뒤 그 경로로 옮깁니다.
 
-`--redact`는 host 이름, 홈 경로, IP 주소만 가립니다. 계정 이름, sudo 규칙, process 이름은 report에 그대로 남습니다.
+`--redact`는 host 이름, 홈 경로, IP 주소만 가립니다. 계정 이름, sudo 규칙, process 이름은 report에 그대로 남습니다. token은 실행마다 다르므로, 가린 report 두 개를 `report diff`로 비교하면 주소가 있는 listen 소켓이 모두 닫혔다가 다시 열린 것으로 나옵니다. 비교할 스냅샷은 `--redact` 없이 저장하세요.
 
 저장 후 DB 또는 파일 경로, 수집 항목별 상태와 저장 데이터를 조회할 명령을 출력합니다. `fail` 결과가 하나라도 있으면 exit code는 `1`이고, 없으면 `0`입니다. 사용법 오류와 쓰기 오류는 `2`를 돌려줍니다.
 

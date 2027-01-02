@@ -205,9 +205,11 @@ func redactText(value string, names []redactName) string {
 		run := value[at[0]:at[1]]
 		if label := strings.Index(run, ":"); label > 0 && at[0] > 0 && isWordByte(value[at[0]-1]) {
 			// "src:2001:db8::1"의 c는 이름표의 끝 글자다. 낱말 중간에서 시작한 첫 묶음은 빼고 주소를 찾아야 이름표가 없는
-			// 주소와 token이 같다. "xfdab:cd::1"처럼 주소가 낱말에 붙은 것일 수도 있으므로 그 묶음도 함께 가린다.
-			if _, end, text, ok := findIPv6(run[label:]); ok {
-				spans = append(spans, redactSpan{at[0], at[0] + label + end, "ip", text})
+			// 주소와 token이 같다. "xfdab:cd::1"처럼 주소가 낱말에 붙은 것일 수도 있으므로 그 묶음도 가린다. 이때 token을
+			// 따로 만들어야 첫 묶음만 다른 두 주소가 같아지지 않는다.
+			if start, end, text, ok := findIPv6(run[label:]); ok {
+				address := at[0] + label + start
+				spans = append(spans, redactSpan{at[0], address, "ip", strings.ToLower(run[:label])}, redactSpan{address, at[0] + label + end, "ip", text})
 				continue
 			}
 		}

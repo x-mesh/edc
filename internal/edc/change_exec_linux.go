@@ -5,6 +5,7 @@ package edc
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os/exec"
 	"strings"
 )
@@ -23,6 +24,19 @@ func (systemChangeRunner) runInput(ctx context.Context, input []byte, name strin
 		output = output[:probeOutputLimit]
 	}
 	return strings.TrimSpace(string(output)), err
+}
+
+func (systemChangeRunner) saveIPTables(ctx context.Context) (string, error) {
+	var stdout, stderr bytes.Buffer
+	command := exec.CommandContext(ctx, "iptables-save")
+	command.Stdout, command.Stderr = &stdout, &stderr
+	if err := command.Run(); err != nil {
+		if detail := strings.TrimSpace(stderr.String()); detail != "" {
+			return "", fmt.Errorf("%w: %s", err, detail)
+		}
+		return "", err
+	}
+	return stdout.String(), nil
 }
 
 func newChangeRunner() (changeRunner, bool) { return systemChangeRunner{}, true }

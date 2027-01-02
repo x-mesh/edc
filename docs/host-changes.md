@@ -142,7 +142,7 @@ Inspect pending changes and their remaining time:
 edc change status
 ```
 
-`authorized-keys` accepts a regular file with public keys. `iptables` validates the rules with `iptables-restore --test` before it arms the timer.
+`authorized-keys` accepts a regular file with public keys. `iptables` validates the rules with `iptables-restore --test` before it arms the timer. Rollback also clears the tables that had no rules before the change and sets their policies to `ACCEPT`.
 
 Run only one protected change at a time. If the target changes after apply, `edc` refuses to overwrite the new state during rollback.
 

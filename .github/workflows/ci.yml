@@ -54,6 +54,15 @@ jobs:
           sudo env EDC_TEST_FANOTIFY=required ../../edc.test -test.run '^TestFSWatch' -test.count=1 -test.v 2>&1 | tee watch-fs.log
           ! grep -- '--- SKIP' watch-fs.log
 
+      # 실제 iptables로 롤백하는 시험은 새 network namespace가 있어야 해서 make check가 건너뛴다.
+      - name: Test iptables rollback as root
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd internal/edc
+          sudo ../../edc.test -test.run '^TestIPTablesRollbackWithRealIPTables$' -test.count=1 -test.v 2>&1 | tee iptables.log
+          ! grep -- '--- SKIP' iptables.log
+
       - name: Build
         run: make build VERSION=ci
 

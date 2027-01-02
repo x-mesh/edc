@@ -57,6 +57,29 @@ func TestRedactHidesAddressesBesidePunctuation(t *testing.T) {
 	}
 }
 
+// "src:"의 c처럼 이름표의 끝 글자가 16진수면 주소의 첫 묶음으로도 읽힌다. 그래도 같은 주소는 같은 token이 되어야 한다.
+func TestRedactGivesOneTokenBehindALabel(t *testing.T) {
+	for _, address := range []string{"2001:db8::1", "fd00::", "::1", "2001:db8:0:1:2:3:4:5"} {
+		alone := redactIPAddresses(address)
+		for _, test := range []struct{ label, want string }{
+			{"src:", "src:"}, {"iface:", "iface:"}, {"ipv6 src:", "ipv6 src:"}, {"SRC:", "SRC:"}, {"addr:", "addr:"},
+			// 숫자가 있으면 주소가 붙어 쓰인 것일 수 있어 그 묶음까지 가린다.
+			{"eth0:", "eth"}, {"host12:", "host"},
+		} {
+			for _, after := range []string{"", ".", " ", ","} {
+				if got := redactIPAddresses(test.label + address + after); got != test.want+alone+after {
+					t.Errorf("%q became %q, want %q", test.label+address+after, got, test.want+alone+after)
+				}
+			}
+		}
+	}
+	for _, glued := range []string{"x2001:db8::1", "v2001:db8:0:1:2:3:4:5"} {
+		if got := tokenPattern.ReplaceAllString(redactIPAddresses(glued), "|"); got != glued[:1]+"|" {
+			t.Errorf("%q became %q", glued, got)
+		}
+	}
+}
+
 func TestRedactKeepsTextThatIsNotAnAddress(t *testing.T) {
 	sum := sha256.Sum256([]byte("certificate"))
 	fingerprint := strings.ToUpper(strings.ReplaceAll(fmt.Sprintf("% x", sum), " ", ":"))
@@ -178,6 +201,18 @@ func TestRedactReportDropsValuesItCannotRead(t *testing.T) {
 	}
 	if got := report.Results[0]; got.Probe != "x" || got.Status != StatusWarn || got.Summary == "" {
 		t.Fatalf("result = %+v", got)
+	}
+}
+
+// 값을 버린 결과를 PASS로 두면 빠진 데이터를 정상으로 읽는다. 요약의 수도 바뀐 상태와 맞아야 한다.
+func TestRedactReportDoesNotPassWithoutItsValues(t *testing.T) {
+	var results []Result
+	for _, status := range []Status{StatusPass, StatusWarn, StatusFail, StatusSkip} {
+		results = append(results, Result{Probe: "x", Status: status, Metrics: map[string]interface{}{"rate": math.NaN()}})
+	}
+	report := buildReport("test", time.Now(), nil, results, true)
+	if want := (Summary{Warn: 2, Fail: 1, Skip: 1}); report.Summary != want || summarize(report.Results) != want {
+		t.Errorf("summary %+v, results %+v", report.Summary, report.Results)
 	}
 }
 

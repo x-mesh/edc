@@ -35,7 +35,7 @@ edc report diff before.json after.json
 
 기본적으로 터미널과 JSON에 실제 IP 주소를 보여줍니다. `--redact`를 주면 `<ip:...>`로 가립니다.
 
-한 번의 실행 안에서 같은 주소는 늘 같은 token이 됩니다. token은 실행마다 새로 만든 임의의 키로 계산하므로 token에서 주소를 계산해 낼 수 없고, 서로 다른 실행의 token은 일치하지 않습니다. `redaction.key_id`가 같은 report끼리는 token을 비교할 수 있습니다. 비교할 수 없는 두 report를 주면 `edc report diff`가 알려 줍니다.
+한 번의 실행 안에서 같은 주소는 같은 token이 됩니다. 다만 `2001:db8::1:443`처럼 이름표나 포트가 붙은 글자도 올바른 주소이면, 둘을 함께 가려 다른 token이 됩니다. token은 실행마다 새로 만든 임의의 키로 계산하므로 token에서 주소를 계산해 낼 수 없고, 서로 다른 실행의 token은 일치하지 않습니다. `redaction.key_id`가 같은 report끼리는 token을 비교할 수 있습니다. 비교할 수 없는 두 report를 주면 `edc report diff`가 알려 줍니다.
 
 `edc dns lookup`은 시스템 답을 읽습니다. 그 답에 IPv4나 IPv6 주소가 없으면 이 host에 설정된 DNS 서버(macOS는 `scutil --dns`, Linux는 `/etc/resolv.conf`)에도 물어 빠진 주소를 더합니다. IPv4가 빠졌으면 WARN입니다. 이 host의 프로그램은 시스템 답을 쓰므로 접속에 실패할 수 있기 때문입니다. JSON에서는 전체 주소가 `addresses`에, 시스템 답이 `system_addresses`에 있습니다. 더한 주소에는 답한 DNS 서버를 함께 적습니다. `/etc/hosts`나 사내 DNS 영역에 있는 이름이면 그 서버가 다른 host의 주소를 답할 수 있습니다. 점이 없는 이름, `.local` 이름, IP 주소는 시스템 답만 씁니다. 터미널이 좁아 결과 줄이 잘리면 그 아래 표에 모든 주소를 보여 줍니다.
 
@@ -105,7 +105,7 @@ PASS  tcp.check goloop-p2p      10.0.0.9:7100 connected (38ms)
    - ALPN이 없으면 300ms 동안 인사말(`imaps`, `pop3s`, `smtps`)을 기다린 뒤 Redis `PING`을 보냅니다. Redis 서버는 `rediss`로 나오고, HTTPS 서버는 `400`으로 답해 `https`로 나옵니다. 둘 다 아니면 새 연결로 `GET /`을 보냅니다. 맞는 것이 없으면 `tls`로 나옵니다.
    - 여기서는 인증서를 검증하지 않으므로 검증은 `edc tls check`로 합니다.
 6. MongoDB의 `hello` 명령을 보냅니다.
-7. `Host:` header 없이 `GET / HTTP/1.0`을 보냅니다. 상태 줄과 `Server` header를 보여 주고, 서버가 `X-ClickHouse-` header를 보내면 `ClickHouse`도 보여 줍니다. 서버가 아무것도 보내지 않고 기다리면 `Host:` header를 넣어 다시 보냅니다. port가 HTTP port면 처음부터 `Host:` header를 넣습니다. ClickHouse의 native port는 이 요청에 `Port 9000 is for clickhouse-client program`으로 답하므로 `clickhouse`로 나옵니다.
+7. `Host:` header 없이 `GET / HTTP/1.0`을 보냅니다. 상태 줄과 `Server` header를 보여 주고, 서버가 `X-ClickHouse-` header를 보내면 `ClickHouse`도 보여 줍니다. 서버가 아무것도 보내지 않고 기다리면 `Host:` header를 넣어 다시 보냅니다. port가 HTTP port면 처음부터 `Host:` header를 넣습니다. ClickHouse의 native port는 이 요청에 `Port 9000 is for clickhouse-client program`으로 답하므로 `clickhouse`로 나옵니다. HTTPS 서버도 평문 HTTP에 400으로 답합니다. 그래서 상태가 400이고 TLS가 아닌지 아직 확인하지 못했으면, `http`로 보여 주기 전에 TLS를 한 번 더 시도하고 최대 1초를 기다립니다.
 8. goloop P2P 인증의 첫 packet을 보냅니다. goloop 노드는 자기 노드 주소를 담아 답합니다. 이어서 두 번 더 물어 노드가 받는 보안 방식(`none`, `tls`, `ecdhe`)과 암호 방식(`chacha`, `aes128`, `aes256`)을 `-v`에서 보여 줍니다. 서명하지 않으므로 노드에 peer로 참가하지 않고, 노드의 role은 알 수 없습니다. goloop 노드는 한 주소에서 오는 새 연결을 초마다 제한하므로, 노드가 답 없이 연결을 끊으면 1초 간격으로 최대 두 번 더 시도하고 `--json`에 `protocol_retried`를 남깁니다.
 9. TLS 없이 HTTP/2 connection preface(h2c)를 보낸 뒤 gRPC health check 요청을 하나 보냅니다. 평문 gRPC 서버는 `grpc`로, 그 밖의 HTTP/2 서버는 `h2c`로 나옵니다.
 10. AMQP 0-9-1 protocol header를 보냅니다. broker는 `Connection.Start`로 답하고, 결과에 제품과 버전(예: `RabbitMQ 4.4.1`)이 나옵니다. 자기 protocol header를 돌려보내는 broker는 제시한 버전이 나옵니다.

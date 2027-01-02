@@ -77,8 +77,13 @@ func redactReport(report *Report) {
 		// NaN처럼 JSON이 담지 못하는 값이 있으면 어떤 값을 가려야 하는지 알 수 없다. 원래 값을 내보내지 않고 실패를 적는다.
 		fresh = Report{Results: make([]Result, len(report.Results))}
 		for index, result := range report.Results {
+			// 값이 빠진 결과를 PASS로 두면 그 데이터까지 정상이라고 읽는다.
+			if result.Status == StatusPass {
+				result.Status = StatusWarn
+			}
 			fresh.Results[index] = Result{Probe: result.Probe, Status: result.Status, StartedAt: result.StartedAt, DurationMS: result.DurationMS, Summary: T("redact.failed", err)}
 		}
+		report.Summary = summarize(fresh.Results)
 	}
 	redactStrings(reflect.ValueOf(&fresh.Target).Elem(), names)
 	redactStrings(reflect.ValueOf(&fresh.Host).Elem(), names)
@@ -197,7 +202,16 @@ func redactText(value string, names []redactName) string {
 		}
 	}
 	for _, at := range ipv6RunPattern.FindAllStringIndex(value, -1) {
-		if start, end, text, ok := findIPv6(value[at[0]:at[1]]); ok {
+		run := value[at[0]:at[1]]
+		if label := strings.Index(run, ":"); label > 0 && at[0] > 0 && isWordByte(value[at[0]-1]) {
+			// "src:2001:db8::1"의 c는 이름표의 끝 글자다. 낱말 중간에서 시작한 첫 묶음은 빼고 주소를 찾아야 이름표가 없는
+			// 주소와 token이 같다. "xfdab:cd::1"처럼 주소가 낱말에 붙은 것일 수도 있으므로 그 묶음도 함께 가린다.
+			if _, end, text, ok := findIPv6(run[label:]); ok {
+				spans = append(spans, redactSpan{at[0], at[0] + label + end, "ip", text})
+				continue
+			}
+		}
+		if start, end, text, ok := findIPv6(run); ok {
 			spans = append(spans, redactSpan{at[0] + start, at[0] + end, "ip", text})
 		}
 	}

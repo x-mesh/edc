@@ -312,6 +312,104 @@ func TestIdentifyOrderPutsHintedPortFirst(t *testing.T) {
 	}
 }
 
+// slowTLSServer는 TLS 서버 앞에서 첫 응답(ServerHello)만 delay만큼 늦춘다.
+func slowTLSServer(t *testing.T, delay time.Duration) string {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(server.Close)
+	return identifyListener(t, func(client net.Conn) {
+		upstream, err := net.Dial("tcp", strings.TrimPrefix(server.URL, "https://"))
+		if err != nil {
+			return
+		}
+		defer upstream.Close()
+		go func() {
+			io.Copy(upstream, client)
+			upstream.(*net.TCPConn).CloseWrite()
+		}()
+		first := make([]byte, 16<<10)
+		count, _ := upstream.Read(first)
+		if first[0] == 0x16 {
+			time.Sleep(delay)
+		}
+		client.Write(first[:count])
+		io.Copy(client, upstream)
+	})
+}
+
+// HTTPS 서버는 평문 HTTP 요청에도 400으로 답한다. TLS 탐침이 시간이 모자라 놓쳤거나 port 때문에 HTTP를 먼저 보냈어도 http로
+// 판정하지 않는다.
+func TestIdentifyHTTPSServerThatAnswersPlainHTTP(t *testing.T) {
+	t.Parallel()
+	httpFirst, hinted := identifyOrder(8080)
+	general, _ := identifyOrder(22)
+	for _, test := range []struct {
+		name   string
+		delay  time.Duration
+		stages []identifyStage
+		hinted int
+	}{
+		{"slow handshake", 2 * identifyQuickWait(0), general, 0},
+		{"on an HTTP port", 0, httpFirst, hinted},
+		{"slow handshake on an HTTP port", 2 * identifyQuickWait(0), httpFirst, hinted},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			got := identifyWithStages(context.Background(), slowTLSServer(t, test.delay), 0, test.stages, test.hinted, nil)
+			if got.Name != "https" || got.Detail != "HTTP/1.0 200 OK" || got.Basis != protocolBasisTLSInner {
+				t.Errorf("got %+v, want https", got)
+			}
+		})
+	}
+}
+
+// 400으로 답하는 진짜 HTTP 서버는 http로 남는다. TLS는 아직 모를 때만 한 번 더 보내고, 400이 아니면 보내지 않는다.
+func TestIdentifyPlainHTTPServerStaysHTTP(t *testing.T) {
+	t.Parallel()
+	httpFirst, hinted := identifyOrder(8080)
+	general, _ := identifyOrder(22)
+	for _, test := range []struct {
+		name, status string
+		silent       bool // TLS 탐침에 답하지 않는다
+		stages       []identifyStage
+		hinted, tls  int
+	}{
+		{"400 on an HTTP port", "400 Bad Request", false, httpFirst, hinted, 1},
+		{"400 and no answer to TLS", "400 Bad Request", true, httpFirst, hinted, 1},
+		{"400 after TLS was refused", "400 Bad Request", false, general, 0, 1},
+		{"400 after TLS timed out", "400 Bad Request", true, general, 0, 2},
+		{"400 after a full TLS wait", "400 Bad Request", true, general, len(general), 1},
+		{"200 on an HTTP port", "200 OK", false, httpFirst, hinted, 0},
+		{"200 after TLS timed out", "200 OK", true, general, 0, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var hellos atomic.Int32
+			address := identifyListener(t, func(c net.Conn) {
+				c.SetDeadline(time.Now().Add(5 * time.Second))
+				buffer := make([]byte, 4096)
+				count, _ := c.Read(buffer)
+				switch {
+				case count > 0 && buffer[0] == 0x16:
+					hellos.Add(1)
+					if test.silent {
+						io.Copy(io.Discard, c)
+					}
+				case strings.HasPrefix(string(buffer[:count]), "GET "):
+					io.WriteString(c, "HTTP/1.1 "+test.status+"\r\nContent-Length: 0\r\n\r\n")
+				}
+			})
+			got := identifyWithStages(context.Background(), address, 0, test.stages, test.hinted, nil)
+			if got.Name != "http" || got.Detail != "HTTP/1.1 "+test.status {
+				t.Errorf("got %+v, want http", got)
+			}
+			if int(hellos.Load()) != test.tls {
+				t.Errorf("%d TLS probes, want %d", hellos.Load(), test.tls)
+			}
+		})
+	}
+}
+
 // port는 순서만 정한다. 6379에 SSH가 있어도 Redis 탐침의 응답으로 온 인사말로 SSH를 찾고, 힌트가 맞으면 배너를 기다리지 않는다.
 func TestIdentifyHintOnlyReorders(t *testing.T) {
 	t.Parallel()

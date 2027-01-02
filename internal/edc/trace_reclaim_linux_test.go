@@ -99,7 +99,8 @@ func TestTraceReclaimHelper(t *testing.T) {
 // page가 host의 swap으로 나가지 않게 한다.
 func reclaimTestCgroup(t *testing.T, name string, settings map[string]string) (*os.File, uint64) {
 	t.Helper()
-	dir := fmt.Sprintf("/sys/fs/cgroup/edc-trace-reclaim-%s-%d", name, os.Getpid())
+	// edc-trace-로 시작하면 동시에 도는 다른 시험의 removeStaleTraceCommandCgroups가 주인 없는 cgroup으로 보고 지운다.
+	dir := fmt.Sprintf("/sys/fs/cgroup/edc-test-reclaim-%s-%d", name, os.Getpid())
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Skip(err)
 	}

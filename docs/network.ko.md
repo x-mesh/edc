@@ -35,7 +35,7 @@ edc report diff before.json after.json
 
 기본적으로 터미널과 JSON에 실제 IP 주소를 보여줍니다. `--redact`를 주면 `<ip:...>`로 가립니다.
 
-한 번의 실행 안에서 같은 주소는 같은 token이 됩니다. 다만 `2001:db8::1:443`처럼 이름표나 포트가 붙은 글자도 올바른 주소이면, 둘을 함께 가려 다른 token이 됩니다. token은 실행마다 새로 만든 임의의 키로 계산하므로 token에서 주소를 계산해 낼 수 없고, 서로 다른 실행의 token은 일치하지 않습니다. `redaction.key_id`가 같은 report끼리는 token을 비교할 수 있습니다. 비교할 수 없는 두 report를 주면 `edc report diff`가 알려 줍니다.
+한 번의 실행 안에서 같은 주소는 같은 token이 됩니다. 다만 `2001:db8::1:443`처럼 이름표나 포트가 붙은 글자도 올바른 주소이면, 둘을 함께 가려 다른 token이 됩니다. `src:2001:db8::1`처럼 16진수 글자로 끝나는 낱말 뒤에 주소가 오면, 낱말의 그 끝부분을 주소의 token 앞에 별도의 token으로 가립니다. token은 실행마다 새로 만든 임의의 키로 계산하므로 token에서 주소를 계산해 낼 수 없고, 서로 다른 실행의 token은 일치하지 않습니다. `redaction.key_id`가 같은 report끼리는 token을 비교할 수 있습니다. 비교할 수 없는 두 report를 주면 `edc report diff`가 알려 줍니다.
 
 `edc dns lookup`은 시스템 답을 읽습니다. 그 답에 IPv4나 IPv6 주소가 없으면 이 host에 설정된 DNS 서버(macOS는 `scutil --dns`, Linux는 `/etc/resolv.conf`)에도 물어 빠진 주소를 더합니다. IPv4가 빠졌으면 WARN입니다. 이 host의 프로그램은 시스템 답을 쓰므로 접속에 실패할 수 있기 때문입니다. JSON에서는 전체 주소가 `addresses`에, 시스템 답이 `system_addresses`에 있습니다. 더한 주소에는 답한 DNS 서버를 함께 적습니다. `/etc/hosts`나 사내 DNS 영역에 있는 이름이면 그 서버가 다른 host의 주소를 답할 수 있습니다. 점이 없는 이름, `.local` 이름, IP 주소는 시스템 답만 씁니다. 터미널이 좁아 결과 줄이 잘리면 그 아래 표에 모든 주소를 보여 줍니다.
 

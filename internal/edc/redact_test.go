@@ -63,8 +63,9 @@ func TestRedactGivesOneTokenBehindALabel(t *testing.T) {
 		alone := redactIPAddresses(address)
 		for _, test := range []struct{ label, want string }{
 			{"addr:", "addr:"},
-			// 주소가 낱말에 붙어 쓰인 것일 수 있어 16진수로 읽히는 끝 글자까지 가린다.
-			{"src:", "sr"}, {"iface:", "i"}, {"SRC:", "SR"}, {"eth0:", "eth"}, {"host12:", "host"},
+			// 주소가 낱말에 붙어 쓰인 것일 수 있어 16진수로 읽히는 끝 글자도 따로 가린다.
+			{"src:", "sr" + token("ip", "c")}, {"iface:", "i" + token("ip", "face")}, {"SRC:", "SR" + token("ip", "c")},
+			{"eth0:", "eth" + token("ip", "0")}, {"host12:", "host" + token("ip", "12")},
 		} {
 			for _, after := range []string{"", ".", " ", ","} {
 				if got := redactIPAddresses(test.label + address + after); got != test.want+alone+after {
@@ -74,9 +75,36 @@ func TestRedactGivesOneTokenBehindALabel(t *testing.T) {
 		}
 	}
 	// 이름표인지 주소의 첫 묶음인지 알 수 없을 때 token은 달라도 되지만, 주소의 조각이 남으면 안 된다.
-	for _, glued := range []string{"x2001:db8::1", "v2001:db8:0:1:2:3:4:5", "xdead:beef::1", "xfdab:cd::1"} {
-		if got := tokenPattern.ReplaceAllString(redactIPAddresses(glued), "|"); got != glued[:1]+"|" {
-			t.Errorf("%q became %q", glued, got)
+	// 첫 묶음을 빼면 주소가 아닐 때는 전체가 주소이므로 token이 하나다.
+	for glued, want := range map[string]string{"x2001:db8::1": "x||", "v2001:db8:0:1:2:3:4:5": "v|", "xdead:beef::1": "x||", "xfdab:cd::1": "x||"} {
+		if got := tokenPattern.ReplaceAllString(redactIPAddresses(glued), "|"); got != want {
+			t.Errorf("%q became %q, want %q", glued, got, want)
+		}
+	}
+}
+
+// 낱말에 붙은 주소는 첫 묶음만 달라도 다른 주소다. 가린 뒤에 같아지면 두 출발지를 하나로 오인한다.
+func TestRedactKeepsGluedAddressesApart(t *testing.T) {
+	groups := []string{"1", "c", "aaaa", "bbbb", "2001", "fd00"}
+	rests := []string{"::1", ":db8::1", ":2001:db8::1", ":db8:0:1:2:3:4:5", ":db8::"}
+	for _, after := range []string{"", ".", ",", " "} {
+		from := map[string]string{}
+		for _, group := range groups {
+			for _, rest := range rests {
+				input := "x" + group + rest + after
+				output := redactIPAddresses(input)
+				if other, ok := from[output]; ok {
+					t.Errorf("%q and %q both became %q", other, input, output)
+				}
+				from[output] = input
+				if around := tokenPattern.ReplaceAllString(output, "|"); around != "x||"+after && around != "x|"+after {
+					t.Errorf("%q became %q", input, output)
+				}
+				padded := "x" + strings.Repeat("0", 4-len(group)) + strings.ToUpper(group) + rest + after
+				if got := redactIPAddresses(padded); got != output {
+					t.Errorf("%q became %q, but %q became %q", padded, got, input, output)
+				}
+			}
 		}
 	}
 }

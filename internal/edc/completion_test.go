@@ -393,8 +393,20 @@ func TestZshCompletionValueActionsAreNotCommands(t *testing.T) {
 		t.Fatalf("found only %d option values with an action", len(specs))
 	}
 	for _, spec := range specs {
-		if action := spec[2]; action != "" && !strings.ContainsAny(action[:1], "_({ ") {
-			t.Errorf("value %q runs the command %q", spec[1], action)
+		if zshActionRunsCommand(spec[2]) {
+			t.Errorf("value %q runs the command %q", spec[1], spec[2])
 		}
 	}
+	for action, want := range map[string]bool{"": false, " ": false, "_files": false, "(a b)": false, "{_files}": false, "port": true, " port": true, "  port": true} {
+		if got := zshActionRunsCommand(action); got != want {
+			t.Errorf("action %q: runs a command %v, want %v", action, got, want)
+		}
+	}
+}
+
+// zshActionRunsCommand는 _arguments가 action을 완성 함수가 아닌 명령으로 실행하는지다. 공백으로 시작하는 action도 그 뒤의 낱말을
+// 실행하고, 공백뿐이면 설명만 보여 준다.
+func zshActionRunsCommand(action string) bool {
+	command := strings.TrimSpace(action)
+	return command != "" && !strings.ContainsAny(command[:1], "_({")
 }

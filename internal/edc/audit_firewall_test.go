@@ -29,6 +29,13 @@ func TestFirewallVerdictFollowsTheRuleOrder(t *testing.T) {
 		{"every new connection", nft("inet", "drop", "ct state { established, new } accept"), false, false},
 		{"only established", nft("inet", "drop", "ct state established,related accept"), true, true},
 		{"only other protocols", nft("inet", "drop", "meta l4proto udp accept; iifname \"lo\" accept"), true, true},
+		{"every new connection dropped", nft("inet", "accept", "ct state new drop"), true, true},
+		{"IPv4 TCP accepted in inet", nft("inet", "drop", "ip protocol tcp accept"), false, true},
+		{"IPv6 TCP accepted in inet", nft("inet", "drop", "ip6 nexthdr tcp accept"), true, false},
+		{"IPv4 accepted in inet", nft("inet", "drop", "meta nfproto ipv4 accept"), false, true},
+		{"IPv6 accepted in inet", nft("inet", "drop", "meta nfproto ipv6 meta l4proto tcp accept"), true, false},
+		{"IPv4 dropped in inet", nft("inet", "accept", "meta nfproto ipv4 drop"), true, false},
+		{"TCP dropped, then the rest", nft("inet", "accept", "meta l4proto tcp drop; drop"), true, true},
 		{"only TCP dropped", nft("inet", "accept", "meta l4proto tcp drop"), false, false},
 		{"drop before accept", nft("inet", "accept", "tcp dport 22 accept; drop; accept"), true, true},
 		{"jump to accept", nft("inet", "drop", "jump sub", sub("accept")), false, false},
@@ -39,7 +46,7 @@ func TestFirewallVerdictFollowsTheRuleOrder(t *testing.T) {
 		{"goto does not come back", nft("inet", "drop", "goto sub; accept", sub("tcp dport 22 accept")), true, true},
 		{"jump on a port", nft("inet", "drop", "tcp dport 22 jump sub", sub("accept")), true, true},
 		{"jump loop", nft("inet", "drop", "jump sub", sub("jump sub")), true, true},
-		{"same chain name in another table", nft("ip", "drop", "jump sub", sub("return")) + "table ip6 filter {\n" + sub("accept") + "}\n", true, false},
+		{"same chain name in another table", nft("ip", "drop", "jump sub", sub("return")) + nft("ip6", "drop", "jump sub", sub("accept")), true, false},
 		{"one of two chains drops", nft("inet", "accept", "accept") + nft("ip", "drop", ""), true, false},
 		{"bridge", nft("bridge", "drop", ""), false, false},
 		{"arp", nft("arp", "drop", ""), false, false},
@@ -49,6 +56,10 @@ func TestFirewallVerdictFollowsTheRuleOrder(t *testing.T) {
 				t.Errorf("drops IPv4 %t IPv6 %t, want %t %t\n%s", got.Drops, got.V6Drops, test.v4, test.v6, test.text)
 			}
 		})
+	}
+	if got, want := parseNftInputChains(nft("bridge", "drop", "accept")+nft("arp", "drop", "accept")+nft("ip6", "drop", "tcp dport 22 accept; accept")+nft("ip", "drop", "accept")),
+		(auditFirewall{Tool: "nftables", Chains: 2, Rules: 3, V6Known: true, V6Chains: 1, V6Rules: 2}); got != want {
+		t.Errorf("counts = %+v, want %+v", got, want)
 	}
 	for _, test := range []struct {
 		name, policy, rules string
@@ -60,6 +71,7 @@ func TestFirewallVerdictFollowsTheRuleOrder(t *testing.T) {
 		{"commented reject", "ACCEPT", `-A INPUT -m comment --comment last -j REJECT --reject-with icmp-port-unreachable`, true},
 		{"every TCP connection", "DROP", "-A INPUT -p tcp -j ACCEPT", false},
 		{"every new connection", "DROP", "-A INPUT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT", false},
+		{"every new connection dropped", "ACCEPT", "-A INPUT -m conntrack --ctstate NEW -j DROP", true},
 		{"not TCP", "DROP", "-A INPUT ! -p tcp -j ACCEPT", true},
 		{"jump to accept", "DROP", "-A INPUT -j SUB; -A SUB -j ACCEPT", false},
 		{"ufw allows by default", "ACCEPT", "-A INPUT -j SUB; -A SUB -m addrtype --dst-type LOCAL -j RETURN; -A SUB -j DROP", false},

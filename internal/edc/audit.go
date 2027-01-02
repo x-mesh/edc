@@ -1367,6 +1367,8 @@ func sudoRunsAllWithoutPassword(rule string) bool {
 type firewallRule struct {
 	// verdict는 accept, drop, return, jump, goto, firewallMayReturn 중 하나다. target은 jump와 goto가 가리키는 chain이다.
 	verdict, target string
+	// family는 규칙이 맞는 주소 계열(ip, ip6)이다. 비어 있으면 두 계열에 모두 맞는다.
+	family string
 	// partial이면 새 TCP 연결에는 모두 맞지만 다른 트래픽에는 맞지 않을 수 있다.
 	partial bool
 }
@@ -1377,14 +1379,17 @@ const firewallMayReturn = "may return"
 // firewallMaxJumps는 nftables가 허용하는 jump의 깊이다.
 const firewallMaxJumps = 16
 
-// firewallVerdict는 어떤 규칙도 따로 지정하지 않은 포트로 오는 새 TCP 연결이 chain에서 받는 판정이다. 비어 있으면 chain이
+// firewallVerdict는 family의 주소로, 어떤 규칙도 따로 지정하지 않은 포트로 오는 새 TCP 연결이 chain에서 받는 판정이다. 비어 있으면 chain이
 // 정하지 않았다는 뜻이다. 마지막 규칙만 보면 앞의 조건 없는 accept를 놓쳐 열린 host를 막혔다고 한다.
-func firewallVerdict(chains map[string][]firewallRule, name string, depth int) string {
+func firewallVerdict(chains map[string][]firewallRule, name, family string, depth int) string {
 	if depth > firewallMaxJumps {
 		return ""
 	}
 	mayReturn := false
 	for _, rule := range chains[name] {
+		if rule.family != "" && rule.family != family {
+			continue
+		}
 		verdict := rule.verdict
 		switch verdict {
 		case firewallMayReturn:
@@ -1393,7 +1398,7 @@ func firewallVerdict(chains map[string][]firewallRule, name string, depth int) s
 		case "return":
 			return ""
 		case "jump", "goto":
-			verdict = firewallVerdict(chains, rule.target, depth+1)
+			verdict = firewallVerdict(chains, rule.target, family, depth+1)
 			if verdict == "" {
 				if rule.verdict == "goto" {
 					return ""
@@ -1417,11 +1422,14 @@ func firewallVerdict(chains map[string][]firewallRule, name string, depth int) s
 var (
 	// nftStatement는 조건이 아닌 문장이다. counter와 log는 판정을 바꾸지 않는다.
 	nftStatement = regexp.MustCompile(`^(?:counter(?: packets \d+ bytes \d+| name \S+)?|log(?: prefix "(?:\\.|[^"\\])*"| (?:level|group|snaplen|queue-threshold) \S+| flags (?:tcp \S+|ip options|skuid|ether|all))*|meta nftrace set [01]) `)
-	nftAnyTCP    = regexp.MustCompile(`^(?:meta l4proto tcp|ip protocol tcp|ip6 nexthdr tcp|ct state (?:\{[^}]*\bnew\b[^}]*\}|(?:\w+,)*new(?:,\w+)*)) `)
+	nftAnyTCP    = regexp.MustCompile(`^(?:meta l4proto|(ip) protocol|(ip6) nexthdr) tcp `)
+	nftFamily    = regexp.MustCompile(`^meta nfproto (?:(ipv4)|ipv6) `)
+	nftAnyNew    = regexp.MustCompile(`^ct state (?:\{[^}]*\bnew\b[^}]*\}|(?:\w+,)*new(?:,\w+)*) `)
 	nftVerdict   = regexp.MustCompile(`^(?:(accept|drop|return)|(reject)(?: with .+)?|(jump|goto) (\S+))$`)
 
 	iptablesComment = regexp.MustCompile(`-m comment --comment (?:"(?:\\.|[^"\\])*"|\S+) `)
-	iptablesAnyTCP  = regexp.MustCompile(`^(?:-p tcp(?: -m tcp)?|-m (?:state --state|conntrack --ctstate) (?:\w+,)*NEW(?:,\w+)*) `)
+	iptablesAnyTCP  = regexp.MustCompile(`^-p tcp(?: -m tcp)? `)
+	iptablesAnyNew  = regexp.MustCompile(`^-m (?:state --state|conntrack --ctstate) (?:\w+,)*NEW(?:,\w+)* `)
 	iptablesVerdict = regexp.MustCompile(`^-([jg]) (\S+)(?: --reject-with \S+)?$`)
 )
 
@@ -1433,8 +1441,16 @@ func parseNftRule(text string) (firewallRule, bool) {
 	for {
 		if length := len(nftStatement.FindString(text)); length > 0 {
 			text = text[length:]
-		} else if length := len(nftAnyTCP.FindString(text)); length > 0 {
-			text, rule.partial = text[length:], true
+		} else if length := len(nftAnyNew.FindString(text)); length > 0 {
+			text = text[length:]
+		} else if match := nftAnyTCP.FindStringSubmatch(text); match != nil {
+			text, rule.partial = text[len(match[0]):], true
+			rule.family = cmp.Or(match[1]+match[2], rule.family)
+		} else if match := nftFamily.FindStringSubmatch(text); match != nil {
+			text, rule.family = text[len(match[0]):], "ip6"
+			if match[1] != "" {
+				rule.family = "ip"
+			}
 		} else {
 			break
 		}
@@ -1457,11 +1473,13 @@ func parseIPTablesRule(text string) (firewallRule, bool) {
 	text = iptablesComment.ReplaceAllString(text, "")
 	var rule firewallRule
 	for {
-		length := len(iptablesAnyTCP.FindString(text))
-		if length == 0 {
+		if length := len(iptablesAnyNew.FindString(text)); length > 0 {
+			text = text[length:]
+		} else if length := len(iptablesAnyTCP.FindString(text)); length > 0 {
+			text, rule.partial = text[length:], true
+		} else {
 			break
 		}
-		text, rule.partial = text[length:], true
 	}
 	match := iptablesVerdict.FindStringSubmatch(text)
 	if match == nil && strings.HasSuffix(text, " -j RETURN") {
@@ -1527,20 +1545,20 @@ func parseNftInputChains(text string) auditFirewall {
 	}
 	firewall := auditFirewall{Tool: "nftables", V6Known: true}
 	for _, input := range inputs {
-		drops := input.drops
-		if verdict := firewallVerdict(chains, input.name, 0); verdict != "" {
-			drops = verdict == "drop"
+		drops := func(family string) bool {
+			verdict := firewallVerdict(chains, input.name, family, 0)
+			return verdict == "drop" || verdict == "" && input.drops
 		}
 		firewall.Chains++
 		firewall.Rules += input.rules
 		// inet 표는 IPv4와 IPv6를 함께 거른다. ip 표는 IPv4만, ip6 표는 IPv6만 거른다. 같은 계열의 chain은 하나라도 버리면 막힌다.
 		if input.family != "ip6" {
-			firewall.Drops = firewall.Drops || drops
+			firewall.Drops = firewall.Drops || drops("ip")
 		}
 		if input.family != "ip" {
 			firewall.V6Chains++
 			firewall.V6Rules += input.rules
-			firewall.V6Drops = firewall.V6Drops || drops
+			firewall.V6Drops = firewall.V6Drops || drops("ip6")
 		}
 	}
 	return firewall
@@ -1571,7 +1589,7 @@ func parseIPTablesInput(text string) auditFirewall {
 			}
 		}
 	}
-	if verdict := firewallVerdict(chains, "INPUT", 0); verdict != "" {
+	if verdict := firewallVerdict(chains, "INPUT", "", 0); verdict != "" {
 		firewall.Drops = verdict == "drop"
 	}
 	return firewall

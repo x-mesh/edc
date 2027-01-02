@@ -505,11 +505,13 @@ type reportDiff struct {
 	After         reportDiffSide    `json:"after"`
 	Entries       []reportDiffEntry `json:"entries"`
 	Summary       reportDiffSummary `json:"summary"`
+	// RedactionDiffers면 같은 주소도 두 report에서 token이 다르다.
+	RedactionDiffers bool `json:"redaction_differs,omitempty"`
 }
 
 // diffReports는 probe 이름으로 두 report를 맞춰 status 변화와 scalar metric 차이를 만든다.
 func diffReports(beforePath string, before Report, afterPath string, after Report) reportDiff {
-	diff := reportDiff{SchemaVersion: "1.0", Before: diffSide(beforePath, before), After: diffSide(afterPath, after), Entries: []reportDiffEntry{}}
+	diff := reportDiff{SchemaVersion: "1.0", Before: diffSide(beforePath, before), After: diffSide(afterPath, after), Entries: []reportDiffEntry{}, RedactionDiffers: before.Redaction != after.Redaction}
 	beforeResults := indexResults(before.Results)
 	afterResults := indexResults(after.Results)
 	names := make(map[string]struct{}, len(beforeResults)+len(afterResults))
@@ -785,6 +787,9 @@ func reportDiffIdentity(diff reportDiff) string {
 			lines = append(lines, T("cli.report.identity_differs"))
 			break
 		}
+	}
+	if diff.RedactionDiffers {
+		lines = append(lines, T("cli.report.redaction_differs"))
 	}
 	lines = append(lines, T("cli.report.status_semantics"))
 	return strings.Join(lines, "\n")

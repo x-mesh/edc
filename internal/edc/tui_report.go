@@ -250,7 +250,7 @@ var (
 func reportDiffIdentityHeading(identity string) string {
 	lines := strings.Split(identity, "\n")
 	for index, line := range lines {
-		if line == T("cli.report.identity_differs") {
+		if line == T("cli.report.identity_differs") || line == T("cli.report.redaction_differs") {
 			lines[index] = richPaint(line, richYellow, false)
 			continue
 		}

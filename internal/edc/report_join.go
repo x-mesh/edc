@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -137,6 +138,11 @@ func runReportJoin(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, T("cli.usage", reportJoinUsage))
+		return 2
+	}
+	if client.report.Redaction != target.report.Redaction {
+		// token이 다르면 같은 출발지도 다른 주소로 보여 SYN이 대상에 오지 않았다는 틀린 판정이 나온다.
+		fmt.Fprintln(os.Stderr, T("join.error.redacted"))
 		return 2
 	}
 	join := joinReports(client, target)
@@ -707,25 +713,18 @@ func joinWindow(run RunInfo) string {
 // redactJoin은 redactReport와 같은 방식으로 주소와 host 이름을 가린다. 두 report의 host 이름과 client가 입력한 대상 이름을
 // 모두 가려야 어느 쪽 파일에서도 상대 host가 드러나지 않는다.
 func redactJoin(join reportJoin, client, target Report) reportJoin {
-	patterns := []struct{ value, label string }{}
+	var hosts []string
 	for _, report := range []Report{client, target} {
-		if hostname, _ := report.Host["hostname"].(string); hostname != "" {
-			patterns = append(patterns, struct{ value, label string }{hostname, "host"})
-		}
+		hostname, _ := report.Host["hostname"].(string)
+		hosts = append(hosts, hostname)
 	}
-	if join.Client.Host != "" && net.ParseIP(join.Client.Host) == nil {
-		patterns = append(patterns, struct{ value, label string }{join.Client.Host, "host"})
+	if net.ParseIP(join.Client.Host) == nil {
+		hosts = append(hosts, join.Client.Host)
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
-		patterns = append(patterns, struct{ value, label string }{home, "home"})
-	}
-	data, _ := json.Marshal(join)
-	text := string(data)
-	for _, pattern := range patterns {
-		text = strings.ReplaceAll(text, pattern.value, token(pattern.label, pattern.value))
-	}
-	text = redactIPAddresses(text)
-	_ = json.Unmarshal([]byte(text), &join)
+	// 정해진 값만 담는 field는 host 이름과 겹쳐도 바꾸지 않는다. 종료 코드와 출력이 이 값으로 정해진다.
+	schema, segment, clientVerdict, targetVerdict, overall := join.SchemaVersion, join.Segment, join.Client.Verdict, join.Target.Verdict, join.Target.OverallVerdict
+	redactStrings(reflect.ValueOf(&join).Elem(), redactNames(hosts...))
+	join.SchemaVersion, join.Segment, join.Client.Verdict, join.Target.Verdict, join.Target.OverallVerdict = schema, segment, clientVerdict, targetVerdict, overall
 	return join
 }
 

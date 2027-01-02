@@ -489,6 +489,7 @@ cli:
     not_regular: "Not a report file (not a regular file): %s"
     unavailable: "unavailable"
     identity_differs: "target or collection identity differs; comparison continues"
+    redaction_differs: "the two reports do not share redaction tokens; the same address can look different"
     status_semantics: "same/changed compare status only; shared scalar and duration deltas appear separately"
     delta_count: "changed metrics: %d"
     socket_count: "sockets opened: %d, closed: %d"

@@ -9,17 +9,12 @@ import (
 	"testing"
 )
 
-const iptablesNamespaceEnv = "EDC_TEST_IPTABLES_HOST_NETNS"
+const iptablesNamespaceEnv = "EDC_TEST_IPTABLES_INSIDE"
 
 // 실제 iptables로 되돌린다. host의 방화벽을 건드리지 않도록 시험 binary를 새 network namespace에서 다시 실행하고,
-// 안쪽에서는 namespace가 정말 다른지 본 뒤에만 iptables를 부른다.
+// 안쪽에서는 환경 변수를 믿지 않고, namespace가 PID 1과 다르고 규칙이 하나도 없을 때만 iptables를 부른다.
 func TestIPTablesRollbackWithRealIPTables(t *testing.T) {
-	namespace, err := os.Readlink("/proc/self/ns/net")
-	if err != nil {
-		t.Fatal(err)
-	}
-	outside := os.Getenv(iptablesNamespaceEnv)
-	if outside == "" {
+	if os.Getenv(iptablesNamespaceEnv) == "" {
 		if os.Geteuid() != 0 {
 			t.Skip("a new network namespace needs root")
 		}
@@ -29,17 +24,28 @@ func TestIPTablesRollbackWithRealIPTables(t *testing.T) {
 			}
 		}
 		command := exec.Command("unshare", "-n", os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
-		command.Env = append(os.Environ(), iptablesNamespaceEnv+"="+namespace)
+		command.Env = append(os.Environ(), iptablesNamespaceEnv+"=1")
 		output, err := command.CombinedOutput()
 		if err != nil || strings.Contains(string(output), "--- SKIP") || !strings.Contains(string(output), "--- PASS: "+t.Name()) {
 			t.Fatalf("in a new network namespace: %v\n%s", err, output)
 		}
 		return
 	}
-	if namespace == outside {
+	runner := systemChangeRunner{}
+	namespace, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.Readlink("/proc/1/ns/net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if namespace == host {
 		t.Fatal("still in the network namespace of the host")
 	}
-	runner := systemChangeRunner{}
+	if rules, err := runner.saveIPTables(context.Background()); err != nil || canonicalIPTables(rules) != "" {
+		t.Fatalf("the network namespace is not new: %v\n%s", err, rules)
+	}
 	restore := func(t *testing.T, rules string) {
 		t.Helper()
 		if output, err := runner.runInput(context.Background(), []byte(rules), "iptables-restore"); err != nil {

@@ -142,7 +142,7 @@ edc change rollback --state /run/edc/change-<run-id>.json
 edc change status
 ```
 
-`authorized-keys`는 공개 키가 담긴 일반 파일을 받습니다. `iptables`는 타이머를 무장하기 전에 `iptables-restore --test`로 규칙을 검사합니다. rollback은 변경 전에 규칙이 없던 table도 비우고 정책을 `ACCEPT`로 되돌립니다.
+`authorized-keys`는 공개 키가 담긴 일반 파일을 받습니다. `iptables`는 타이머를 무장하기 전에 `iptables-restore --test`로 규칙을 검사합니다. 변경 전에 없던 table이 생겼으면 rollback이 그 table을 비우고 정책을 `ACCEPT`로 되돌립니다.
 
 보호된 변경은 한 번에 하나만 실행하세요. apply 뒤에 대상이 바뀌면 `edc`는 rollback할 때 새 상태를 덮어쓰지 않고 거부합니다.
 

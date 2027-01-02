@@ -1402,14 +1402,14 @@ func printDiskUsageStyled(writer io.Writer, disks []diskDetails, signals map[str
 	}
 }
 
-// infoDiskFilesystem은 -v의 Device 줄 뒤에 붙는 파일시스템 종류와 inode 사용률이다. 기본 출력은 inode가 경고 수준일 때만 보인다.
+// infoDiskFilesystem은 -v의 Device 줄 뒤에 붙는 파일시스템 종류와 inode 사용률, 사용/전체 개수다. 기본 출력은 inode가 경고 수준일 때만 보인다.
 func infoDiskFilesystem(style infoStyle, disk diskDetails, signal diskSignal) string {
 	text := ""
 	if fsType := cmp.Or(disk.FSType, signal.FSType); fsType != "" {
 		text += style.dim(" · ") + fsType
 	}
 	if signal.InodesTotal > 0 {
-		text += style.dim(" · ") + fmt.Sprintf("inodes %.1f%%", float64(signal.InodesUsed)/float64(signal.InodesTotal)*100)
+		text += style.dim(" · ") + fmt.Sprintf("inodes %.1f%% (%d/%d)", float64(signal.InodesUsed)/float64(signal.InodesTotal)*100, signal.InodesUsed, signal.InodesTotal)
 	}
 	return text
 }

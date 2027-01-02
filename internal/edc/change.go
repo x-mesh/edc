@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -29,6 +31,9 @@ const (
 type changeRunner interface {
 	routeRunner
 	runInput(context.Context, []byte, string, ...string) (string, error)
+	// saveIPTables는 iptables-save의 표준 출력 전체다. run은 출력을 probeOutputLimit에서 자르므로, 잘린 규칙을
+	// 기준으로 저장하면 롤백이 방화벽을 되돌리지 못한다.
+	saveIPTables(context.Context) (string, error)
 }
 
 type changeSnapshot struct {
@@ -219,7 +224,7 @@ func executeChangeApplyLocked(ctx context.Context, runner changeRunner, input ch
 		return rollbackChangeAfterApplyFailure(ctx, runner, input, snapshot, probe, started, err)
 	}
 	if snapshot.Kind == changeKindIPTables {
-		appliedState, err := runner.run(ctx, "iptables-save")
+		appliedState, err := runner.saveIPTables(ctx)
 		if err != nil {
 			return rollbackChangeAfterApplyFailure(ctx, runner, input, snapshot, probe, started, fmt.Errorf("iptables-save after apply: %w", err))
 		}
@@ -239,7 +244,7 @@ func executeChangeApplyLocked(ctx context.Context, runner changeRunner, input ch
 
 func rollbackChangeAfterApplyFailure(ctx context.Context, runner changeRunner, input changeInput, snapshot changeSnapshot, probe string, started time.Time, applyErr error) Result {
 	if snapshot.Kind == changeKindIPTables && len(snapshot.AppliedState) == 0 {
-		if current, err := runner.run(ctx, "iptables-save"); err == nil {
+		if current, err := runner.saveIPTables(ctx); err == nil {
 			snapshot.AppliedState = []byte(current)
 			_ = writeChangeState(input.statePath, snapshot)
 		}
@@ -297,7 +302,7 @@ func prepareChangeSnapshot(ctx context.Context, runner changeRunner, input chang
 		if _, err := runner.runInput(ctx, rules, "iptables-restore", "--test"); err != nil {
 			return changeSnapshot{}, fmt.Errorf("%s: %w", T("change.error.rules_invalid"), err)
 		}
-		output, err := runner.run(ctx, "iptables-save")
+		output, err := runner.saveIPTables(ctx)
 		if err != nil {
 			return changeSnapshot{}, fmt.Errorf("iptables-save: %w", err)
 		}
@@ -400,7 +405,7 @@ func rollbackChange(ctx context.Context, runner changeRunner, snapshot changeSna
 		}
 		return nil
 	case changeKindIPTables:
-		current, err := runner.run(ctx, "iptables-save")
+		current, err := runner.saveIPTables(ctx)
 		if err != nil {
 			return fmt.Errorf("iptables-save: %w", err)
 		}
@@ -410,10 +415,10 @@ func rollbackChange(ctx context.Context, runner changeRunner, snapshot changeSna
 		if len(snapshot.AppliedState) > 0 && canonicalIPTables(current) != canonicalIPTables(string(snapshot.AppliedState)) {
 			return errors.New(T("change.error.rollback_target_changed"))
 		}
-		if _, err := runner.runInput(ctx, snapshot.Data, "iptables-restore"); err != nil {
+		if _, err := runner.runInput(ctx, iptablesRestoreInput(string(snapshot.Data), current), "iptables-restore"); err != nil {
 			return fmt.Errorf("iptables-restore: %w", err)
 		}
-		current, err = runner.run(ctx, "iptables-save")
+		current, err = runner.saveIPTables(ctx)
 		if err != nil {
 			return fmt.Errorf("iptables-save: %w", err)
 		}
@@ -426,25 +431,86 @@ func rollbackChange(ctx context.Context, runner changeRunner, snapshot changeSna
 	}
 }
 
-// canonicalIPTables는 iptables-save 출력에서 규칙이 아닌 부분을 뺀다. 이 명령은 실행할 때마다 시각
-// 주석과 체인의 패킷·바이트 카운터를 새로 적는다. 원문을 그대로 비교하면 규칙이 같아도 늘 다르다고
-// 나와, 타이머의 롤백이 모든 호스트에서 외부 변경으로 보고 거부했다(검증 VM에서 재현).
-func canonicalIPTables(text string) string {
-	lines := strings.Split(text, "\n")
-	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
+type iptablesTable struct {
+	// policies는 내장 chain의 기본 정책이고, 사용자 chain은 "-"다.
+	policies map[string]string
+	rules    []string
+}
+
+// parseIPTables는 iptables-save 출력을 표로 나눈다. 시각 주석과 chain의 패킷·바이트 카운터는 버린다. 표 밖의 줄은 rest다.
+func parseIPTables(text string) (tables map[string]*iptablesTable, rest []string) {
+	tables = map[string]*iptablesTable{}
+	var table *iptablesTable
+	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+		switch {
+		case line == "" || strings.HasPrefix(line, "#"):
+		case strings.HasPrefix(line, "*"):
+			table = &iptablesTable{policies: map[string]string{}}
+			tables[line[1:]] = table
+		case table == nil:
+			rest = append(rest, line)
+		case line == "COMMIT":
+			table = nil
+		case strings.HasPrefix(line, ":"):
+			if fields := strings.Fields(line[1:]); len(fields) >= 2 {
+				table.policies[fields[0]] = fields[1]
+				continue
+			}
+			table.rules = append(table.rules, line)
+		default:
+			table.rules = append(table.rules, line)
 		}
-		if strings.HasPrefix(line, ":") && strings.HasSuffix(line, "]") {
-			if index := strings.LastIndex(line, " ["); index > 0 {
-				line = line[:index]
+	}
+	return tables, rest
+}
+
+// canonicalIPTables는 iptables-save 출력에서 방화벽의 동작과 무관한 부분을 뺀다. 이 명령은 실행할 때마다 시각
+// 주석과 chain의 패킷·바이트 카운터를 새로 적는다. 원문을 그대로 비교하면 규칙이 같아도 늘 다르다고
+// 나와, 타이머의 롤백이 모든 호스트에서 외부 변경으로 보고 거부했다(검증 VM에서 재현).
+// 한 번 생긴 표는 비워도 출력에 남고 표의 순서도 바뀔 수 있어, 규칙이 없고 정책이 모두 ACCEPT인 표는 없는 표와 같게 본다.
+func canonicalIPTables(text string) string {
+	tables, lines := parseIPTables(text)
+	for _, name := range slices.Sorted(maps.Keys(tables)) {
+		table := tables[name]
+		var body []string
+		for _, chain := range slices.Sorted(maps.Keys(table.policies)) {
+			if policy := table.policies[chain]; policy != "ACCEPT" {
+				body = append(body, ":"+chain+" "+policy)
 			}
 		}
-		kept = append(kept, line)
+		if body = append(body, table.rules...); len(body) > 0 {
+			lines = append(append(lines, "*"+name), body...)
+		}
 	}
-	return strings.Join(kept, "\n")
+	return strings.Join(lines, "\n")
+}
+
+// iptablesRestoreInput은 current를 baseline으로 되돌리는 iptables-restore 입력이다. iptables-restore는 입력에 있는
+// 표만 바꾼다. baseline에 없던 표는 비우고 정책을 ACCEPT로 되돌리는 구간을 덧붙여야 적용한 규칙이 남지 않는다.
+func iptablesRestoreInput(baseline, current string) []byte {
+	before, _ := parseIPTables(baseline)
+	now, _ := parseIPTables(current)
+	var extra strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(now)) {
+		if before[name] != nil {
+			continue
+		}
+		extra.WriteString("*" + name + "\n")
+		for _, chain := range slices.Sorted(maps.Keys(now[name].policies)) {
+			if now[name].policies[chain] != "-" {
+				extra.WriteString(":" + chain + " ACCEPT [0:0]\n")
+			}
+		}
+		extra.WriteString("COMMIT\n")
+	}
+	if extra.Len() == 0 {
+		return []byte(baseline)
+	}
+	if baseline != "" && !strings.HasSuffix(baseline, "\n") {
+		baseline += "\n"
+	}
+	return []byte(baseline + extra.String())
 }
 
 func changeAppliedMode(snapshot changeSnapshot) uint32 {
@@ -767,7 +833,8 @@ func readChangeState(path string) (changeSnapshot, error) {
 	if snapshot.Kind == changeKindAuthorizedKeys && (!filepath.IsAbs(snapshot.Path) || (filepath.Base(snapshot.Path) != "authorized_keys" && filepath.Base(snapshot.Path) != "authorized_keys2") || len(snapshot.AppliedData) == 0) {
 		return changeSnapshot{}, errors.New(T("change.error.invalid_state"))
 	}
-	if snapshot.Kind == changeKindIPTables && (len(snapshot.Data) == 0 || len(snapshot.AppliedData) == 0) {
+	// 규칙이 없던 호스트의 Data는 빈 문자열이다. 항목이 아예 없는 상태만 거부한다.
+	if snapshot.Kind == changeKindIPTables && (snapshot.Data == nil || len(snapshot.AppliedData) == 0) {
 		return changeSnapshot{}, errors.New(T("change.error.invalid_state"))
 	}
 	return snapshot, nil

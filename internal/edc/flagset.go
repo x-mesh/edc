@@ -7,12 +7,18 @@ import (
 	"strings"
 )
 
+// flagSetCreated는 시험이 명령마다 만든 flag 집합을 모으는 자리다. 실행할 때는 nil이다.
+var flagSetCreated func(*flag.FlagSet)
+
 // newFlagSet은 edc의 flag 집합이다. 잘못된 flag를 주면 flag package가 오류 한 줄을 먼저 쓰고 Usage를 부른다.
 // 기본 Usage는 "-json string"처럼 대시 하나짜리 flag 목록을 쏟아 내서, edc help 안내 한 줄로 바꾼다.
 func newFlagSet(name string) *flag.FlagSet {
 	set := flag.NewFlagSet(name, flag.ContinueOnError)
 	command, _, _ := strings.Cut(name, " ")
 	set.Usage = func() { fmt.Fprintln(set.Output(), T("cli.error.flag_help", "edc help "+command)) }
+	if flagSetCreated != nil {
+		flagSetCreated(set)
+	}
 	return set
 }
 

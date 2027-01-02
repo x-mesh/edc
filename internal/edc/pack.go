@@ -165,7 +165,7 @@ func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		width = packRowWidth(paths)
 	}
 	done, skipped, failed := 0, 0, 0
-	compressed := 0
+	compressed, interrupted := 0, false
 	for _, path := range paths {
 		if ctx.Err() != nil {
 			break
@@ -175,7 +175,8 @@ func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			compressed++
 		}
 		if err != nil {
-			if ctx.Err() != nil {
+			// --rm이 입력을 되돌린 신호는 ctx가 취소되기 전에 오류로 올 수 있고, SIGHUP은 ctx를 취소하지 않는다.
+			if interrupted = errors.As(err, new(codecInterruptError)); interrupted || ctx.Err() != nil {
 				break
 			}
 			if other, ok := packPairedInput(err, paths); rows && ok {
@@ -199,7 +200,7 @@ func packRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, line)
 		}
 	}
-	if ctx.Err() != nil {
+	if interrupted || ctx.Err() != nil {
 		fmt.Fprintln(stderr, T("pack.cancelled"))
 		return 4
 	}

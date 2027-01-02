@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -190,6 +191,10 @@ func runCodec(paths []string, options codecOptions, usage string) int {
 			}
 			fmt.Fprintln(options.stderr, T("compress.failed", options.command, codecName(path), text))
 			failed = true
+			var interrupted codecInterruptError
+			if errors.As(err, &interrupted) {
+				return 128 + int(interrupted.signal)
+			}
 			continue
 		}
 		// stdout으로 쓸 때는 받는 쪽이 less 같은 화면일 수 있어 결과 줄을 섞지 않는다.
@@ -239,6 +244,10 @@ func codecErrorText(err error) string {
 			return T("compress.error.in_use_unknown")
 		}
 		return T("compress.error.in_use", inUse.pid)
+	}
+	var interrupted codecInterruptError
+	if errors.As(err, &interrupted) {
+		return T("compress.error.interrupted")
 	}
 	switch {
 	case errors.Is(err, errCodecExists):
@@ -428,10 +437,16 @@ var codecRemoveHook func(stage string)
 // 고쳐 쓰고 수정 시각을 되돌린 입력도 이것으로 잡는다. 크기와 수정 시각은 아직 쓰이는 로그를 옮기기 전에 거르는 데 쓴다.
 // 다시 읽기 전에 그 파일을 쓰기 모드로 연 프로세스가 없는지 본다. 열린 fd로 쓰는 것은 이름을 옮겨도 막을 수 없으므로,
 // 그런 프로세스가 있으면 다시 읽은 뒤에도 쓸 수 있다.
-func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int64, digest *maphash.Hash) error {
+func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int64, digest *maphash.Hash) (err error) {
 	if err := codecInputUnchanged(input, opened, read); err != nil {
 		return err
 	}
+	// 옮긴 뒤 신호에 바로 죽으면 입력이 숨은 디렉터리에 남고, 그 파일에 쓰던 프로세스의 로그도 그리로 간다. 지우거나 되돌릴
+	// 때까지 신호를 미룬다.
+	interrupt := codecHoldSignals()
+	// inPlace는 입력이 제자리에 있다는 뜻이다. 지웠거나 되돌리지 못했으면 입력을 그대로 두었다고 알릴 수 없다.
+	inPlace := true
+	defer func() { err = interrupt.release(err, inPlace) }()
 	if codecRemoveHook != nil {
 		codecRemoveHook("move")
 	}
@@ -445,6 +460,7 @@ func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int6
 		os.Remove(hold)
 		return err
 	}
+	inPlace = false
 	moved, err := os.Lstat(held)
 	if err == nil && !os.SameFile(opened, moved) {
 		err = errCodecChanged
@@ -454,7 +470,7 @@ func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int6
 		leased, err = codecCheckWriters(input, held, moved)
 	}
 	if err == nil {
-		err = codecSameData(input, read, digest)
+		err = codecSameData(input, read, digest, interrupt.check)
 	}
 	if err == nil && codecRemoveHook != nil {
 		codecRemoveHook("delete")
@@ -463,6 +479,9 @@ func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int6
 	// 지우기 직전에 lease가 깨지는 중인지 본다.
 	if err == nil && leased && codecLeaseBroken(input) {
 		err = codecInUseError{}
+	}
+	if err == nil {
+		err = interrupt.check()
 	}
 	if err == nil {
 		if err = os.Remove(held); err == nil {
@@ -477,6 +496,7 @@ func codecRemoveInput(path string, input *os.File, opened fs.FileInfo, read int6
 	if linkErr := os.Link(held, path); linkErr != nil {
 		return linkErr
 	}
+	inPlace = true
 	os.Remove(held)
 	os.Remove(hold)
 	return err
@@ -494,12 +514,73 @@ func codecInputUnchanged(input *os.File, opened fs.FileInfo, read int64) error {
 	return nil
 }
 
+// codecInterruptError는 --rm이 입력을 지우기 전에 신호를 받아 입력을 제자리로 되돌렸다는 뜻이다.
+type codecInterruptError struct{ signal syscall.Signal }
+
+func (err codecInterruptError) Error() string { return err.signal.String() }
+
+// codecInterrupt는 입력을 옮겨 둔 동안 받은 신호를 모은다.
+type codecInterrupt struct {
+	signals chan os.Signal
+	err     error
+}
+
+func codecHoldSignals() *codecInterrupt {
+	interrupt := &codecInterrupt{signals: make(chan os.Signal, 1)}
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		// nohup이나 셸의 &가 무시하게 둔 신호를 Notify하면 다시 받게 되어, 로그아웃할 때 작업이 멈춘다.
+		if !signal.Ignored(sig) {
+			signal.Notify(interrupt.signals, sig)
+		}
+	}
+	return interrupt
+}
+
+// check는 신호를 받았으면 codecInterruptError를 돌려준다.
+func (interrupt *codecInterrupt) check() error {
+	if interrupt.err == nil {
+		select {
+		case received := <-interrupt.signals:
+			interrupt.err = codecInterruptError{signal: received.(syscall.Signal)}
+		default:
+		}
+	}
+	return interrupt.err
+}
+
+// release는 신호를 원래대로 돌리고 호출자에게 돌려줄 오류를 정한다. 다른 오류로 입력을 남기는 동안 받은 신호도 중단으로 알려야
+// 호출자가 다음 입력으로 넘어가지 않는다. 입력이 제자리에 없으면 err를 그대로 두고 신호를 다시 보낸다.
+func (interrupt *codecInterrupt) release(err error, inPlace bool) error {
+	signal.Stop(interrupt.signals)
+	var received codecInterruptError
+	if !errors.As(interrupt.check(), &received) {
+		return err
+	}
+	if err != nil && inPlace {
+		return received
+	}
+	syscall.Kill(os.Getpid(), received.signal)
+	return err
+}
+
+type codecCheckedReader struct {
+	reader io.Reader
+	check  func() error
+}
+
+func (checked codecCheckedReader) Read(buffer []byte) (int, error) {
+	if err := checked.check(); err != nil {
+		return 0, err
+	}
+	return checked.reader.Read(buffer)
+}
+
 // codecSameData는 입력을 처음부터 다시 읽어 변환할 때 읽은 데이터와 같은지 hash로 본다. 한 바이트 더 읽어 그사이 늘어난
 // 입력도 잡는다.
-func codecSameData(input *os.File, read int64, digest *maphash.Hash) error {
+func codecSameData(input *os.File, read int64, digest *maphash.Hash, check func() error) error {
 	var again maphash.Hash
 	again.SetSeed(digest.Seed())
-	n, err := io.CopyBuffer(&again, io.NewSectionReader(input, 0, read+1), make([]byte, codecBufferSize))
+	n, err := io.CopyBuffer(&again, codecCheckedReader{reader: io.NewSectionReader(input, 0, read+1), check: check}, make([]byte, codecBufferSize))
 	if err != nil {
 		return err
 	}

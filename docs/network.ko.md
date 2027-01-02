@@ -35,6 +35,8 @@ edc report diff before.json after.json
 
 기본적으로 터미널과 JSON에 실제 IP 주소를 보여줍니다. `--redact`를 주면 `<ip:...>`로 가립니다.
 
+한 번의 실행 안에서 같은 주소는 늘 같은 token이 됩니다. token은 실행마다 새로 만든 임의의 키로 계산하므로 token에서 주소를 계산해 낼 수 없고, 서로 다른 실행의 token은 일치하지 않습니다. `redaction.key_id`가 같은 report끼리는 token을 비교할 수 있습니다. 비교할 수 없는 두 report를 주면 `edc report diff`가 알려 줍니다.
+
 `edc dns lookup`은 시스템 답을 읽습니다. 그 답에 IPv4나 IPv6 주소가 없으면 이 host에 설정된 DNS 서버(macOS는 `scutil --dns`, Linux는 `/etc/resolv.conf`)에도 물어 빠진 주소를 더합니다. IPv4가 빠졌으면 WARN입니다. 이 host의 프로그램은 시스템 답을 쓰므로 접속에 실패할 수 있기 때문입니다. JSON에서는 전체 주소가 `addresses`에, 시스템 답이 `system_addresses`에 있습니다. 더한 주소에는 답한 DNS 서버를 함께 적습니다. `/etc/hosts`나 사내 DNS 영역에 있는 이름이면 그 서버가 다른 host의 주소를 답할 수 있습니다. 점이 없는 이름, `.local` 이름, IP 주소는 시스템 답만 씁니다. 터미널이 좁아 결과 줄이 잘리면 그 아래 표에 모든 주소를 보여 줍니다.
 
 시스템 답 대신 DNS 서버 하나에 직접 물으려면 `edc dns lookup --resolver 8.8.8.8 example.com`을 씁니다. host의 DNS 설정은 바꾸지 않습니다.
@@ -219,6 +221,8 @@ tunnel이나 firewall 너머로 TCP 연결이 안 될 때는 명령 두 개를 �
 ```bash
 edc report join [--json <path|->] [--redact] client.json target.json
 ```
+
+두 report는 `--redact` 없이 저장하고, 출력에서 주소를 가리려면 `report join`에 `--redact`를 주세요. 한쪽만 가렸거나 서로 다른 실행에서 가린 report는 거부하고 종료 코드 2로 끝납니다.
 
 client의 출발지 주소를 대상 report의 `sources`와 맞춘 뒤 위 표를 두 판정에 적용하고, 실제 주소를 채운 장비 담당자용 확인 목록을 출력합니다.
 

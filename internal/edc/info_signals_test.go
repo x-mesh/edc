@@ -297,7 +297,7 @@ func TestInfoVerboseDiskShowsFilesystemAndPhysicalDisks(t *testing.T) {
 	var verbose, compact bytes.Buffer
 	printDiskUsage(&verbose, disks, signals, false, true)
 	printDiskUsage(&compact, disks, signals, false, false)
-	if !strings.Contains(verbose.String(), "Device: /dev/mapper/onn-root · ext4 · inodes 2.1%\n") {
+	if !strings.Contains(verbose.String(), "Device: /dev/mapper/onn-root · ext4 · inodes 2.1% (21/1000)\n") {
 		t.Fatalf("verbose disk =\n%s", verbose.String())
 	}
 	if strings.Contains(compact.String(), "ext4") || strings.Contains(compact.String(), "inodes") {

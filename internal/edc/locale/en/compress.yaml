@@ -17,4 +17,5 @@ compress:
     in_use: "process %d has the input open for writing; edc kept it"
     no_proc: "edc cannot look for processes that write the input, because /proc is not available; edc kept it. Mount /proc, or delete the input yourself"
     in_use_unknown: "another process has the input open for writing; edc kept it"
+    interrupted: "the process was interrupted before the delete; edc kept the input"
     unchecked: "edc cannot see every process that may write the input; edc kept it. Run edc as root or as the owner of the input, or delete the input yourself"

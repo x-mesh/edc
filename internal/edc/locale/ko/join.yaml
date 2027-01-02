@@ -2,6 +2,7 @@
 join:
   error:
     not_pair: "report join에는 tcp.diagnose report 하나와 tcp.expect report 하나가 필요합니다: %s은(는) %s, %s은(는) %s입니다"
+    redacted: "두 report를 맞춰 볼 수 없습니다. --redact는 실행할 때마다 같은 주소를 다른 token으로 가립니다. 두 report를 --redact 없이 저장한 뒤 report join --redact를 쓰세요"
     no_probe: "tcp.diagnose도 tcp.expect도 아님"
   label:
     latency: "지연"

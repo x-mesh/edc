@@ -2,6 +2,7 @@
 join:
   error:
     not_pair: "report join needs one tcp.diagnose report and one tcp.expect report: %s is %s, %s is %s"
+    redacted: "report join cannot compare these reports: --redact hides the same address as a different token in each run. Save both reports without --redact, then use report join --redact"
     no_probe: "neither tcp.diagnose nor tcp.expect"
   label:
     latency: "latency"

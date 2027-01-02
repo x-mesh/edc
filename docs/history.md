@@ -47,7 +47,7 @@ On macOS, `audit`, `events`, `changes`, and `info.pressure` show `skip`. Without
 
 The file has mode 0600 because it holds account names, sudo rules, and process names. edc does not replace a file that is already at the output path, and it does not follow a symlink there. This refusal returns exit code `2`. Add `--force` to replace the file. edc then writes a new 0600 file and moves it onto the path.
 
-`--redact` hides the host name, the home path, and IP addresses only. Account names, sudo rules, and process names stay in the report.
+`--redact` hides the host name, the home path, and IP addresses only. Account names, sudo rules, and process names stay in the report. The tokens differ between runs, so `report diff` of two redacted reports shows every listening socket with an address as closed and opened again. To compare snapshots, save them without `--redact`.
 
 After saving, edc prints the database or file path, collected sections and their statuses, and commands to browse the saved data. The exit code is `1` if a result is `fail`, and `0` otherwise. Usage errors and write errors return `2`.
 

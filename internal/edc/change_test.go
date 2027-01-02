@@ -28,6 +28,10 @@ func (runner *fakeChangeRunner) run(_ context.Context, name string, args ...stri
 	return runner.outputs[key], runner.errors[key]
 }
 
+func (runner *fakeChangeRunner) saveIPTables(ctx context.Context) (string, error) {
+	return runner.run(ctx, "iptables-save")
+}
+
 func (runner *fakeChangeRunner) runInput(_ context.Context, input []byte, name string, args ...string) (string, error) {
 	runner.inputs = append(runner.inputs, append([]byte(nil), input...))
 	key := strings.Join(append([]string{name}, args...), " ")

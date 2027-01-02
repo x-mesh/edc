@@ -48,7 +48,7 @@ audit:
     cloud_note: "edc sees only this host, a cloud security group can still block the port"
     docker_note: "docker-proxy owns a port, docker publishes it through FORWARD, so the INPUT policy does not apply, check the DOCKER-USER chain"
     firewall_drops: "%s drops inbound traffic that no rule accepts (%d input chains, %d rules)"
-    firewall_rules: "%s accepts by default, %d input rules (edc does not read the rule order)"
+    firewall_rules: "%s accepts by default, %d input rules (a rule can still block one port)"
     firewall_open: "%s has no input rule, the host accepts all inbound traffic"
     allowed_ports: "allow_ports in the config accepts %s"
     forward_off: "IP forwarding is off"

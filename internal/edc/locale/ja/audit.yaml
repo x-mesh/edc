@@ -48,7 +48,7 @@ audit:
     cloud_note: "edc はこのホストだけを見ます。クラウドのセキュリティグループがポートを塞いでいる場合があります"
     docker_note: "docker-proxy が開いたポートは FORWARD を通るため INPUT のポリシーは効きません。DOCKER-USER chain を確認してください"
     firewall_drops: "%s: どのルールにも合わない受信を遮断 (input chain %d 個、ルール %d 個)"
-    firewall_rules: "%s: 既定で許可、input ルール %d 個 (ルールの順序は解釈しない)"
+    firewall_rules: "%s: 既定で許可、input ルール %d 個 (特定のポートを遮断するルールはあり得る)"
     firewall_open: "%s に input ルールがなく、受信をすべて許可しています"
     allowed_ports: "設定の allow_ports が %s を許可しています"
     forward_off: "IP forwarding オフ"

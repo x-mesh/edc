@@ -62,9 +62,9 @@ func TestRedactGivesOneTokenBehindALabel(t *testing.T) {
 	for _, address := range []string{"2001:db8::1", "fd00::", "::1", "2001:db8:0:1:2:3:4:5"} {
 		alone := redactIPAddresses(address)
 		for _, test := range []struct{ label, want string }{
-			{"src:", "src:"}, {"iface:", "iface:"}, {"ipv6 src:", "ipv6 src:"}, {"SRC:", "SRC:"}, {"addr:", "addr:"},
-			// 숫자가 있으면 주소가 붙어 쓰인 것일 수 있어 그 묶음까지 가린다.
-			{"eth0:", "eth"}, {"host12:", "host"},
+			{"addr:", "addr:"},
+			// 주소가 낱말에 붙어 쓰인 것일 수 있어 16진수로 읽히는 끝 글자까지 가린다.
+			{"src:", "sr"}, {"iface:", "i"}, {"SRC:", "SR"}, {"eth0:", "eth"}, {"host12:", "host"},
 		} {
 			for _, after := range []string{"", ".", " ", ","} {
 				if got := redactIPAddresses(test.label + address + after); got != test.want+alone+after {
@@ -73,7 +73,8 @@ func TestRedactGivesOneTokenBehindALabel(t *testing.T) {
 			}
 		}
 	}
-	for _, glued := range []string{"x2001:db8::1", "v2001:db8:0:1:2:3:4:5"} {
+	// 이름표인지 주소의 첫 묶음인지 알 수 없을 때 token은 달라도 되지만, 주소의 조각이 남으면 안 된다.
+	for _, glued := range []string{"x2001:db8::1", "v2001:db8:0:1:2:3:4:5", "xdead:beef::1", "xfdab:cd::1"} {
 		if got := tokenPattern.ReplaceAllString(redactIPAddresses(glued), "|"); got != glued[:1]+"|" {
 			t.Errorf("%q became %q", glued, got)
 		}
@@ -211,8 +212,13 @@ func TestRedactReportDoesNotPassWithoutItsValues(t *testing.T) {
 		results = append(results, Result{Probe: "x", Status: status, Metrics: map[string]interface{}{"rate": math.NaN()}})
 	}
 	report := buildReport("test", time.Now(), nil, results, true)
-	if want := (Summary{Warn: 2, Fail: 1, Skip: 1}); report.Summary != want || summarize(report.Results) != want {
-		t.Errorf("summary %+v, results %+v", report.Summary, report.Results)
+	if want := (Summary{Warn: 2, Fail: 1, Skip: 1}); report.Summary != want {
+		t.Errorf("summary %+v, want %+v", report.Summary, want)
+	}
+	for index, want := range []Status{StatusWarn, StatusWarn, StatusFail, StatusSkip} {
+		if got := report.Results[index].Status; got != want {
+			t.Errorf("result %d is %s, want %s", index, got, want)
+		}
 	}
 }
 

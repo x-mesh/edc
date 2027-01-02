@@ -247,6 +247,9 @@ func codecErrorText(err error) string {
 	}
 	var interrupted codecInterruptError
 	if errors.As(err, &interrupted) {
+		if interrupted.displaced != nil {
+			return interrupted.displaced.Error()
+		}
 		return T("compress.error.interrupted")
 	}
 	switch {
@@ -514,10 +517,16 @@ func codecInputUnchanged(input *os.File, opened fs.FileInfo, read int64) error {
 	return nil
 }
 
-// codecInterruptError는 --rm이 입력을 지우기 전에 신호를 받아 입력을 제자리로 되돌렸다는 뜻이다.
-type codecInterruptError struct{ signal syscall.Signal }
+// codecInterruptError는 --rm이 입력을 지우기 전에 신호를 받아 입력을 제자리로 되돌렸다는 뜻이다. displaced가 있으면 입력이
+// 제자리에 없고, displaced가 그 까닭과 경로를 담는다.
+type codecInterruptError struct {
+	signal    syscall.Signal
+	displaced error
+}
 
 func (err codecInterruptError) Error() string { return err.signal.String() }
+
+func (err codecInterruptError) Unwrap() error { return err.displaced }
 
 // codecInterrupt는 입력을 옮겨 둔 동안 받은 신호를 모은다.
 type codecInterrupt struct {
@@ -549,18 +558,22 @@ func (interrupt *codecInterrupt) check() error {
 }
 
 // release는 신호를 원래대로 돌리고 호출자에게 돌려줄 오류를 정한다. 다른 오류로 입력을 남기는 동안 받은 신호도 중단으로 알려야
-// 호출자가 다음 입력으로 넘어가지 않는다. 입력이 제자리에 없으면 err를 그대로 두고 신호를 다시 보낸다.
+// 호출자가 다음 입력으로 넘어가지 않는다. 입력을 지운 뒤에 온 신호만 다시 보낸다. 오류가 있을 때 다시 보내면 호출자가 입력이
+// 남은 경로를 쓰기 전에 죽는다.
 func (interrupt *codecInterrupt) release(err error, inPlace bool) error {
 	signal.Stop(interrupt.signals)
 	var received codecInterruptError
 	if !errors.As(interrupt.check(), &received) {
 		return err
 	}
-	if err != nil && inPlace {
+	if err != nil {
+		if !inPlace {
+			received.displaced = err
+		}
 		return received
 	}
 	syscall.Kill(os.Getpid(), received.signal)
-	return err
+	return nil
 }
 
 type codecCheckedReader struct {

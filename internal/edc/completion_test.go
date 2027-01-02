@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -382,5 +383,18 @@ func TestWriteCompletionAITasksListsRunningWork(t *testing.T) {
 	writeCompletionAITasks(&buffer, claudeDir, now)
 	if got := buffer.String(); got != "b1:shell run the tests\n" {
 		t.Fatalf("ai-tasks = %q", got)
+	}
+}
+
+// _arguments의 값 설명에 콜론을 그대로 쓰면 그 뒤를 동작으로 읽는다. host:port라고 쓰면 Tab을 누를 때 port라는 명령을 실행한다.
+func TestZshCompletionValueActionsAreNotCommands(t *testing.T) {
+	specs := regexp.MustCompile(`\]:{1,2}((?:\\.|[^:'\\])*):([^':]*)'`).FindAllStringSubmatch(renderCompletion(zshCompletion, zshCommandList()), -1)
+	if len(specs) < 20 {
+		t.Fatalf("found only %d option values with an action", len(specs))
+	}
+	for _, spec := range specs {
+		if action := spec[2]; action != "" && !strings.ContainsAny(action[:1], "_({ ") {
+			t.Errorf("value %q runs the command %q", spec[1], action)
+		}
 	}
 }

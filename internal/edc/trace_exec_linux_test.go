@@ -166,7 +166,7 @@ func TestTraceExecReportsAnOOMKill(t *testing.T) {
 	if err != nil || !strings.Contains(string(controllers), "memory") {
 		t.Skip("needs cgroup v2 with the memory controller")
 	}
-	dir := fmt.Sprintf("/sys/fs/cgroup/edc-trace-oom-%d", os.Getpid())
+	dir := fmt.Sprintf("/sys/fs/cgroup/edc-test-oom-%d", os.Getpid())
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Skip(err)
 	}

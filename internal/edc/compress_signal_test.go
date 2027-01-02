@@ -1,7 +1,7 @@
 package edc
 
 import (
-	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -120,32 +120,70 @@ func TestPackReportsASignalThatCameWithAnotherError(t *testing.T) {
 	}
 }
 
-// 되돌리지 못한 입력을 그대로 두었다고 알리지 않는다. 원래 오류를 돌려주고 신호는 다시 보낸다.
-func TestCodecSignalDoesNotHideAFailedRestore(t *testing.T) {
-	again := make(chan os.Signal, 8)
-	path := filepath.Join(t.TempDir(), "a.log")
-	codecWrite(t, path, []byte("line\n"), 0o644, time.Now().Add(-time.Hour))
-	codecRemoveHook = func(stage string) {
-		switch stage {
-		case "delete":
-			codecSendSignal(t, syscall.SIGTERM)
-		case "restore":
-			signal.Notify(again, syscall.SIGTERM)
-			if err := os.WriteFile(path, []byte("taken\n"), 0o644); err != nil {
-				t.Error(err)
-			}
+// 되돌리지 못했으면 입력이 남은 경로를 알린 뒤에 신호로 끝난 것처럼 끝낸다. 신호를 바로 다시 보내면 경로를 쓰기 전에 죽는다.
+func TestCodecSignalReportsAFailedRestore(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		run  func(stderr *os.File, paths ...string) int
+		code int
+	}{
+		{"compress", func(stderr *os.File, paths ...string) int {
+			return compressRun(append([]string{"--rm"}, paths...), os.Stdin, os.Stdout, stderr)
+		}, 128 + int(syscall.SIGTERM)},
+		{"pack", func(stderr *os.File, paths ...string) int {
+			return packRun(t.Context(), append([]string{"--rm"}, paths...), stderr, stderr)
+		}, 4},
+	} {
+		for _, inputs := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/%d", test.name, inputs), func(t *testing.T) {
+				again := make(chan os.Signal, 8)
+				dir := t.TempDir()
+				var paths []string
+				for _, name := range []string{"a.log", "b.log"}[:inputs] {
+					paths = append(paths, filepath.Join(dir, name))
+					codecWrite(t, filepath.Join(dir, name), []byte("line\n"), 0o644, time.Now().Add(-time.Hour))
+				}
+				codecRemoveHook = func(stage string) {
+					switch stage {
+					case "delete":
+						codecSendSignal(t, syscall.SIGTERM)
+					case "restore":
+						// 다시 보낸 신호가 이 시험 process를 끝내지 않게 받아 둔다.
+						signal.Notify(again, syscall.SIGTERM)
+						if err := os.WriteFile(paths[0], []byte("taken\n"), 0o644); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				t.Cleanup(func() { codecRemoveHook = nil; signal.Stop(again) })
+				stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stderr.Close()
+				if code := test.run(stderr, paths...); code != test.code {
+					t.Errorf("exit code %d, want %d", code, test.code)
+				}
+				held, _ := filepath.Glob(filepath.Join(dir, ".edc-*.rm", "a.log"))
+				if len(held) != 1 {
+					t.Fatalf("held = %v", held)
+				}
+				text, _ := os.ReadFile(stderr.Name())
+				if !strings.Contains(string(text), held[0]) || strings.Contains(string(text), T("compress.error.interrupted")) {
+					t.Errorf("stderr does not name %s: %q", held[0], text)
+				}
+				if inputs == 2 {
+					if _, err := os.Stat(paths[1] + ".gz"); err == nil {
+						t.Error("edc went on to the next input")
+					}
+				}
+				select {
+				case <-again:
+					t.Error("the signal was sent again")
+				case <-time.After(200 * time.Millisecond):
+				}
+			})
 		}
-	}
-	t.Cleanup(func() { codecRemoveHook = nil; signal.Stop(again) })
-	_, err := codecPath(path, codecRemoveOptions(), false)
-	var link *os.LinkError
-	if !errors.As(err, &link) {
-		t.Errorf("err = %v, want the two paths", err)
-	}
-	select {
-	case <-again:
-	case <-time.After(10 * time.Second):
-		t.Error("the signal was lost")
 	}
 }
 

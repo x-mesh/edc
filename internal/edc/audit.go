@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -195,7 +196,7 @@ type auditFirewall struct {
 	Tool string
 	// Chains는 input hook에 걸린 filter chain의 수다. 0이면 들어오는 트래픽을 거르는 규칙이 없다.
 	Chains, Rules int
-	// Drops는 규칙에 맞지 않은 트래픽을 버리는지다. 기본 정책이 drop이거나 마지막 규칙이 조건 없는 drop·reject다.
+	// Drops는 따로 허용하지 않은 포트로 오는 IPv4 연결을 버리는지다. 규칙의 순서대로 보고, 정하는 규칙이 없으면 기본 정책을 따른다.
 	Drops bool
 	// V6는 IPv6 input만 따로 본 값이다. nft의 ip6·inet 표, 또는 ip6tables-save다. IPv4만 막고 IPv6를 열어 두는 일이 흔하다.
 	// V6Known이 false면 IPv6 규칙을 읽지 못했다.
@@ -1362,71 +1363,177 @@ func sudoRunsAllWithoutPassword(rule string) bool {
 	return false
 }
 
+// firewallRule은 조건을 모두 판정한 규칙이다. 포트나 출발지처럼 일부 연결에만 맞는 규칙은 넣지 않는다.
+type firewallRule struct {
+	// verdict는 accept, drop, return, jump, goto 중 하나다. target은 jump와 goto가 가리키는 chain이다.
+	verdict, target string
+	// partial이면 새 TCP 연결에는 모두 맞지만 다른 트래픽에는 맞지 않을 수 있다.
+	partial bool
+}
+
+// firewallMaxJumps는 nftables가 허용하는 jump의 깊이다.
+const firewallMaxJumps = 16
+
+// firewallVerdict는 어떤 규칙도 따로 지정하지 않은 포트로 오는 새 TCP 연결이 chain에서 받는 판정이다. 비어 있으면 chain이
+// 정하지 않았다는 뜻이다. 마지막 규칙만 보면 앞의 조건 없는 accept를 놓쳐 열린 host를 막혔다고 한다.
+func firewallVerdict(chains map[string][]firewallRule, name string, depth int) string {
+	if depth > firewallMaxJumps {
+		return ""
+	}
+	for _, rule := range chains[name] {
+		verdict := rule.verdict
+		switch verdict {
+		case "return":
+			return ""
+		case "jump", "goto":
+			verdict = firewallVerdict(chains, rule.target, depth+1)
+			if verdict == "" {
+				if rule.verdict == "goto" {
+					return ""
+				}
+				continue
+			}
+		}
+		// TCP만 버리는 규칙은 나머지 트래픽을 버린다는 근거가 아니다.
+		if verdict == "drop" && rule.partial {
+			continue
+		}
+		return verdict
+	}
+	return ""
+}
+
+var (
+	// nftStatement는 조건이 아닌 문장이다. counter와 log는 판정을 바꾸지 않는다.
+	nftStatement = regexp.MustCompile(`^(?:counter(?: packets \d+ bytes \d+| name \S+)?|log(?: prefix "(?:\\.|[^"\\])*"| (?:level|group|snaplen|queue-threshold) \S+| flags (?:tcp \S+|ip options|skuid|ether|all))*|meta nftrace set [01]) `)
+	nftAnyTCP    = regexp.MustCompile(`^(?:meta l4proto tcp|ip protocol tcp|ip6 nexthdr tcp|ct state (?:\{[^}]*\bnew\b[^}]*\}|(?:\w+,)*new(?:,\w+)*)) `)
+	nftVerdict   = regexp.MustCompile(`^(?:(accept|drop|return)|(reject)(?: with .+)?|(jump|goto) (\S+))$`)
+
+	iptablesComment = regexp.MustCompile(`-m comment --comment (?:"(?:\\.|[^"\\])*"|\S+) `)
+	iptablesAnyTCP  = regexp.MustCompile(`^(?:-p tcp(?: -m tcp)?|-m (?:state --state|conntrack --ctstate) (?:\w+,)*NEW(?:,\w+)*) `)
+	iptablesVerdict = regexp.MustCompile(`^-([jg]) (\S+)(?: --reject-with \S+)?$`)
+)
+
+func parseNftRule(text string) (firewallRule, bool) {
+	if index := strings.Index(text, " comment \""); index >= 0 {
+		text = text[:index]
+	}
+	var rule firewallRule
+	for {
+		if length := len(nftStatement.FindString(text)); length > 0 {
+			text = text[length:]
+		} else if length := len(nftAnyTCP.FindString(text)); length > 0 {
+			text, rule.partial = text[length:], true
+		} else {
+			break
+		}
+	}
+	match := nftVerdict.FindStringSubmatch(text)
+	if match == nil {
+		return firewallRule{}, false
+	}
+	rule.verdict, rule.target = match[1]+match[3], match[4]
+	if match[2] != "" {
+		rule.verdict = "drop"
+	}
+	return rule, true
+}
+
+func parseIPTablesRule(text string) (firewallRule, bool) {
+	text = iptablesComment.ReplaceAllString(text, "")
+	var rule firewallRule
+	for {
+		length := len(iptablesAnyTCP.FindString(text))
+		if length == 0 {
+			break
+		}
+		text, rule.partial = text[length:], true
+	}
+	match := iptablesVerdict.FindStringSubmatch(text)
+	if match == nil {
+		return firewallRule{}, false
+	}
+	switch match[2] {
+	case "ACCEPT", "RETURN", "DROP":
+		rule.verdict = strings.ToLower(match[2])
+	case "REJECT":
+		rule.verdict = "drop"
+	default:
+		rule.verdict, rule.target = "jump", match[2]
+		if match[1] == "g" {
+			rule.verdict = "goto"
+		}
+	}
+	return rule, true
+}
+
 // parseNftInputChains는 `nft list ruleset`에서 input hook에 걸린 filter chain만 센다. iptables-nft가 만든 규칙도 여기에 보인다.
+// arp, bridge, netdev 표는 host로 오는 IP 연결을 거르는 표가 아니라서 세지 않는다.
 func parseNftInputChains(text string) auditFirewall {
-	firewall := auditFirewall{Tool: "nftables", V6Known: true}
-	inChain, input, drops := false, false, false
-	last, family := "", ""
-	rules := 0
+	type inputChain struct {
+		family, name string
+		rules        int
+		drops        bool
+	}
+	var inputs []*inputChain
+	var input *inputChain
+	chains := map[string][]firewallRule{}
+	family, table, name := "", "", ""
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, "table ") && strings.HasSuffix(line, "{"):
 			if fields := strings.Fields(line); len(fields) >= 3 {
-				family = fields[1]
+				family, table = fields[1], fields[1]+" "+fields[2]+" "
 			}
 		case strings.HasPrefix(line, "chain ") && strings.HasSuffix(line, "{"):
-			inChain, input, drops, last, rules = true, false, false, "", 0
-		case inChain && line == "}":
-			if input {
-				drops = drops || firewallCatchAll(nftRuleVerdict(last))
-				firewall.Chains++
-				firewall.Rules += rules
-				firewall.Drops = firewall.Drops || drops
-				// inet 표는 IPv4와 IPv6를 함께 거른다. ip 표는 IPv4만, ip6 표는 IPv6만 거른다.
-				if family == "ip6" || family == "inet" {
-					firewall.V6Chains++
-					firewall.V6Rules += rules
-					firewall.V6Drops = firewall.V6Drops || drops
+			name, input = table+strings.Fields(line)[1], nil
+		case name != "" && line == "}":
+			name = ""
+		case name != "" && strings.HasPrefix(line, "type filter hook input"):
+			_, policy, _ := strings.Cut(line, "policy ")
+			input = &inputChain{family: family, name: name, drops: strings.TrimSuffix(strings.TrimSpace(policy), ";") == "drop"}
+			if family == "ip" || family == "ip6" || family == "inet" {
+				inputs = append(inputs, input)
+			}
+		case name != "" && line != "" && !strings.HasPrefix(line, "#"):
+			if input != nil {
+				input.rules++
+			}
+			if rule, ok := parseNftRule(line); ok {
+				if rule.target != "" {
+					rule.target = table + rule.target
 				}
+				chains[name] = append(chains[name], rule)
 			}
-			inChain = false
-		case inChain && strings.HasPrefix(line, "type filter hook input"):
-			input = true
-			if _, policy, ok := strings.Cut(line, "policy "); ok && strings.TrimSuffix(strings.TrimSpace(policy), ";") == "drop" {
-				drops = true
-			}
-		case inChain && input && line != "" && !strings.HasPrefix(line, "#"):
-			rules++
-			last = line
+		}
+	}
+	firewall := auditFirewall{Tool: "nftables", V6Known: true}
+	for _, input := range inputs {
+		drops := input.drops
+		if verdict := firewallVerdict(chains, input.name, 0); verdict != "" {
+			drops = verdict == "drop"
+		}
+		firewall.Chains++
+		firewall.Rules += input.rules
+		// inet 표는 IPv4와 IPv6를 함께 거른다. ip 표는 IPv4만, ip6 표는 IPv6만 거른다. 같은 계열의 chain은 하나라도 버리면 막힌다.
+		if input.family != "ip6" {
+			firewall.Drops = firewall.Drops || drops
+		}
+		if input.family != "ip" {
+			firewall.V6Chains++
+			firewall.V6Rules += input.rules
+			firewall.V6Drops = firewall.V6Drops || drops
 		}
 	}
 	return firewall
 }
 
-// nftRuleVerdict는 조건 없는 규칙의 판정만 남긴다. counter와 comment는 조건이 아니다.
-func nftRuleVerdict(rule string) string {
-	if index := strings.Index(rule, " comment \""); index >= 0 {
-		rule = rule[:index]
-	}
-	fields := strings.Fields(rule)
-	if len(fields) > 0 && fields[0] == "counter" {
-		fields = fields[1:]
-		if len(fields) >= 4 && fields[0] == "packets" && fields[2] == "bytes" {
-			fields = fields[4:]
-		}
-	}
-	return strings.Join(fields, " ")
-}
-
-func firewallCatchAll(verdict string) bool {
-	return verdict == "drop" || verdict == "reject" || strings.HasPrefix(verdict, "reject with ")
-}
-
 // parseIPTablesInput은 `iptables-save`의 filter 표에서 INPUT chain을 읽는다. legacy iptables의 규칙은 nft에 보이지 않는다.
 func parseIPTablesInput(text string) auditFirewall {
 	firewall := auditFirewall{Tool: "iptables"}
-	table, last := "", ""
+	chains := map[string][]firewallRule{}
+	table := ""
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
@@ -1436,20 +1543,19 @@ func parseIPTablesInput(text string) auditFirewall {
 		case strings.HasPrefix(line, ":INPUT "):
 			firewall.Chains++
 			fields := strings.Fields(line)
-			firewall.Drops = firewall.Drops || (len(fields) > 1 && fields[1] == "DROP")
-		case strings.HasPrefix(line, "-A INPUT "):
-			firewall.Rules++
-			last = line
+			firewall.Drops = len(fields) > 1 && fields[1] == "DROP"
+		case strings.HasPrefix(line, "-A "):
+			chain, rest, _ := strings.Cut(line[len("-A "):], " ")
+			if chain == "INPUT" {
+				firewall.Rules++
+			}
+			if rule, ok := parseIPTablesRule(rest); ok {
+				chains[chain] = append(chains[chain], rule)
+			}
 		}
 	}
-	if last != "" {
-		fields := strings.Fields(strings.TrimPrefix(last, "-A INPUT "))
-		if index := slices.Index(fields, "--reject-with"); index >= 0 && index+1 < len(fields) {
-			fields = slices.Delete(fields, index, index+2)
-		}
-		if len(fields) == 2 && fields[0] == "-j" && (fields[1] == "DROP" || fields[1] == "REJECT") {
-			firewall.Drops = true
-		}
+	if verdict := firewallVerdict(chains, "INPUT", 0); verdict != "" {
+		firewall.Drops = verdict == "drop"
 	}
 	return firewall
 }

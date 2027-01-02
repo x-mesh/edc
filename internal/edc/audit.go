@@ -1363,13 +1363,16 @@ func sudoRunsAllWithoutPassword(rule string) bool {
 	return false
 }
 
-// firewallRule은 조건을 모두 판정한 규칙이다. 포트나 출발지처럼 일부 연결에만 맞는 규칙은 넣지 않는다.
+// firewallRule은 조건을 모두 판정한 규칙이다. 포트나 출발지처럼 일부 연결에만 맞는 규칙은 return만 넣는다.
 type firewallRule struct {
-	// verdict는 accept, drop, return, jump, goto 중 하나다. target은 jump와 goto가 가리키는 chain이다.
+	// verdict는 accept, drop, return, jump, goto, firewallMayReturn 중 하나다. target은 jump와 goto가 가리키는 chain이다.
 	verdict, target string
 	// partial이면 새 TCP 연결에는 모두 맞지만 다른 트래픽에는 맞지 않을 수 있다.
 	partial bool
 }
+
+// firewallMayReturn은 조건을 판정하지 못한 return이다.
+const firewallMayReturn = "may return"
 
 // firewallMaxJumps는 nftables가 허용하는 jump의 깊이다.
 const firewallMaxJumps = 16
@@ -1380,9 +1383,13 @@ func firewallVerdict(chains map[string][]firewallRule, name string, depth int) s
 	if depth > firewallMaxJumps {
 		return ""
 	}
+	mayReturn := false
 	for _, rule := range chains[name] {
 		verdict := rule.verdict
 		switch verdict {
+		case firewallMayReturn:
+			mayReturn = depth > 0
+			continue
 		case "return":
 			return ""
 		case "jump", "goto":
@@ -1397,6 +1404,10 @@ func firewallVerdict(chains map[string][]firewallRule, name string, depth int) s
 		// TCP만 버리는 규칙은 나머지 트래픽을 버린다는 근거가 아니다.
 		if verdict == "drop" && rule.partial {
 			continue
+		}
+		// ufw는 host로 오는 연결을 return으로 돌려보낸 뒤 나머지를 버린다. 이 drop을 믿으면 모두 허용한 host를 막혔다고 한다.
+		if verdict == "drop" && mayReturn {
+			return ""
 		}
 		return verdict
 	}
@@ -1429,6 +1440,9 @@ func parseNftRule(text string) (firewallRule, bool) {
 		}
 	}
 	match := nftVerdict.FindStringSubmatch(text)
+	if match == nil && strings.HasSuffix(text, " return") {
+		return firewallRule{verdict: firewallMayReturn}, true
+	}
 	if match == nil {
 		return firewallRule{}, false
 	}
@@ -1450,6 +1464,9 @@ func parseIPTablesRule(text string) (firewallRule, bool) {
 		text, rule.partial = text[length:], true
 	}
 	match := iptablesVerdict.FindStringSubmatch(text)
+	if match == nil && strings.HasSuffix(text, " -j RETURN") {
+		return firewallRule{verdict: firewallMayReturn}, true
+	}
 	if match == nil {
 		return firewallRule{}, false
 	}

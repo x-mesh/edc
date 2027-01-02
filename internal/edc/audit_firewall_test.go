@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// 사례마다 실제 nft와 iptables로 규칙을 적용하고 다른 network namespace에서 접속해, 막히는지 확인한 값이다.
+// 어떤 규칙도 따로 지정하지 않은 포트로 오는 새 TCP 연결을 막는지 본다.
 func TestFirewallVerdictFollowsTheRuleOrder(t *testing.T) {
 	nft := func(family, policy, rules string, extra ...string) string {
 		return "table " + family + " filter {\n" + strings.Join(extra, "") + "\tchain input {\n\t\ttype filter hook input priority filter; policy " + policy + ";\n\t\t" +
@@ -33,6 +33,8 @@ func TestFirewallVerdictFollowsTheRuleOrder(t *testing.T) {
 		{"drop before accept", nft("inet", "accept", "tcp dport 22 accept; drop; accept"), true, true},
 		{"jump to accept", nft("inet", "drop", "jump sub", sub("accept")), false, false},
 		{"jump returns", nft("inet", "drop", "jump sub", sub("tcp dport 22 accept; return; accept")), true, true},
+		{"jump returns for local addresses", nft("inet", "accept", "jump sub", sub("fib daddr type local return; drop")), false, false},
+		{"jump returns under a drop policy", nft("inet", "drop", "jump sub", sub("fib daddr type local return; drop")), true, true},
 		{"jump to drop", nft("inet", "accept", "jump sub", sub("tcp dport 22 accept; drop")), true, true},
 		{"goto does not come back", nft("inet", "drop", "goto sub; accept", sub("tcp dport 22 accept")), true, true},
 		{"jump on a port", nft("inet", "drop", "tcp dport 22 jump sub", sub("accept")), true, true},
@@ -60,6 +62,8 @@ func TestFirewallVerdictFollowsTheRuleOrder(t *testing.T) {
 		{"every new connection", "DROP", "-A INPUT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT", false},
 		{"not TCP", "DROP", "-A INPUT ! -p tcp -j ACCEPT", true},
 		{"jump to accept", "DROP", "-A INPUT -j SUB; -A SUB -j ACCEPT", false},
+		{"ufw allows by default", "ACCEPT", "-A INPUT -j SUB; -A SUB -m addrtype --dst-type LOCAL -j RETURN; -A SUB -j DROP", false},
+		{"ufw denies by default", "DROP", "-A INPUT -j SUB; -A SUB -m addrtype --dst-type LOCAL -j RETURN; -A SUB -j DROP", true},
 		{"jump to a missing chain", "DROP", "-A INPUT -j LOG", true},
 		{"goto does not come back", "DROP", "-A INPUT -g SUB; -A INPUT -j ACCEPT; -A SUB -p tcp -m tcp --dport 22 -j ACCEPT", true},
 	} {

@@ -97,6 +97,13 @@ func TestRedactKeepsGluedAddressesApart(t *testing.T) {
 					t.Errorf("%q and %q both became %q", other, input, output)
 				}
 				from[output] = input
+				if around := tokenPattern.ReplaceAllString(output, "|"); around != "x||"+after && around != "x|"+after {
+					t.Errorf("%q became %q", input, output)
+				}
+				padded := "x" + strings.Repeat("0", 4-len(group)) + strings.ToUpper(group) + rest + after
+				if got := redactIPAddresses(padded); got != output {
+					t.Errorf("%q became %q, but %q became %q", padded, got, input, output)
+				}
 			}
 		}
 	}

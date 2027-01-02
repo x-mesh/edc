@@ -209,7 +209,9 @@ func redactText(value string, names []redactName) string {
 			// 따로 만들어야 첫 묶음만 다른 두 주소가 같아지지 않는다.
 			if start, end, text, ok := findIPv6(run[label:]); ok {
 				address := at[0] + label + start
-				spans = append(spans, redactSpan{at[0], address, "ip", strings.ToLower(run[:label])}, redactSpan{address, at[0] + label + end, "ip", text})
+				// 0001과 1은 같은 묶음이다. 마지막 글자는 남겨 0이 빈 글자가 되지 않게 한다.
+				group := strings.ToLower(strings.TrimLeft(run[:label-1], "0") + run[label-1:label])
+				spans = append(spans, redactSpan{at[0], address, "ip", group}, redactSpan{address, at[0] + label + end, "ip", text})
 				continue
 			}
 		}

@@ -342,6 +342,8 @@ func identifyWithStages(ctx context.Context, address string, connect time.Durati
 		idle = connection
 	}
 	var firstReply []byte
+	// tlsOpen은 TLS 서버일 가능성이 남았는지다. TLS 탐침을 아직 보내지 않았거나, 짧은 대기가 먼저 끝나 답을 보지 못한 경우다.
+	tlsOpen := true
 	for index, stage := range stages {
 		if identifyExpired(ctx) {
 			for _, rest := range stages[index:] {
@@ -352,10 +354,23 @@ func identifyWithStages(ctx context.Context, address string, connect time.Durati
 		target.hinted = index < hinted
 		target.wait = identifyStageWait(stage, target.hinted, connect)
 		step := recorder.begin(stage.name, target.hinted)
+		waitedBefore := waited.Swap(false)
 		match, reply, ok := stage.run(ctx, target)
+		timedOut := waited.Load()
+		if waitedBefore {
+			waited.Store(true)
+		}
 		if ok {
 			recorder.finish(step, match.Name)
+			if stage.name == "http" && tlsOpen && httpBadRequest(match.Detail) {
+				if secure, ok := identifyTLSAfterHTTP(ctx, target); ok {
+					return secure
+				}
+			}
 			return match
+		}
+		if stage.name == "tls" {
+			tlsOpen = timedOut && target.wait < identifyStageTimeout
 		}
 		if banner, ok := matchBanner(reply); ok {
 			recorder.finish(step, banner.Name)
@@ -367,6 +382,23 @@ func identifyWithStages(ctx context.Context, address string, connect time.Durati
 		}
 	}
 	return protocolIdentification{Name: protocolUnknown, FirstBytes: firstReply}
+}
+
+// identifyTLSAfterHTTP는 평문 HTTP에 400으로 답한 서버에 TLS를 끝까지 기다려 본다. HTTPS 서버도 평문 요청에 400으로 답하므로
+// (Go, nginx, Apache) 그 응답만으로 http라고 할 수 없다. 400이 아닌 응답에는 보내지 않는다. ClientHello를 받고 줄 끝을 기다리며
+// 멈추는 평범한 HTTP 서버마다 1초씩 더 걸리기 때문이다.
+func identifyTLSAfterHTTP(ctx context.Context, target identifyTarget) (protocolIdentification, bool) {
+	target.note("an HTTPS server also answers plain HTTP with 400: try TLS")
+	target.wait, target.hinted = identifyStageTimeout, false
+	step := target.recorder.begin("tls", false)
+	match, _, ok := identifyTLS(ctx, target)
+	target.recorder.finish(step, match.Name)
+	return match, ok
+}
+
+func httpBadRequest(detail string) bool {
+	_, rest, _ := strings.Cut(detail, " ")
+	return strings.HasPrefix(rest, "400")
 }
 
 // identifyQuickWait는 짧은 탐침의 대기 상한이다. 연결 시간의 4배에 서버 처리 여유 150ms를 더하고, 200ms와 1초 사이로 묶는다.

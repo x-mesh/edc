@@ -87,7 +87,7 @@ func TestRedactReportWithAHostNameLikeAField(t *testing.T) {
 	for _, host := range []string{"web-01", "summary", "results", "message", "input", "error", "target", "host", "status", "metrics", "ip", "a", "e", "s", "1", "0", "true", "null", ":", "192.0.2.10"} {
 		results := []Result{{
 			Probe: "x.y", Status: StatusFail, StartedAt: started, DurationMS: 101, Summary: "dial 192.0.2.10:9",
-			Metrics: map[string]interface{}{"summary": "192.0.2.10", "count": 11, "nested": map[string]interface{}{"peers": []string{"2001:db8::1"}, "192.0.2.10": true}},
+			Metrics: map[string]interface{}{"peer": "192.0.2.10", "count": 11, "nested": map[string]interface{}{"peers": []string{"2001:db8::1"}, "192.0.2.10": true}},
 			Error:   &DiagnosticError{Kind: "k", Message: "from 192.0.2.10: refused"}, Warnings: []string{"192.0.2.10"},
 			Evidence: []Evidence{{Label: "l", Value: "192.0.2.10"}},
 		}}
@@ -104,7 +104,7 @@ func TestRedactReportWithAHostNameLikeAField(t *testing.T) {
 			}
 		}
 		got := report.Results[0]
-		if report.SchemaVersion != "1.0" || got.Status != StatusFail || !got.StartedAt.Equal(started) || got.DurationMS != 101 || got.Metrics["count"] != float64(11) || got.Metrics["summary"] == nil || got.Error == nil {
+		if report.SchemaVersion != "1.0" || got.Status != StatusFail || !got.StartedAt.Equal(started) || got.DurationMS != 101 || got.Metrics["count"] != float64(11) || got.Metrics["peer"] == nil || got.Error == nil {
 			t.Errorf("host %q changed the structure: %s", host, data)
 		}
 		if name, _ := report.Host["hostname"].(string); name == host || !strings.HasPrefix(name, "<") {
@@ -118,15 +118,17 @@ func TestRedactReportWithAHostNameLikeAField(t *testing.T) {
 }
 
 func TestRedactReportHidesNamesInMapKeys(t *testing.T) {
-	report := Report{Host: map[string]interface{}{"hostname": "web-01"}, Results: []Result{{Metrics: map[string]interface{}{"web-01": 1, "web-01.example": 2, "192.0.2.10": 3}}}}
-	redactReport(&report)
-	for key := range report.Results[0].Metrics {
-		if !strings.HasPrefix(key, "<") {
-			t.Errorf("key %q", key)
+	for _, host := range []string{"web-01", "web01", "db"} {
+		report := Report{Host: map[string]interface{}{"hostname": host}, Results: []Result{{Metrics: map[string]interface{}{host: 1, host + ".example": 2, "192.0.2.10": 3}}}}
+		redactReport(&report)
+		for key := range report.Results[0].Metrics {
+			if !strings.HasPrefix(key, "<") {
+				t.Errorf("key %q", key)
+			}
 		}
-	}
-	if len(report.Results[0].Metrics) != 3 {
-		t.Errorf("metrics = %v", report.Results[0].Metrics)
+		if len(report.Results[0].Metrics) != 3 {
+			t.Errorf("metrics = %v", report.Results[0].Metrics)
+		}
 	}
 }
 

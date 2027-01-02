@@ -13,6 +13,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -94,7 +95,7 @@ func redactReport(report *Report) {
 var redactFieldName = regexp.MustCompile(`^[a-z0-9_]+$`)
 
 // redactStrings는 value 안의 string을 모두 가린다. Status처럼 이름이 있는 string type은 정해진 값만 담으므로 두고, 시각도 둔다.
-// map의 key는 경로나 이름이 들어 있을 때만 가린다. summary 같은 field 이름이 host 이름과 같아도 바꾸지 않는다.
+// map의 key가 field 이름처럼 생겼으면 key 전체가 가릴 이름일 때만 가린다. 이름이 e인 host에서 모든 field 이름이 바뀌지 않게 한다.
 func redactStrings(value reflect.Value, names []redactName) {
 	switch value.Kind() {
 	case reflect.String:
@@ -133,7 +134,7 @@ func redactStrings(value reflect.Value, names []redactName) {
 		for entries := value.MapRange(); entries.Next(); {
 			key := reflect.New(value.Type().Key()).Elem()
 			key.Set(entries.Key())
-			if key.Kind() != reflect.String || !redactFieldName.MatchString(key.String()) {
+			if key.Kind() != reflect.String || !redactFieldName.MatchString(key.String()) || slices.ContainsFunc(names, func(name redactName) bool { return name.value == key.String() }) {
 				redactStrings(key, names)
 			}
 			element := reflect.New(value.Type().Elem()).Elem()
